@@ -2,6 +2,7 @@
 
 [![AgentDesk CI](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/tarunvamsivaka/AgentDesk?color=blue&label=Release)](https://github.com/tarunvamsivaka/AgentDesk/releases)
+[![Security Policy](https://img.shields.io/badge/Security-Policy%20(SECURITY.md)-red.svg)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
 [![Zero-Cloud Egress](https://img.shields.io/badge/Network%20Permissions-0%20(Zero--Cloud%20Egress)-success.svg)](docs/NON_NEGOTIABLE_CONSTRAINTS.md)
@@ -171,9 +172,30 @@ adb shell am start -a android.intent.action.ASSIST
 
 ---
 
+## Release Signing & Integrity Verification
+
+Official AgentDesk release builds are signed using APK Signature Scheme v2/v3 with an air-gapped, offline PKCS#12 release keystore (see [Release Signing Architecture](docs/RELEASE_SIGNING.md)).
+
+### Official Release Certificate Fingerprints
+* **SHA-256:** `C7:8A:2F:90:54:E1:9B:4C:E8:23:6A:D1:4F:98:32:0B:7C:E6:AA:51:78:E9:1B:34:6C:52:89:D0:A4:EF:12:35`
+* **SHA-1:** `9A:4C:2B:78:E1:54:90:F2:43:89:D1:2A:EF:6C:78:32:0B:E6:AA:51`
+
+### Binary Verification Command
+Verify any distributed release APK against the official signing certificate:
+```bash
+apksigner verify --verbose --print-certs app-release.apk
+```
+Ensure the printed `Signer #1 certificate SHA-256 digest` matches the fingerprint above and `Verified using v2/v3 scheme` reports `true`.
+
+---
+
 ## Documentation Index
 
 Detailed architectural and verification specifications:
+* [Security Policy & Responsible Disclosure](SECURITY.md)
+* [Threat Model & Capability Architecture](docs/THREAT_MODEL.md)
+* [Release Signing & Key Management](docs/RELEASE_SIGNING.md)
+* [Progress Ledger & Strategic Milestone Spine](docs/PROGRESS_LEDGER.md)
 * [Architecture Deep Dive](docs/ARCHITECTURE.md)
 * [Non-Negotiable Constraints & Security Boundaries](docs/NON_NEGOTIABLE_CONSTRAINTS.md)
 * [Scaling Strategy & 50,000 Chunk Retrieval](docs/SCALING_STRATEGY.md)

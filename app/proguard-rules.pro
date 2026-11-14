@@ -67,3 +67,16 @@
 
 # --- DataStore ---
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { *; }
+
+# --- Release Logging & Diagnostics Strip (Phase 0) ---
+# Strip sensitive diagnostic logging and stack traces in release artifacts
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+-assumenosideeffects class java.lang.Throwable {
+    public void printStackTrace();
+}
+
