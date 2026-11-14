@@ -49,10 +49,29 @@ class ShareReceiverActivity : FragmentActivity() {
                 intent?.getParcelableExtra(Intent.EXTRA_STREAM)
             }
 
-            // Security check: Reject file:// schemes and private storage path traversal
-            if (streamUri != null && !IngestSecurityValidator.isUriSafe(this, streamUri)) {
-                finish()
-                return
+            // Security check: Reject file:// schemes and validate canonical paths to prevent confused deputy directory traversal
+            if (streamUri != null) {
+                val scheme = streamUri.scheme?.lowercase() ?: streamUri.toString().substringBefore(":", "").lowercase()
+                if (scheme == "file" || scheme.startsWith("file") || streamUri.toString().startsWith("file:", ignoreCase = true)) {
+                    finish()
+                    return
+                }
+
+                if (!IngestSecurityValidator.isUriSafe(this, streamUri)) {
+                    finish()
+                    return
+                }
+
+                val path = streamUri.path.orEmpty()
+                val canonical = try {
+                    File(path).canonicalPath
+                } catch (_: Exception) {
+                    path
+                }
+                if (canonical.contains("databases") || canonical.contains("shared_prefs") || canonical.contains("..")) {
+                    finish()
+                    return
+                }
             }
 
             val safeIntent = Intent(intent)
@@ -60,18 +79,18 @@ class ShareReceiverActivity : FragmentActivity() {
                 try {
                     withContext(NonCancellable) {
                         if (streamUri != null) {
-                            try {
-                                val quarantineDir = File(cacheDir, "quarantine").apply { mkdirs() }
-                                val tempFile = File(quarantineDir, "share_${System.currentTimeMillis()}.bin")
-                                contentResolver.openInputStream(streamUri)?.use { input ->
-                                    tempFile.outputStream().use { output ->
-                                        input.copyTo(output)
-                                    }
-                                }
-                                safeIntent.putExtra("EXTRA_QUARANTINE_PATH", tempFile.absolutePath)
-                            } catch (_: Exception) {
-                                // Fallback to direct stream uri if temp copy fails
+                            // Copy incoming stream into quarantined cache with hard 25 MB cap & magic-byte header validation
+                            val quarantinedFile = IngestSecurityValidator.quarantineAndValidate(
+                                context = this@ShareReceiverActivity,
+                                uri = streamUri,
+                                mimeType = intent.type
+                            )
+                            if (quarantinedFile == null) {
+                                // Exceeded 25 MB cap, invalid magic bytes, or stream read error
+                                finish()
+                                return@withContext
                             }
+                            safeIntent.putExtra("EXTRA_QUARANTINE_PATH", quarantinedFile.absolutePath)
                         }
                         sharedItemHandler.handle(safeIntent)
                     }

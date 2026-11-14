@@ -353,6 +353,9 @@ fun SettingsScreen(
         CloudSyncCard()
     }
 
+    // FLAG_SECURE window protection for sensitive credential dialogs
+    SecureWindowProtection(enabled = showPinDialog || showExportPasswordDialog || showImportPasswordDialog)
+
     if (showPinDialog) {
         PinDialog(
             onConfirm = { pin ->

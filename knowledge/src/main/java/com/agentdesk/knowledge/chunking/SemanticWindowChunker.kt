@@ -1,5 +1,8 @@
 package com.agentdesk.knowledge.chunking
 
+import com.agentdesk.core.common.model.DataProvenance
+import com.agentdesk.core.common.model.KnowledgeChunk
+
 /**
  * SemanticWindowChunker partitions document text into overlapping windows
  * with structured contextual breadcrumbs (document title, section, offsets).
@@ -10,6 +13,7 @@ package com.agentdesk.knowledge.chunking
  * - Boundary awareness: avoids splitting in the middle of sentences or paragraphs.
  * - Breadcrumb injection: prepends [Doc: <Title> | Chunk: <Index>/<Total>] to provide
  *   self-contained semantic context during dense retrieval.
+ * - DataProvenance tagging for safety and indirect prompt injection defense.
  */
 class SemanticWindowChunker(
     private val targetWindowChars: Int = 1200, // ~300 tokens
@@ -20,13 +24,29 @@ class SemanticWindowChunker(
         val index: Int,
         val content: String,
         val charOffset: Int,
-        val pageNumber: Int = 1
-    )
+        val pageNumber: Int = 1,
+        val provenance: DataProvenance = DataProvenance.UNTRUSTED_EXTERNAL
+    ) {
+        fun toKnowledgeChunk(documentId: Long = 0L, sourceTitle: String = ""): KnowledgeChunk =
+            KnowledgeChunk(
+                documentId = documentId,
+                sourceTitle = sourceTitle,
+                content = content,
+                chunkIndex = index,
+                pageNumber = pageNumber,
+                provenance = provenance
+            )
+    }
 
     /**
-     * Splits [fullText] into semantic chunks with prepended breadcrumbs.
+     * Splits [fullText] into semantic chunks with prepended breadcrumbs and provenance tagging.
      */
-    fun chunk(title: String, fullText: String, pageNumber: Int = 1): List<Chunk> {
+    fun chunk(
+        title: String,
+        fullText: String,
+        pageNumber: Int = 1,
+        provenance: DataProvenance = DataProvenance.UNTRUSTED_EXTERNAL
+    ): List<Chunk> {
         val trimmed = fullText.trim()
         if (trimmed.isEmpty()) return emptyList()
 
@@ -37,7 +57,8 @@ class SemanticWindowChunker(
                     index = 0,
                     content = breadcrumb + trimmed,
                     charOffset = 0,
-                    pageNumber = pageNumber
+                    pageNumber = pageNumber,
+                    provenance = provenance
                 )
             )
         }
@@ -77,7 +98,8 @@ class SemanticWindowChunker(
                 index = idx,
                 content = breadcrumb + content,
                 charOffset = offset,
-                pageNumber = pageNumber
+                pageNumber = pageNumber,
+                provenance = provenance
             )
         }
     }

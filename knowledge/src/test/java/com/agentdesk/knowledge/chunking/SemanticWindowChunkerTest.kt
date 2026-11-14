@@ -46,4 +46,17 @@ class SemanticWindowChunkerTest {
         // Verify natural boundary breaks or overlap retention
         assertTrue(chunks[0].content.contains("AgentDesk"))
     }
+
+    @Test
+    fun chunk_tagsDataProvenanceCorrectly() {
+        val text = "Confidential customer agreement"
+        val chunks = chunker.chunk("Agreement.pdf", text, provenance = com.agentdesk.core.common.model.DataProvenance.UNTRUSTED_EXTERNAL)
+        assertEquals(1, chunks.size)
+        assertEquals(com.agentdesk.core.common.model.DataProvenance.UNTRUSTED_EXTERNAL, chunks[0].provenance)
+
+        val knowledgeChunk = chunks[0].toKnowledgeChunk(documentId = 5L, sourceTitle = "Agreement.pdf")
+        assertEquals(5L, knowledgeChunk.documentId)
+        assertEquals("Agreement.pdf", knowledgeChunk.sourceTitle)
+        assertEquals(com.agentdesk.core.common.model.DataProvenance.UNTRUSTED_EXTERNAL, knowledgeChunk.provenance)
+    }
 }

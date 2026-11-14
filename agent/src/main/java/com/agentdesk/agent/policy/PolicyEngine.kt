@@ -5,6 +5,7 @@ import com.agentdesk.agent.command.CommandResult
 import com.agentdesk.agent.di.IoDispatcher
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleResult
+import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.PolicyDecisionDao
@@ -20,8 +21,9 @@ import javax.inject.Singleton
  *
  * Rules:
  * - FORBIDDEN_INTENTS are always denied, no exceptions.
+ * - UNTRUSTED_EXTERNAL provenance can NEVER authorize or auto-execute Tier 3 (externally visible / RiskLevel.HIGH) tools without mandatory confirmation.
  * - HIGH & CRITICAL risk intents require user confirmation before execution.
- * - MEDIUM & LOW risk intents (e.g. calendar draft, notes, settings) open system UI without pre-launch blocking.
+ * - MEDIUM & LOW risk intents from trusted sources open system UI without pre-launch blocking.
  * - Every evaluation writes an AuditEvent and a PolicyDecision row.
  *
  * The PolicyEngine is intentionally decoupled from any AI model and is purely
@@ -52,8 +54,8 @@ class PolicyEngine @Inject constructor(
             )
         }
 
-        // 2. Determine risk level for this intent (hardcoded rules)
-        val risk = when (intent) {
+        // 2. Base risk determination for this intent (hardcoded rules)
+        val baseRisk = when (intent) {
             Intents.SMS_DRAFT        -> RiskLevel.HIGH
             Intents.DIAL_NUMBER      -> RiskLevel.HIGH
             Intents.EMAIL_DRAFT      -> RiskLevel.HIGH
@@ -72,23 +74,41 @@ class PolicyEngine @Inject constructor(
             else                     -> RiskLevel.HIGH
         }
 
-        // 3. HIGH and CRITICAL risk always requires explicit confirmation
-        if (risk == RiskLevel.HIGH || risk == RiskLevel.CRITICAL) {
-            record(command, commandId, allowed = true, risk = risk,
-                requiresConfirmation = true, reason = "High-risk intent: $intent")
-            writeAudit(command, "NEEDS_CONFIRMATION", risk, "High-risk intent: $intent")
+        // 3. Provenance & Tier 3 Enforcement:
+        // Queries carrying UNTRUSTED_EXTERNAL provenance can NEVER authorize or auto-execute Tier 3
+        // (externally visible / RiskLevel.HIGH) tools without mandatory user confirmation.
+        val isTier3 = isTier3Intent(intent)
+        val isUntrusted = command.provenance == DataProvenance.UNTRUSTED_EXTERNAL
+
+        val finalRisk = if (isUntrusted && isTier3) {
+            RiskLevel.HIGH
+        } else {
+            baseRisk
+        }
+
+        val requiresConfirmation = (finalRisk == RiskLevel.HIGH || finalRisk == RiskLevel.CRITICAL) || (isUntrusted && isTier3)
+
+        if (requiresConfirmation) {
+            val reason = if (isUntrusted && isTier3) {
+                "Untrusted external provenance requires mandatory confirmation for Tier 3 intent: $intent"
+            } else {
+                "High-risk intent: $intent"
+            }
+            record(command, commandId, allowed = true, risk = finalRisk,
+                requiresConfirmation = true, reason = reason)
+            writeAudit(command, "NEEDS_CONFIRMATION", finalRisk, reason)
             return CommandResult.NeedsConfirmation(
-                command = command.copy(riskLevel = risk, requiresConfirmation = true),
+                command = command.copy(riskLevel = finalRisk, requiresConfirmation = true),
                 prompt = confirmationPromptFor(intent, command)
             )
         }
 
         // 4. MEDIUM & LOW — accepted, transparent system UI execution without pre-launch blocking
-        val decision = if (risk == RiskLevel.MEDIUM) "ACCEPTED_MEDIUM" else "ACCEPTED"
-        record(command, commandId, allowed = true, risk = risk,
-            requiresConfirmation = false, reason = "${risk.name}-risk intent: $intent")
-        writeAudit(command, decision, risk, "${risk.name}-risk intent: $intent")
-        return CommandResult.Accepted(command.copy(riskLevel = risk))
+        val decision = if (finalRisk == RiskLevel.MEDIUM) "ACCEPTED_MEDIUM" else "ACCEPTED"
+        record(command, commandId, allowed = true, risk = finalRisk,
+            requiresConfirmation = false, reason = "${finalRisk.name}-risk intent: $intent")
+        writeAudit(command, decision, finalRisk, "${finalRisk.name}-risk intent: $intent")
+        return CommandResult.Accepted(command.copy(riskLevel = finalRisk))
     }
 
     private fun confirmationPromptFor(intent: String, command: Command): String = when (intent) {
@@ -97,6 +117,7 @@ class PolicyEngine @Inject constructor(
         Intents.EMAIL_DRAFT     -> "Open email draft to ${command.entities["recipient"].orEmpty().ifEmpty { command.entities["contact"].orEmpty() }}?"
         Intents.CALENDAR_CREATE -> "Add calendar event '${command.entities["title"].orEmpty()}'?"
         Intents.SET_ALARM       -> "Set alarm for ${command.entities["time"].orEmpty()}?"
+        Intents.SET_TIMER       -> "Set timer for ${command.entities["length"].orEmpty()}s?"
         else                    -> "Proceed with this action?"
     }
 
@@ -156,5 +177,20 @@ class PolicyEngine @Inject constructor(
             "scrape.third_party_app",
             "cloud.sync_silent"
         )
+
+        /**
+         * Tier 3 (Externally Visible / System Side-Effect) tools that interact with
+         * external parties, communication hardware, or system scheduling/dialing.
+         */
+        val TIER_3_INTENTS: Set<String> = setOf(
+            Intents.SMS_DRAFT,
+            Intents.DIAL_NUMBER,
+            Intents.EMAIL_DRAFT,
+            Intents.CALENDAR_CREATE,
+            Intents.SET_ALARM,
+            Intents.SET_TIMER
+        )
+
+        fun isTier3Intent(intent: String): Boolean = intent in TIER_3_INTENTS
     }
 }

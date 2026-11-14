@@ -1,6 +1,7 @@
 package com.agentdesk.agent.command
 
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 
 /**
@@ -16,6 +17,7 @@ import com.agentdesk.core.common.model.RiskLevel
  * @param requiresConfirmation Whether the user must confirm before execution.
  * @param taskId Optional parent TaskExecutionEntity ID for multi-step DAG workflows.
  * @param stepIndex Index of this step within the multi-step DAG workflow.
+ * @param provenance Cryptographic provenance tracking data trust tier (USER_DIRECT, TRUSTED_APP_DATA, UNTRUSTED_EXTERNAL).
  */
 data class Command(
     val rawInput: String,
@@ -27,7 +29,8 @@ data class Command(
     val riskLevel: RiskLevel = RiskLevel.LOW,
     val requiresConfirmation: Boolean = false,
     val taskId: Long? = null,
-    val stepIndex: Int = 0
+    val stepIndex: Int = 0,
+    val provenance: DataProvenance = DataProvenance.USER_DIRECT
 )
 
 /**

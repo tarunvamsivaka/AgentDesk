@@ -146,10 +146,27 @@ open class KeyStoreManager @Inject constructor(
     }
 
     /**
+     * Asserts that only authenticated AES-GCM cipher modes are used throughout AgentDesk.
+     * CBC modes and unauthenticated padding (PKCS5/PKCS7) are strictly prohibited to prevent
+     * padding oracle and ciphertext malleability attacks.
+     */
+    open fun validateTransformation(transformation: String = AES_GCM_TRANSFORMATION) {
+        val upper = transformation.uppercase()
+        require(upper.contains("GCM") && !upper.contains("CBC") && !upper.contains("ECB")) {
+            "Insecure cipher transformation rejected: $transformation. Only authenticated AES-256-GCM is permitted."
+        }
+    }
+
+    /**
      * Initializes and returns an AES-256-GCM cipher in encryption mode using the master key.
+     * Guaranteed to use AES-256-GCM exclusively; insecure CBC/ECB fallbacks are rejected.
      */
     open fun createEncryptCipher(key: SecretKey = getOrCreateMasterKey()): Cipher {
+        validateTransformation(AES_GCM_TRANSFORMATION)
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        check(cipher.algorithm.contains("GCM", ignoreCase = true)) {
+            "Insecure cipher algorithm: ${cipher.algorithm}. Only AES-256-GCM is permitted."
+        }
         cipher.init(Cipher.ENCRYPT_MODE, key)
         return cipher
     }
@@ -169,9 +186,14 @@ open class KeyStoreManager @Inject constructor(
 
     /**
      * Initializes and returns an AES-256-GCM cipher in decryption mode using the master key and IV.
+     * Guaranteed to use AES-256-GCM exclusively; insecure CBC/ECB fallbacks are rejected.
      */
     open fun createDecryptCipher(iv: ByteArray, key: SecretKey = getOrCreateMasterKey()): Cipher {
+        validateTransformation(AES_GCM_TRANSFORMATION)
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        check(cipher.algorithm.contains("GCM", ignoreCase = true)) {
+            "Insecure cipher algorithm: ${cipher.algorithm}. Only AES-256-GCM is permitted."
+        }
         val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
         cipher.init(Cipher.DECRYPT_MODE, key, spec)
         return cipher

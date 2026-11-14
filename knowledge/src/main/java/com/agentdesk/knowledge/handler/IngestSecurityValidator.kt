@@ -2,6 +2,7 @@ package com.agentdesk.knowledge.handler
 
 import android.content.Context
 import android.net.Uri
+import com.agentdesk.core.common.model.DataProvenance
 import java.io.File
 import java.nio.charset.StandardCharsets
 
@@ -19,6 +20,18 @@ object IngestSecurityValidator {
     const val MAX_INGEST_BYTES = 25L * 1024L * 1024L // 25 MB
     val DOCX_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
     val PDF_MAGIC = "%PDF-".toByteArray(StandardCharsets.US_ASCII)
+
+    /**
+     * Resolves data provenance for ingested content.
+     * External files and shared items are strictly UNTRUSTED_EXTERNAL.
+     */
+    fun resolveProvenance(isUserAuthored: Boolean = false): DataProvenance {
+        return if (isUserAuthored) {
+            DataProvenance.TRUSTED_APP_DATA
+        } else {
+            DataProvenance.UNTRUSTED_EXTERNAL
+        }
+    }
 
     /**
      * Checks if a URI is safe to ingest.
@@ -43,38 +56,71 @@ object IngestSecurityValidator {
 
     private fun isUriSafeInternal(context: Context?, scheme: String, path: String): Boolean {
         // 1. Hard reject file:// schemes
-        if (scheme == "file") {
+        if (scheme == "file" || scheme.startsWith("file") || path.startsWith("file:", ignoreCase = true)) {
             return false
         }
 
         // 2. Reject path traversal
-        if (path.contains("..")) {
-            return false
-        }
+        val decodedPath = (try {
+            java.net.URLDecoder.decode(path, "UTF-8")
+        } catch (_: Exception) {
+            path
+        }) ?: path
+        val canonicalPath = (try {
+            File(decodedPath).canonicalPath
+        } catch (_: Exception) {
+            decodedPath
+        }) ?: decodedPath
+        val canonicalRawPath = (try {
+            File(path).canonicalPath
+        } catch (_: Exception) {
+            path
+        }) ?: path
 
-        // 3. Reject access to app's private data directories
-        val privateDataDir = context?.let { ctx ->
-            try {
-                File(ctx.applicationInfo?.dataDir ?: "").canonicalPath
-            } catch (_: Exception) {
-                ctx.filesDir?.parentFile?.canonicalPath.orEmpty()
-            }
-        }.orEmpty()
-
-        val lowerPath = path.lowercase()
-        if (privateDataDir.isNotEmpty()) {
-            val lowerDataDir = privateDataDir.lowercase()
-            if (lowerPath.startsWith(lowerDataDir)) {
+        val pathsToCheck = listOfNotNull(path, decodedPath, canonicalPath, canonicalRawPath)
+        for (p in pathsToCheck) {
+            val normalized = p.replace('\\', '/')
+            if (normalized.contains("..")) {
                 return false
             }
         }
 
-        if (lowerPath.contains("/databases") ||
-            lowerPath.contains("/shared_prefs") ||
-            lowerPath.contains("/app_webview") ||
-            lowerPath.contains("/no_backup")
-        ) {
-            return false
+        // 3. Reject access to app's private data directories (confused deputy defense)
+        val privateDirs = mutableListOf<String>()
+        context?.let { ctx ->
+            try {
+                ctx.applicationInfo?.dataDir?.let {
+                    if (it.isNotBlank()) privateDirs.add(File(it).canonicalPath.lowercase().replace('\\', '/'))
+                }
+            } catch (_: Exception) {}
+            try {
+                ctx.filesDir?.canonicalPath?.let { privateDirs.add(it.lowercase().replace('\\', '/')) }
+                ctx.filesDir?.parentFile?.canonicalPath?.let { privateDirs.add(it.lowercase().replace('\\', '/')) }
+            } catch (_: Exception) {}
+            try {
+                ctx.getDatabasePath("test.db")?.parentFile?.canonicalPath?.let { privateDirs.add(it.lowercase().replace('\\', '/')) }
+            } catch (_: Exception) {}
+            try {
+                ctx.noBackupFilesDir?.canonicalPath?.let { privateDirs.add(it.lowercase().replace('\\', '/')) }
+            } catch (_: Exception) {}
+        }
+
+        for (p in pathsToCheck) {
+            val lower = p.lowercase().replace('\\', '/')
+            for (dir in privateDirs) {
+                if (lower.startsWith(dir) || lower.contains(dir)) {
+                    return false
+                }
+            }
+            if (lower.contains("/databases") ||
+                lower.contains("/shared_prefs") ||
+                lower.contains("/app_webview") ||
+                lower.contains("/no_backup") ||
+                lower.contains("databases/") ||
+                lower.contains("shared_prefs/")
+            ) {
+                return false
+            }
         }
 
         return true
@@ -129,6 +175,7 @@ object IngestSecurityValidator {
      * Verifies file magic bytes:
      * - DOCX: PK\x03\x04
      * - PDF: %PDF-
+     * - Image formats: PNG, JPEG, GIF (for image sharing)
      * - UTF-8: valid UTF-8 text / markdown without binary NUL bytes
      */
     fun verifyMagicBytes(file: File, mimeType: String? = null): Boolean {
@@ -149,8 +196,32 @@ object IngestSecurityValidator {
             return true
         }
 
+        // Check images (PNG, JPEG, GIF)
+        if (isImageHeader(header, readBytes)) {
+            return true
+        }
+
         // Check UTF-8 validity for text / markdown
         return isValidUtf8(file)
+    }
+
+    private fun isImageHeader(header: ByteArray, readBytes: Int): Boolean {
+        if (readBytes < 4) return false
+        // PNG magic: \x89PNG
+        if (header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()) {
+            return true
+        }
+        // JPEG magic: \xFF\xD8\xFF
+        if (header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()) {
+            return true
+        }
+        // GIF magic: GIF8
+        if (header[0] == 0x47.toByte() && header[1] == 0x49.toByte() &&
+            header[2] == 0x46.toByte() && header[3] == 0x38.toByte()) {
+            return true
+        }
+        return false
     }
 
     private fun isValidUtf8(file: File): Boolean {
@@ -167,6 +238,8 @@ object IngestSecurityValidator {
             if (nullCount > 2) return false
 
             val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             decoder.decode(java.nio.ByteBuffer.wrap(sample))
             true
         } catch (_: Exception) {

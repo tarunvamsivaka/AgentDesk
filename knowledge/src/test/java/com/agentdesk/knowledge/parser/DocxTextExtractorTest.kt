@@ -127,6 +127,20 @@ class DocxTextExtractorTest {
         assertNull("Stream exceeding 25 MB compressed limit must be rejected", extracted)
     }
 
+    @Test
+    fun testRejectZipBombHighCompressionRatio() {
+        // Build a highly compressible archive bomb (> 100:1 ratio, > 1 MB uncompressed)
+        val repetitiveXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+            append("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>""")
+            append("<w:p/>".repeat(300_000))
+            append("""</w:body></w:document>""")
+        }
+        val docxBytes = createMockDocx(mapOf("word/document.xml" to repetitiveXml))
+        val extracted = DocxTextExtractor.extractText(ByteArrayInputStream(docxBytes))
+        assertNull("Simulated high-compression ZIP-bomb (> 100:1) must be rejected", extracted)
+    }
+
     private fun createMockDocx(entries: Map<String, String>): ByteArray {
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->

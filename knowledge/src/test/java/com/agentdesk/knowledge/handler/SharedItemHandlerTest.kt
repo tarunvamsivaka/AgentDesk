@@ -136,10 +136,24 @@ class SharedItemHandlerTest {
             )
         )
 
+        // URL encoded traversal %2e%2e must be rejected
+        org.junit.Assert.assertFalse(
+            IngestSecurityValidator.isUriStringSafe(
+                uriString = "content://com.agentdesk.provider/%2e%2e/%2e%2e/databases/agentdesk.db"
+            )
+        )
+
         // Databases / private path must be rejected
         org.junit.Assert.assertFalse(
             IngestSecurityValidator.isUriStringSafe(
                 uriString = "content://com.agentdesk.provider/data/data/com.agentdesk/databases/agentdesk.db"
+            )
+        )
+
+        // shared_prefs path must be rejected
+        org.junit.Assert.assertFalse(
+            IngestSecurityValidator.isUriStringSafe(
+                uriString = "content://com.agentdesk.provider/shared_prefs/secret.xml"
             )
         )
 
@@ -150,13 +164,35 @@ class SharedItemHandlerTest {
             )
         )
 
-        // Magic bytes validation
+        // Magic bytes validation: DOCX
         val docxFile = File.createTempFile("test_docx", ".docx").apply {
             writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00, 0x00))
             deleteOnExit()
         }
         org.junit.Assert.assertTrue(IngestSecurityValidator.verifyMagicBytes(docxFile))
 
+        // Magic bytes validation: PDF (%PDF-)
+        val pdfFile = File.createTempFile("test_pdf", ".pdf").apply {
+            writeBytes("%PDF-1.7\n%test".toByteArray(Charsets.US_ASCII))
+            deleteOnExit()
+        }
+        org.junit.Assert.assertTrue(IngestSecurityValidator.verifyMagicBytes(pdfFile))
+
+        // Magic bytes validation: UTF-8 text/markdown
+        val mdFile = File.createTempFile("test_md", ".md").apply {
+            writeText("# Markdown Document\n\nContent goes here.", Charsets.UTF_8)
+            deleteOnExit()
+        }
+        org.junit.Assert.assertTrue(IngestSecurityValidator.verifyMagicBytes(mdFile))
+
+        // Magic bytes validation: PNG image
+        val pngFile = File.createTempFile("test_png", ".png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            deleteOnExit()
+        }
+        org.junit.Assert.assertTrue(IngestSecurityValidator.verifyMagicBytes(pngFile))
+
+        // Magic bytes validation: Corrupted / binary garbage rejected
         val binaryFile = File.createTempFile("bad", ".bin").apply {
             writeBytes(byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x01, 0x02))
             deleteOnExit()

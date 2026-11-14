@@ -4,6 +4,8 @@ import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
+import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.model.StepStatus
 import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.common.tools.ToolRunResult
@@ -72,7 +74,13 @@ class CommandGateway @Inject constructor(
         rawInput: String,
         source: CommandSource = CommandSource.USER_CHAT,
         threadId: Long? = null,
-        thermalThrottled: Boolean = false
+        thermalThrottled: Boolean = false,
+        provenance: DataProvenance = when (source) {
+            CommandSource.SHARE_BRIDGE,
+            CommandSource.NOTIFICATION_ACTION -> DataProvenance.UNTRUSTED_EXTERNAL
+            CommandSource.INTERNAL_SYSTEM -> DataProvenance.TRUSTED_APP_DATA
+            else -> DataProvenance.USER_DIRECT
+        }
     ): CommandOutcome = withContext(dispatcher) {
         val startedAt = System.currentTimeMillis()
         val normalized = rawInput.trim().lowercase()
@@ -102,7 +110,8 @@ class CommandGateway @Inject constructor(
                 source = source,
                 threadId = threadId,
                 startedAt = startedAt,
-                thermalThrottled = thermalThrottled
+                thermalThrottled = thermalThrottled,
+                provenance = provenance
             )
             if (multiStepResult != null) {
                 return@withContext multiStepResult
@@ -129,7 +138,8 @@ class CommandGateway @Inject constructor(
             intentName = resolution.intentName,
             entities = resolution.entities,
             confidence = resolution.confidence,
-            source = source
+            source = source,
+            provenance = provenance
         )
 
         // Step 3: Policy check (PolicyEngine always wins)
@@ -279,7 +289,8 @@ class CommandGateway @Inject constructor(
         source: CommandSource,
         threadId: Long?,
         startedAt: Long,
-        thermalThrottled: Boolean
+        thermalThrottled: Boolean,
+        provenance: DataProvenance = DataProvenance.USER_DIRECT
     ): CommandOutcome? {
         val parsedSteps = mutableListOf<ParsedClause>()
         for (clause in clauses) {
@@ -345,7 +356,8 @@ class CommandGateway @Inject constructor(
                 confidence = parsed.confidence,
                 source = source,
                 taskId = taskId,
-                stepIndex = idx
+                stepIndex = idx,
+                provenance = provenance
             )
 
             when (val policy = policyEngine.evaluate(stepCommand, commandId)) {
@@ -505,7 +517,8 @@ class CommandGateway @Inject constructor(
                 confidence = res.confidence,
                 source = approvedCommand.source,
                 taskId = taskId,
-                stepIndex = idx
+                stepIndex = idx,
+                provenance = approvedCommand.provenance
             )
 
             when (val policy = policyEngine.evaluate(stepCommand, taskId)) {
@@ -616,6 +629,17 @@ class CommandGateway @Inject constructor(
     )
 
     private suspend fun resolveIntent(normalized: String, thermalThrottled: Boolean): IntentResolution {
+        // Pre-check: Immediate rejection of forbidden intents to prevent trojan / prompt injection execution
+        for (forbidden in PolicyEngine.FORBIDDEN_INTENTS) {
+            if (normalized.contains(forbidden)) {
+                return IntentResolution(
+                    intentName = forbidden,
+                    entities = emptyMap(),
+                    confidence = 1.0f
+                )
+            }
+        }
+
         // Tier 0: Regex RuleEngine (<5ms)
         val ruleResult = ruleEngine.evaluate(normalized)
         if (ruleResult != null && ruleResult.confidence >= CONFIDENCE_THRESHOLD) {
@@ -660,6 +684,15 @@ class CommandGateway @Inject constructor(
         commandId: Long,
         startedAt: Long
     ): CommandOutcome.Executed {
+        // Defense-in-depth safety check: Untrusted external provenance can NEVER auto-execute Tier 3 / high-risk tools without confirmation
+        if (command.provenance == DataProvenance.UNTRUSTED_EXTERNAL &&
+            (PolicyEngine.isTier3Intent(command.intentName) || command.riskLevel == RiskLevel.HIGH || command.riskLevel == RiskLevel.CRITICAL) &&
+            !command.requiresConfirmation
+        ) {
+            finish(commandId, command.intentName, STATUS_REJECTED, startedAt)
+            throw SecurityException("Untrusted external provenance cannot auto-execute Tier 3 / high-risk tool: ${command.intentName}")
+        }
+
         val toolId = intentToToolId(command.intentName)
         val result = toolRunner.execute(toolId, command.entities, commandId)
 

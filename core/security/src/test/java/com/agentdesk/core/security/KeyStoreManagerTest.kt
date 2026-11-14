@@ -146,4 +146,26 @@ class KeyStoreManagerTest {
         assertNotNull("Cipher bound inside CryptoObject must not be null", cipher)
         assertTrue("Bound cipher must be AES/GCM", cipher!!.algorithm.contains("AES") && cipher.algorithm.contains("GCM"))
     }
+
+    @Test
+    fun testCipherUsageGuaranteesAesGcmAndRejectsCbc() {
+        // Enforce AES/GCM/NoPadding transformation
+        assertEquals("AES/GCM/NoPadding", KeyStoreManager.AES_GCM_TRANSFORMATION)
+        keyStoreManager.validateTransformation("AES/GCM/NoPadding")
+
+        // Insecure transformations (CBC, ECB) must be rejected with IllegalArgumentException
+        try {
+            keyStoreManager.validateTransformation("AES/CBC/PKCS5Padding")
+            org.junit.Assert.fail("CBC cipher mode must be rejected")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("rejected"))
+        }
+
+        try {
+            keyStoreManager.validateTransformation("AES/ECB/PKCS5Padding")
+            org.junit.Assert.fail("ECB cipher mode must be rejected")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("rejected"))
+        }
+    }
 }

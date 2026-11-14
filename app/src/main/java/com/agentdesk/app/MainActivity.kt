@@ -134,12 +134,17 @@ private fun AgentDeskRoot(
             color = MaterialTheme.colorScheme.background
         ) {}
     } else if (isLocked) {
+        var lockoutSeconds by remember { mutableStateOf(appLockManager.getRemainingLockoutMillis() / 1000L) }
         LockScreen(
             onBiometricRequest = {
                 appLockManager.authenticate(
                     activity = activity,
-                    onSuccess = { isLocked = false; lockError = null },
-                    onFailure = { lockError = "Authentication failed. Try again." },
+                    onSuccess = { isLocked = false; lockError = null; lockoutSeconds = 0L },
+                    onFailure = {
+                        val rem = appLockManager.getRemainingLockoutMillis() / 1000L
+                        lockoutSeconds = rem
+                        lockError = if (rem > 0) "Locked out for ${rem}s." else "Authentication failed. Try again."
+                    },
                     onError = { msg -> lockError = msg }
                 )
             },
@@ -148,12 +153,16 @@ private fun AgentDeskRoot(
                     if (appLockManager.verifyPin(pin)) {
                         isLocked = false
                         lockError = null
+                        lockoutSeconds = 0L
                     } else {
-                        lockError = "Incorrect PIN."
+                        val rem = appLockManager.getRemainingLockoutMillis() / 1000L
+                        lockoutSeconds = rem
+                        lockError = if (rem > 0) "Too many failed attempts. Try again in ${rem}s." else "Incorrect PIN."
                     }
                 }
             },
-            errorMessage = lockError
+            errorMessage = lockError,
+            remainingLockoutSeconds = lockoutSeconds
         )
     } else {
         AppNavHost(startDestination = startDestination!!)

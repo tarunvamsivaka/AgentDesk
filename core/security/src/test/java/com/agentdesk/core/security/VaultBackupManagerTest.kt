@@ -72,8 +72,9 @@ class VaultBackupManagerTest {
         val password = "MyVaultPassword".toCharArray()
 
         val vaultData = vaultBackupManager.encryptVault(payload, password)
-        // Tamper with byte in the HMAC region (offset: 4 magic + 1 version + 16 salt + 12 IV = 33)
-        vaultData[35] = (vaultData[35].toInt() xor 0xAA).toByte()
+        // Tamper with byte in the HMAC region (offset: header + salt + IV)
+        val hmacOffset = VaultBackupManager.HEADER_V2.size + VaultBackupManager.SALT_LENGTH + VaultBackupManager.IV_LENGTH
+        vaultData[hmacOffset + 1] = (vaultData[hmacOffset + 1].toInt() xor 0xAA).toByte()
 
         vaultBackupManager.decryptVault(vaultData, password)
     }

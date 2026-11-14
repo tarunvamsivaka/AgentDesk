@@ -53,6 +53,9 @@ object DocxTextExtractor {
 
                         // Security: Hardening XML parser against XXE and Billion Laughs
                         try {
+                            factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                        } catch (_: Exception) {}
+                        try {
                             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
                         } catch (_: Exception) {}
                         try {
@@ -131,6 +134,11 @@ object DocxTextExtractor {
 
         companion object {
             const val MAX_CHARS = 500_000
+        }
+
+        override fun resolveEntity(publicId: String?, systemId: String?): org.xml.sax.InputSource {
+            // XXE defense: do not resolve external entities
+            return org.xml.sax.InputSource(java.io.StringReader(""))
         }
 
         override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {

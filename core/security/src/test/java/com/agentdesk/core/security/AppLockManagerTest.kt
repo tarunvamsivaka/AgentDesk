@@ -1,9 +1,13 @@
 package com.agentdesk.core.security
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -15,6 +19,7 @@ import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
 import java.util.Arrays
+import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -31,15 +36,16 @@ import javax.crypto.spec.PBEKeySpec
 class AppLockManagerTest {
 
     private lateinit var tempFile: File
+    private lateinit var testDataStore: DataStore<Preferences>
     private lateinit var appLockManager: AppLockManager
 
     @Before
     fun setUp() {
         tempFile = File.createTempFile("test_app_lock", ".preferences_pb")
-        val dataStore = PreferenceDataStoreFactory.create(
+        testDataStore = PreferenceDataStoreFactory.create(
             scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         ) { tempFile }
-        appLockManager = AppLockManager(dataStore = dataStore)
+        appLockManager = AppLockManager(dataStore = testDataStore)
     }
 
     @After
@@ -100,14 +106,14 @@ class AppLockManagerTest {
     }
 
     // -------------------------------------------------------------------------
-    // 2. Iteration Count Verification (10,000 Iterations)
+    // 2. Iteration Count Verification (100,000 Iterations)
     // -------------------------------------------------------------------------
 
     @Test
-    fun `iteration count is exactly 10,000`() {
+    fun `iteration count is at least 100,000`() {
         assertEquals(
-            "AppLockManager must strictly enforce 10,000 PBKDF2 iterations",
-            10_000,
+            "AppLockManager must strictly enforce 100,000 PBKDF2 iterations",
+            100_000,
             AppLockManager.PBKDF2_ITERATIONS
         )
     }
@@ -268,5 +274,110 @@ class AppLockManagerTest {
 
         // Verifying PIN after disable should return false
         assertFalse(appLockManager.verifyPin("5678"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Failed Attempts Counter & Exponential Lockout Delay Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `failed attempts increment on wrong PIN and 5 failures trigger 30s lockout`() = runBlocking {
+        var currentTime = 1000000L
+        appLockManager.currentTimeProvider = { currentTime }
+        appLockManager.enableLock("1234")
+
+        assertEquals(0, appLockManager.getFailedAttempts())
+        assertFalse(appLockManager.isLockedOut())
+
+        // 4 failed attempts should not trigger lockout
+        for (i in 1..4) {
+            val res = appLockManager.verifyPin("9999")
+            assertFalse(res)
+            assertEquals(i, appLockManager.getFailedAttempts())
+            assertFalse("Should not be locked out before 5 attempts", appLockManager.isLockedOut())
+            assertEquals(0L, appLockManager.getRemainingLockoutMillis())
+        }
+
+        // 5th failed attempt triggers 30s lockout
+        val res5 = appLockManager.verifyPin("9999")
+        assertFalse(res5)
+        assertEquals(5, appLockManager.getFailedAttempts())
+        assertTrue("Must be locked out after 5 failed attempts", appLockManager.isLockedOut())
+        assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
+
+        // While locked out, even the correct PIN is rejected immediately
+        val resWhileLocked = appLockManager.verifyPin("1234")
+        assertFalse("Must reject even correct PIN during active lockout", resWhileLocked)
+
+        // Advance clock by 30 seconds
+        currentTime += 30_000L
+        assertFalse("Lockout should expire after 30 seconds", appLockManager.isLockedOut())
+        assertEquals(0L, appLockManager.getRemainingLockoutMillis())
+
+        // Now correct PIN should succeed and reset failed attempts
+        val resUnlocked = appLockManager.verifyPin("1234")
+        assertTrue("Correct PIN after lockout expiry must succeed", resUnlocked)
+        assertEquals(0, appLockManager.getFailedAttempts())
+        assertFalse(appLockManager.isLockedOut())
+    }
+
+    @Test
+    fun `exponential lockout doubles duration on subsequent failures`() = runBlocking {
+        var currentTime = 2000000L
+        appLockManager.currentTimeProvider = { currentTime }
+        appLockManager.enableLock("1234")
+
+        // 5 failed attempts -> 30s
+        repeat(5) { appLockManager.verifyPin("0000") }
+        assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Advance 30s to expire first lockout
+        currentTime += 30_000L
+        assertFalse(appLockManager.isLockedOut())
+
+        // 6th failed attempt -> 60s lockout
+        appLockManager.verifyPin("0000")
+        assertEquals(6, appLockManager.getFailedAttempts())
+        assertTrue(appLockManager.isLockedOut())
+        assertEquals(60_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Advance 60s
+        currentTime += 60_000L
+        assertFalse(appLockManager.isLockedOut())
+
+        // 7th failed attempt -> 120s lockout
+        appLockManager.verifyPin("0000")
+        assertEquals(7, appLockManager.getFailedAttempts())
+        assertTrue(appLockManager.isLockedOut())
+        assertEquals(120_000L, appLockManager.getRemainingLockoutMillis())
+    }
+
+    @Test
+    fun `legacy 10,000-iteration PIN verifies and automatically upgrades to 100,000`() = runBlocking {
+        // Compute legacy 10,000 round hash manually
+        val salt = AppLockManager.generateSalt()
+        val legacyHash = appLockManager.pbkdf2("4321", salt, AppLockManager.LEGACY_PBKDF2_ITERATIONS)
+
+        // Persist directly into DataStore
+        testDataStore.edit { prefs ->
+            prefs[AppLockManager.SALT_KEY] = Base64.getEncoder().encodeToString(salt)
+            prefs[AppLockManager.HASH_KEY] = Base64.getEncoder().encodeToString(legacyHash)
+            prefs[AppLockManager.ENABLED_KEY] = "true"
+        }
+        appLockManager.lock()
+
+        val verified = appLockManager.verifyPin("4321")
+        assertTrue("Legacy 10k PIN must verify successfully", verified)
+        assertFalse("App must be unlocked", appLockManager.isLocked())
+
+        // Verify that stored hash has been upgraded to 100,000 iterations
+        val updatedPrefs = testDataStore.data.first()
+        val updatedHashB64: String = updatedPrefs[AppLockManager.HASH_KEY] ?: ""
+        val updatedHash = Base64.getDecoder().decode(updatedHashB64)
+        val expected100kHash = appLockManager.pbkdf2("4321", salt, AppLockManager.PBKDF2_ITERATIONS)
+        assertTrue(
+            "Stored hash must be upgraded to 100,000 PBKDF2 iterations",
+            MessageDigest.isEqual(expected100kHash, updatedHash)
+        )
     }
 }
