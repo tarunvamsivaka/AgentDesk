@@ -2,13 +2,19 @@ package com.agentdesk.core.persistence.di
 
 import android.content.Context
 import androidx.room.Room
+import com.agentdesk.core.persistence.cleaner.DatabaseUserDataCleaner
+import com.agentdesk.core.persistence.cleaner.UserDataCleaner
+import com.agentdesk.core.persistence.crypto.DatabasePassphraseProvider
+import com.agentdesk.core.persistence.crypto.DefaultDatabasePassphraseProvider
 import com.agentdesk.core.persistence.dao.*
 import com.agentdesk.core.persistence.db.AgentDeskDatabase
+import com.agentdesk.core.persistence.db.DatabaseMigrationHelper
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import javax.inject.Singleton
 
 @Module
@@ -17,14 +23,44 @@ object PersistenceModule {
 
     @Provides
     @Singleton
-    fun provideDatabase(@ApplicationContext context: Context): AgentDeskDatabase {
-        return Room.databaseBuilder(
+    fun provideDatabasePassphraseProvider(
+        @ApplicationContext context: Context
+    ): DatabasePassphraseProvider {
+        return DefaultDatabasePassphraseProvider(context)
+    }
+
+    @Provides
+    @Singleton
+    fun provideDatabase(
+        @ApplicationContext context: Context,
+        passphraseProvider: DatabasePassphraseProvider
+    ): AgentDeskDatabase {
+        val isNativeLoaded = try {
+            System.loadLibrary("sqlcipher")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            // Native SQLCipher library not present in host desktop JVM unit test environment
+            false
+        }
+
+        val passphrase = passphraseProvider.getOrCreatePassphrase()
+        if (isNativeLoaded) {
+            DatabaseMigrationHelper.enableFallbackCipherForTesting = false
+            DatabaseMigrationHelper.migrateIfPlaintext(context, "agentdesk.db", passphrase)
+        }
+
+        val builder = Room.databaseBuilder(
             context,
             AgentDeskDatabase::class.java,
             "agentdesk.db"
         )
             .addMigrations(*com.agentdesk.core.persistence.db.Migrations.ALL_MIGRATIONS)
-            .build()
+
+        if (isNativeLoaded) {
+            builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
+        }
+
+        return builder.build()
     }
 
     @Provides
@@ -65,4 +101,8 @@ object PersistenceModule {
 
     @Provides
     fun provideUserHabitDao(db: AgentDeskDatabase): UserHabitDao = db.userHabitDao()
+
+    @Provides
+    @Singleton
+    fun provideUserDataCleaner(db: AgentDeskDatabase): UserDataCleaner = DatabaseUserDataCleaner(db)
 }

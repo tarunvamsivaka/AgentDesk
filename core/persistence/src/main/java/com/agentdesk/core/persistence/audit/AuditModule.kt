@@ -12,6 +12,12 @@ abstract class AuditModule {
 
     @Binds
     @Singleton
+    abstract fun bindAuditKeyProvider(
+        impl: DefaultAuditKeyProvider
+    ): AuditKeyProvider
+
+    @Binds
+    @Singleton
     abstract fun bindAuditReceiptSigner(
         impl: DefaultAuditReceiptSigner
     ): AuditReceiptSigner

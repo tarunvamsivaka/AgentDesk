@@ -23,6 +23,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 ksp {
@@ -43,5 +46,8 @@ dependencies {
     implementation(libs.workmanager)
     implementation(libs.hilt.work)
     ksp(libs.hilt.compiler)
+    implementation(libs.sqlcipher)
+    implementation(libs.sqlite)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

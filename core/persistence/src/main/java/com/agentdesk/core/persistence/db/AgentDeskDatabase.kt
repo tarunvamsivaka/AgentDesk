@@ -3,6 +3,7 @@ package com.agentdesk.core.persistence.db
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.withTransaction
 import com.agentdesk.core.persistence.converter.AppConverters
 import com.agentdesk.core.persistence.dao.*
 import com.agentdesk.core.persistence.entity.*
@@ -55,4 +56,18 @@ abstract class AgentDeskDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun conversationDao(): ConversationDao
     abstract fun userHabitDao(): UserHabitDao
+
+    /**
+     * Atomically clears all local user data across knowledge, notes, and audit tables.
+     */
+    open suspend fun clearAllUserData() {
+        withTransaction {
+            knowledgeDao().deleteAllChunks()
+            knowledgeDao().deleteAllDocuments()
+            knowledgeDao().deleteAllSources()
+            knowledgeDao().deleteAllSharedItems()
+            noteDao().deleteAll()
+            auditDao().deleteAll()
+        }
+    }
 }
