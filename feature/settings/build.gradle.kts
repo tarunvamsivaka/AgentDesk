@@ -19,6 +19,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -27,8 +30,6 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:persistence"))
     implementation(project(":agent"))
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
@@ -41,4 +42,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
+    testImplementation(libs.datastore.preferences)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

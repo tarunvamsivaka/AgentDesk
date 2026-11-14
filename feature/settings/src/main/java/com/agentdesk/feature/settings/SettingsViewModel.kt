@@ -2,14 +2,13 @@ package com.agentdesk.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.room.withTransaction
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConsentDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
+import com.agentdesk.core.persistence.cleaner.UserDataCleaner
 import com.agentdesk.core.persistence.dao.NoteDao
-import com.agentdesk.core.persistence.db.AgentDeskDatabase
 import com.agentdesk.core.persistence.entity.ConsentRecordEntity
 import com.agentdesk.core.persistence.entity.NoteEntity
 import com.agentdesk.core.security.AppLockManager
@@ -42,7 +41,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val appLockManager: AppLockManager,
-    private val agentDeskDatabase: AgentDeskDatabase,
+    private val userDataCleaner: UserDataCleaner,
     private val consentDao: ConsentDao,
     private val noteDao: NoteDao,
     private val knowledgeDao: KnowledgeDao,
@@ -97,14 +96,7 @@ class SettingsViewModel @Inject constructor(
     fun deleteAllLocalData() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                agentDeskDatabase.withTransaction {
-                    knowledgeDao.deleteAllChunks()
-                    knowledgeDao.deleteAllDocuments()
-                    knowledgeDao.deleteAllSources()
-                    knowledgeDao.deleteAllSharedItems()
-                    noteDao.deleteAll()
-                    auditDao.deleteAll()
-                }
+                userDataCleaner.clearAllUserData()
             }
         }
     }
