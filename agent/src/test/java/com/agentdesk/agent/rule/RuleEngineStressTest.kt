@@ -190,9 +190,10 @@ class RuleEngineStressTest {
         assertEquals(Intents.NAVIGATE_MAP, nav3?.intentName)
         assertEquals("home", nav3?.entities?.get("destination"))
 
-        // BUG FINDING: "open google maps" is shadowed by WEB_SEARCH because "google\s+(.+)" is unanchored!
+        // Resolved shadowing: "open google maps" correctly resolves to APP_OPEN
         val appGoogle = engine.evaluate("open google maps")
-        assertEquals("Demonstrates shadowing: 'google' inside app name triggers WEB_SEARCH", Intents.WEB_SEARCH, appGoogle?.intentName)
+        assertEquals(Intents.APP_OPEN, appGoogle?.intentName)
+        assertEquals("google maps", appGoogle?.entities?.get("appName"))
 
         // Generic app opens without 'google' resolve to APP_OPEN
         val app1 = engine.evaluate("open maps")

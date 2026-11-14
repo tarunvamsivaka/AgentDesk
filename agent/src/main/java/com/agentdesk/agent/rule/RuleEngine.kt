@@ -134,7 +134,7 @@ class RuleEngine @Inject constructor() {
             ),
             Rule(
                 intentName = Intents.WEB_SEARCH,
-                pattern = Regex("""(?:search\s+(?:the\s+)?(?:web|online|internet)\s+(?:for\s+)?|google\s+)(.+)"""),
+                pattern = Regex("""^(?:search\s+(?:the\s+)?(?:web|online|internet)\s+(?:for\s+)?|google\s+)(.+)"""),
                 extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
             ),
             Rule(

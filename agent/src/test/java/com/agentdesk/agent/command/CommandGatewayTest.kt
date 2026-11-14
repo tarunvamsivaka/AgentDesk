@@ -1,7 +1,10 @@
 package com.agentdesk.agent.command
 
 import com.agentdesk.agent.policy.PolicyEngine
+import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
+import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.model.StepStatus
 import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.common.tools.ToolRunResult
@@ -29,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
@@ -418,5 +422,199 @@ class CommandGatewayTest {
         assertEquals("multi_step_workflow", multiExecuted.intentName)
         assertEquals(1, taskDao.tasks.size)
         assertEquals(2, taskDao.steps.size)
+    }
+
+    // ─── Milestone 3: PolicyEngine Enforcement on executeConfirmed ─────────────
+
+    @Test
+    fun `executeConfirmed with allowed commands executes cleanly`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("draft_sms", true, "SMS drafted.")
+        val smsCommand = Command(
+            rawInput = "draft sms to Bob",
+            normalizedInput = "draft sms to bob",
+            intentName = "message.draft_sms",
+            entities = mapOf("contact" to "Bob", "message" to "Hello"),
+            source = CommandSource.USER_CHAT
+        )
+
+        val outcome = gateway.executeConfirmed(smsCommand)
+        assertTrue(outcome is CommandOutcome.Executed)
+        assertEquals(1, toolRunner.invoked.size)
+        assertEquals("draft_sms", toolRunner.invoked.single().first)
+        assertEquals(CommandGateway.STATUS_COMPLETED, commandDao.statusUpdates.last().status)
+
+        // Dialer
+        toolRunner.invoked.clear()
+        toolRunner.nextResult = ToolRunResult("open_dialer", true, "Dialer opened.")
+        val dialerCommand = Command(
+            rawInput = "dial 555-0199",
+            normalizedInput = "dial 555-0199",
+            intentName = Intents.DIAL_NUMBER,
+            entities = mapOf("contact" to "555-0199"),
+            source = CommandSource.USER_CHAT
+        )
+
+        val dialerOutcome = gateway.executeConfirmed(dialerCommand)
+        assertTrue(dialerOutcome is CommandOutcome.Executed)
+        assertEquals(1, toolRunner.invoked.size)
+        assertEquals("open_dialer", toolRunner.invoked.single().first)
+    }
+
+    @Test
+    fun `executeConfirmed strictly vetoes all 10 FORBIDDEN_INTENTS throwing SecurityException with 0 tools executed`() = runBlocking {
+        val forbiddenIntents = PolicyEngine.FORBIDDEN_INTENTS
+
+        assertEquals("Must verify all 10 defined forbidden intents", 10, forbiddenIntents.size)
+
+        for (forbiddenIntent in forbiddenIntents) {
+            toolRunner.invoked.clear()
+            commandDao.inserted.clear()
+
+            val command = Command(
+                rawInput = "trigger forbidden $forbiddenIntent",
+                normalizedInput = "trigger forbidden $forbiddenIntent",
+                intentName = forbiddenIntent,
+                confidence = 1.0f,
+                source = CommandSource.USER_CHAT
+            )
+
+            try {
+                gateway.executeConfirmed(command)
+                fail("Expected SecurityException for forbidden intent '$forbiddenIntent'")
+            } catch (e: SecurityException) {
+                assertTrue("Exception message must cite policy rejection", e.message?.isNotEmpty() == true)
+            }
+
+            // Invariant 1: Exactly 0 tools must execute
+            assertTrue("Zero tools may execute for forbidden intent $forbiddenIntent", toolRunner.invoked.isEmpty())
+
+            // Invariant 2: Zero command records persisted on confirmed execution
+            assertTrue("No command record may be persisted for forbidden confirmed command", commandDao.inserted.isEmpty())
+
+            // Invariant 3: AuditDao records DENIED event with HIGH risk
+            val lastAudit = auditDao.events.last()
+            assertEquals("DENIED", lastAudit.eventType)
+            assertEquals(RiskLevel.HIGH, lastAudit.riskLevel)
+            assertEquals(forbiddenIntent, lastAudit.targetId)
+
+            // Invariant 4: PolicyDecisionDao records allowed = false
+            val lastDecision = policyDecisionDao.decisions.last()
+            assertEquals(forbiddenIntent, lastDecision.intentName)
+            assertFalse(lastDecision.allowed)
+        }
+    }
+
+    @Test
+    fun `executeConfirmed with blank or whitespace intent strictly throws SecurityException with 0 tools executed`() = runBlocking {
+        val blankIntents = listOf("", "   ", "\t\n")
+
+        for (blank in blankIntents) {
+            toolRunner.invoked.clear()
+            commandDao.inserted.clear()
+
+            val command = Command(
+                rawInput = "do blank",
+                normalizedInput = "do blank",
+                intentName = blank,
+                source = CommandSource.USER_CHAT
+            )
+
+            try {
+                gateway.executeConfirmed(command)
+                fail("Expected SecurityException for blank intent '$blank'")
+            } catch (e: SecurityException) {
+                // Expected
+            }
+
+            assertTrue("Zero tools may execute for blank intent", toolRunner.invoked.isEmpty())
+            assertTrue("No command record may be persisted", commandDao.inserted.isEmpty())
+        }
+    }
+
+    @Test
+    fun `multi-step confirmed step tampered to forbidden intent throws SecurityException and halts DAG`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("create_note", true, "Note saved: groceries")
+
+        val outcome = gateway.submitText("create note buy eggs and then draft sms to Alice saying running late")
+        assertTrue(outcome is CommandOutcome.NeedsUserConfirmation)
+        val pending = outcome as CommandOutcome.NeedsUserConfirmation
+        assertEquals("message.draft_sms", pending.command.intentName)
+        assertEquals(1, pending.stepIndex)
+
+        // Only step 0 tool has run so far
+        assertEquals(listOf("create_note"), toolRunner.invoked.map { it.first })
+
+        // Adversary tampers confirmed step to forbidden intent: message.send_sms_silent
+        val tamperedCommand = pending.command.copy(intentName = "message.send_sms_silent")
+
+        try {
+            gateway.executeConfirmed(tamperedCommand)
+            fail("Expected SecurityException when resuming tampered multi-step command")
+        } catch (e: SecurityException) {
+            assertTrue("Exception should indicate policy violation", e.message?.isNotEmpty() == true)
+        }
+
+        // Tool execution must NOT have occurred for step 1
+        assertEquals("No further tools should have executed", listOf("create_note"), toolRunner.invoked.map { it.first })
+
+        // Task DAG must be marked FAILED
+        val task = taskDao.tasks.single()
+        assertEquals(TaskStatus.FAILED, task.status)
+
+        // Step 1 must be marked FAILED
+        assertEquals(StepStatus.FAILED, taskDao.steps[1].status)
+
+        // Audit log must record DENIED event with HIGH risk
+        val lastAudit = auditDao.events.last()
+        assertEquals("DENIED", lastAudit.eventType)
+        assertEquals(RiskLevel.HIGH, lastAudit.riskLevel)
+        assertEquals("message.send_sms_silent", lastAudit.targetId)
+    }
+
+    @Test
+    fun `multi-step confirmed step tampered to file_delete_silent marks remaining steps skipped and task failed`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("generic_tool", true, "Done.")
+
+        // 3-step workflow: create note -> draft sms -> set alarm
+        val outcome = gateway.submitText("create note meeting and then draft sms to Bob saying test and then set alarm at 9am")
+        assertTrue(outcome is CommandOutcome.NeedsUserConfirmation)
+        val pending = outcome as CommandOutcome.NeedsUserConfirmation
+        assertEquals(1, pending.stepIndex)
+
+        // Adversary tampers to file.delete_silent
+        val tamperedCommand = pending.command.copy(intentName = "file.delete_silent")
+
+        try {
+            gateway.executeConfirmed(tamperedCommand)
+            fail("Expected SecurityException for tampered file.delete_silent")
+        } catch (e: SecurityException) {
+            // Expected
+        }
+
+        val task = taskDao.tasks.single()
+        assertEquals(TaskStatus.FAILED, task.status)
+        assertEquals(StepStatus.FAILED, taskDao.steps[1].status)
+        assertEquals(StepStatus.SKIPPED, taskDao.steps[2].status)
+
+        val lastAudit = auditDao.events.last()
+        assertEquals("DENIED", lastAudit.eventType)
+        assertEquals(RiskLevel.HIGH, lastAudit.riskLevel)
+        assertEquals("file.delete_silent", lastAudit.targetId)
+    }
+
+    @Test
+    fun `executeConfirmed with null threadId handles safely`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("draft_sms", true, "SMS drafted.")
+        val command = Command(
+            rawInput = "draft sms to Alice",
+            normalizedInput = "draft sms to alice",
+            intentName = "message.draft_sms",
+            source = CommandSource.USER_CHAT
+        )
+
+        val outcome = gateway.executeConfirmed(command, threadId = null)
+        assertTrue(outcome is CommandOutcome.Executed)
+        assertEquals(1, commandDao.inserted.size)
+        assertEquals(null, commandDao.inserted.single().threadId)
     }
 }

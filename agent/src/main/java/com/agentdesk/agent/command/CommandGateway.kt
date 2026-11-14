@@ -4,6 +4,7 @@ import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.model.StepStatus
 import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.common.tools.ToolRunResult
@@ -165,6 +166,31 @@ class CommandGateway @Inject constructor(
         }
 
         // Case 2: Standard single-command confirmation
+        // Evaluate PolicyEngine: forbidden or rejected intents strictly throw SecurityException
+        val policy = policyEngine.evaluate(command)
+        if (policy is CommandResult.Rejected || command.intentName in PolicyEngine.FORBIDDEN_INTENTS || command.intentName.isBlank()) {
+            val reason = if (policy is CommandResult.Rejected) {
+                policy.reason
+            } else if (command.intentName.isBlank()) {
+                "Intent name cannot be blank"
+            } else {
+                "Forbidden intent: ${command.intentName}"
+            }
+
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "DENIED",
+                    actor = command.source.name,
+                    targetType = "INTENT",
+                    targetId = command.intentName.ifBlank { "unknown" },
+                    summary = reason,
+                    riskLevel = RiskLevel.HIGH
+                )
+            )
+
+            throw SecurityException(reason)
+        }
+
         val commandId = commandDao.insert(
             CommandRecordEntity(
                 rawInput = redactor.redact(command.rawInput),
@@ -445,6 +471,43 @@ class CommandGateway @Inject constructor(
         val allSteps = taskDao?.stepsForTask(taskId) ?: emptyList()
         val currentStep = allSteps.getOrNull(approvedCommand.stepIndex)
 
+        // 0. Policy check on confirmed step before tool execution
+        val policy = policyEngine.evaluate(approvedCommand, taskId)
+        if (policy is CommandResult.Rejected || approvedCommand.intentName in PolicyEngine.FORBIDDEN_INTENTS || approvedCommand.intentName.isBlank()) {
+            val reason = if (policy is CommandResult.Rejected) {
+                policy.reason
+            } else if (approvedCommand.intentName.isBlank()) {
+                "Intent name cannot be blank"
+            } else {
+                "Forbidden intent: ${approvedCommand.intentName}"
+            }
+
+            currentStep?.let {
+                taskDao?.updateStep(
+                    it.copy(
+                        status = StepStatus.FAILED,
+                        outputSummary = reason,
+                        completedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            markRemainingStepsSkipped(taskId, approvedCommand.stepIndex + 1)
+            updateTaskStatus(taskId, TaskStatus.FAILED, reason)
+
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "DENIED",
+                    actor = approvedCommand.source.name,
+                    targetType = "INTENT",
+                    targetId = approvedCommand.intentName.ifBlank { "unknown" },
+                    summary = reason,
+                    riskLevel = RiskLevel.HIGH
+                )
+            )
+
+            throw SecurityException(reason)
+        }
+
         // 1. Execute the confirmed step
         val toolId = intentToToolId(approvedCommand.intentName)
         val result = withTimeoutOrNull(STEP_TIMEOUT_MS) {
@@ -513,6 +576,16 @@ class CommandGateway @Inject constructor(
                     taskDao?.updateStep(step.copy(status = StepStatus.FAILED, outputSummary = policy.reason, completedAt = System.currentTimeMillis()))
                     markRemainingStepsSkipped(taskId, idx + 1)
                     updateTaskStatus(taskId, TaskStatus.FAILED, policy.reason)
+                    insertAuditEvent(
+                        AuditEventEntity(
+                            eventType = "DENIED",
+                            actor = approvedCommand.source.name,
+                            targetType = "INTENT",
+                            targetId = res.intentName,
+                            summary = policy.reason,
+                            riskLevel = RiskLevel.HIGH
+                        )
+                    )
                     return CommandOutcome.Rejected(policy.reason)
                 }
 
@@ -686,7 +759,9 @@ class CommandGateway @Inject constructor(
     private suspend fun insertAuditEvent(event: AuditEventEntity) {
         try {
             val count = auditDao.getEventCount()
-            val prevDigest = auditDao.getLatestEvent()?.receiptDigest ?: auditReceiptSigner.genesisDigest
+            val latest = auditDao.getLatestEvent()
+            val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                ?: auditReceiptSigner.genesisDigest
             val signedEvent = auditReceiptSigner.signEvent(
                 event = event,
                 sequence = count + 1,
