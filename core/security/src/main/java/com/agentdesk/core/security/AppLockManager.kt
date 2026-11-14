@@ -71,7 +71,7 @@ class AppLockManager internal constructor(
         keyStoreManager = KeyStoreManager(context)
     )
 
-    internal constructor(
+    constructor(
         dataStore: DataStore<Preferences>,
         coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
         keyStoreManager: KeyStoreManager? = null

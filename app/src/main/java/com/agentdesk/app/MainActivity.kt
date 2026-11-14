@@ -68,11 +68,22 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private var stoppedTimestamp: Long = 0L
+
+    override fun onStop() {
+        super.onStop()
+        stoppedTimestamp = System.currentTimeMillis()
+    }
+
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch {
             val lockEnabled = appLockManager.isLockEnabledAsync()
             updateWindowSecureFlag(lockEnabled)
+            if (lockEnabled && stoppedTimestamp > 0L) {
+                // Backgrounded and resumed: re-engage lock
+                appLockManager.lock()
+            }
         }
     }
 
@@ -96,16 +107,20 @@ private fun AgentDeskRoot(
     onUpdateWindowSecure: (Boolean) -> Unit = {}
 ) {
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
-    var isLocked by rememberSaveable { mutableStateOf(false) }
+    var isLockEnabled by rememberSaveable { mutableStateOf(false) }
+    val lockState by appLockManager.lockState.collectAsState()
     var lockError by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val isLocked = isLockEnabled && lockState == com.agentdesk.core.security.AppLockState.LOCKED
+
     LaunchedEffect(Unit) {
         if (!isLockChecked) {
             val lockEnabled = appLockManager.isLockEnabledAsync()
+            isLockEnabled = lockEnabled
             if (lockEnabled) {
-                isLocked = true
+                appLockManager.lock()
                 onUpdateWindowSecure(true)
             } else {
                 onUpdateWindowSecure(false)
@@ -138,7 +153,7 @@ private fun AgentDeskRoot(
             onBiometricRequest = {
                 appLockManager.authenticate(
                     activity = activity,
-                    onSuccess = { isLocked = false; lockError = null },
+                    onSuccess = { appLockManager.unlock(); lockError = null },
                     onFailure = { lockError = "Authentication failed. Try again." },
                     onError = { msg -> lockError = msg }
                 )
@@ -146,7 +161,6 @@ private fun AgentDeskRoot(
             onPinSubmit = { pin ->
                 scope.launch {
                     if (appLockManager.verifyPin(pin)) {
-                        isLocked = false
                         lockError = null
                     } else {
                         lockError = "Incorrect PIN."
