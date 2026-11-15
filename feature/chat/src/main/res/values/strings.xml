@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Confirmation Dialog & Parameters -->
+    <string name="confirmation_dialog_title">Confirm %1$s</string>
+    <string name="confirmation_proceed">Yes, proceed</string>
+    <string name="confirmation_cancel">Cancel</string>
+    <string name="confirmation_parameters_title">Parameters</string>
+    <string name="confirmation_param_edit_desc">Edit %1$s</string>
+    <string name="confirmation_param_display_desc">%1$s: %2$s</string>
+
+    <!-- Parameter Keys -->
+    <string name="param_key_contact">Contact / Recipient</string>
+    <string name="param_key_body">Message Body</string>
+    <string name="param_key_time">Time</string>
+    <string name="param_key_duration">Duration</string>
+    <string name="param_key_unit">Time Unit</string>
+    <string name="param_key_title">Event Title</string>
+    <string name="param_key_text">Note Text</string>
+    <string name="param_key_destination">Destination</string>
+    <string name="param_key_query">Search Query</string>
+    <string name="param_key_app_name">Application</string>
+
+    <!-- Action Titles -->
+    <string name="intent_sms_draft">SMS Draft</string>
+    <string name="intent_dial_number">Phone Call</string>
+    <string name="intent_email_draft">Email Draft</string>
+    <string name="intent_settings_open">System Settings</string>
+    <string name="intent_note_append">Append Note</string>
+    <string name="intent_note_search">Search Notes</string>
+    <string name="intent_calendar_create">Calendar Event</string>
+    <string name="intent_set_alarm">Set Alarm</string>
+    <string name="intent_set_timer">Set Timer</string>
+    <string name="intent_note_create">Create Note</string>
+    <string name="intent_navigate_map">Navigation</string>
+    <string name="intent_web_search">Web Search</string>
+    <string name="intent_app_open">Open App</string>
+    <string name="intent_device_health">Device Health</string>
+    <string name="intent_library_search">Library Search</string>
+    <string name="intent_action_default">Action</string>
+</resources>

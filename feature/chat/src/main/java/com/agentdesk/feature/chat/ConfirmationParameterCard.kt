@@ -5,6 +5,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.rule.Intents
@@ -21,12 +25,14 @@ fun ConfirmationDialog(
     onEntityUpdated: ((key: String, value: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val actionTitle = actionTitleFor(pending.command.intentName)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Confirm ${actionTitleFor(pending.command.intentName)}",
-                style = MaterialTheme.typography.titleMedium
+                text = stringResource(R.string.confirmation_dialog_title, actionTitle),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() }
             )
         },
         text = {
@@ -47,13 +53,19 @@ fun ConfirmationDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm) {
-                Text("Yes, proceed")
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text(stringResource(R.string.confirmation_proceed))
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Cancel")
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text(stringResource(R.string.confirmation_cancel))
             }
         },
         modifier = modifier
@@ -80,31 +92,43 @@ fun ConfirmationParameterCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Parameters",
+                text = stringResource(R.string.confirmation_parameters_title),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() }
             )
             command.entities.forEach { (key, value) ->
+                val paramLabel = formatParamKey(key)
                 if (onEntityUpdated != null) {
                     var textValue by remember(key, value) { mutableStateOf(value) }
+                    val editDesc = stringResource(R.string.confirmation_param_edit_desc, paramLabel)
                     OutlinedTextField(
                         value = textValue,
                         onValueChange = {
                             textValue = it
                             onEntityUpdated(key, it)
                         },
-                        label = { Text(formatParamKey(key)) },
-                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(paramLabel) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = editDesc
+                            },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                 } else {
+                    val displayDesc = stringResource(R.string.confirmation_param_display_desc, paramLabel, value)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = displayDesc
+                            },
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${formatParamKey(key)}:",
+                            text = "$paramLabel:",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(0.4f)
@@ -122,35 +146,37 @@ fun ConfirmationParameterCard(
     }
 }
 
+@Composable
 private fun formatParamKey(key: String): String = when (key) {
-    "contact" -> "Contact / Recipient"
-    "body" -> "Message Body"
-    "time" -> "Time"
-    "duration" -> "Duration"
-    "unit" -> "Time Unit"
-    "title" -> "Event Title"
-    "text" -> "Note Text"
-    "destination" -> "Destination"
-    "query" -> "Search Query"
-    "appName" -> "Application"
+    "contact" -> stringResource(R.string.param_key_contact)
+    "body" -> stringResource(R.string.param_key_body)
+    "time" -> stringResource(R.string.param_key_time)
+    "duration" -> stringResource(R.string.param_key_duration)
+    "unit" -> stringResource(R.string.param_key_unit)
+    "title" -> stringResource(R.string.param_key_title)
+    "text" -> stringResource(R.string.param_key_text)
+    "destination" -> stringResource(R.string.param_key_destination)
+    "query" -> stringResource(R.string.param_key_query)
+    "appName" -> stringResource(R.string.param_key_app_name)
     else -> key.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 }
 
+@Composable
 private fun actionTitleFor(intentName: String): String = when (intentName) {
-    Intents.SMS_DRAFT -> "SMS Draft"
-    Intents.DIAL_NUMBER -> "Phone Call"
-    Intents.EMAIL_DRAFT -> "Email Draft"
-    Intents.SETTINGS_OPEN -> "System Settings"
-    Intents.NOTE_APPEND -> "Append Note"
-    Intents.NOTE_SEARCH -> "Search Notes"
-    Intents.CALENDAR_CREATE -> "Calendar Event"
-    Intents.SET_ALARM -> "Set Alarm"
-    Intents.SET_TIMER -> "Set Timer"
-    Intents.NOTE_CREATE -> "Create Note"
-    Intents.NAVIGATE_MAP -> "Navigation"
-    Intents.WEB_SEARCH -> "Web Search"
-    Intents.APP_OPEN -> "Open App"
-    Intents.DEVICE_HEALTH -> "Device Health"
-    Intents.LIBRARY_SEARCH -> "Library Search"
-    else -> "Action"
+    Intents.SMS_DRAFT -> stringResource(R.string.intent_sms_draft)
+    Intents.DIAL_NUMBER -> stringResource(R.string.intent_dial_number)
+    Intents.EMAIL_DRAFT -> stringResource(R.string.intent_email_draft)
+    Intents.SETTINGS_OPEN -> stringResource(R.string.intent_settings_open)
+    Intents.NOTE_APPEND -> stringResource(R.string.intent_note_append)
+    Intents.NOTE_SEARCH -> stringResource(R.string.intent_note_search)
+    Intents.CALENDAR_CREATE -> stringResource(R.string.intent_calendar_create)
+    Intents.SET_ALARM -> stringResource(R.string.intent_set_alarm)
+    Intents.SET_TIMER -> stringResource(R.string.intent_set_timer)
+    Intents.NOTE_CREATE -> stringResource(R.string.intent_note_create)
+    Intents.NAVIGATE_MAP -> stringResource(R.string.intent_navigate_map)
+    Intents.WEB_SEARCH -> stringResource(R.string.intent_web_search)
+    Intents.APP_OPEN -> stringResource(R.string.intent_app_open)
+    Intents.DEVICE_HEALTH -> stringResource(R.string.intent_device_health)
+    Intents.LIBRARY_SEARCH -> stringResource(R.string.intent_library_search)
+    else -> stringResource(R.string.intent_action_default)
 }

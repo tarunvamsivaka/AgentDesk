@@ -1,7 +1,159 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Core App Identity -->
     <string name="app_name">AgentDesk</string>
     <string name="app_motto">Your private, local-first copilot</string>
     <string name="tile_name">AgentDesk</string>
     <string name="widget_name">AgentDesk Quick Assistant</string>
+
+    <!-- General / Navigation -->
+    <string name="settings_screen_title">Settings</string>
+    <string name="settings_dismiss">Dismiss</string>
+    <string name="settings_cancel">Cancel</string>
+
+    <!-- App Lock -->
+    <string name="settings_app_lock_title">App Lock</string>
+    <string name="settings_app_lock_enabled_desc">Enabled — PIN required to open AgentDesk</string>
+    <string name="settings_app_lock_disabled_desc">Require a PIN to open AgentDesk</string>
+    <string name="settings_app_lock_content_desc">App lock switch, currently %1$s</string>
+    <string name="settings_state_enabled">Enabled</string>
+    <string name="settings_state_disabled">Disabled</string>
+
+    <!-- Encrypted Vault Backup -->
+    <string name="settings_vault_backup_title">Encrypted Vault Backup</string>
+    <string name="settings_vault_offline_title">Offline Encrypted Backup (.agentdesk)</string>
+    <string name="settings_vault_offline_desc">Export your private notes, custom rules, and history encrypted with AES-256-GCM and PBKDF2 (100k rounds). Zero cloud egress.</string>
+    <string name="settings_vault_export_button">Export Vault</string>
+    <string name="settings_vault_restore_button">Restore Vault</string>
+
+    <!-- Custom Rules & Test Preview -->
+    <string name="settings_custom_rules_title">Custom Rules</string>
+    <string name="settings_custom_rules_subtitle">Keyword Trigger Automations</string>
+    <string name="settings_custom_rules_add">Add Rule</string>
+    <string name="settings_custom_rules_empty">No custom rules defined yet. Add keywords like \'flight status\' to automatically launch your travel app or trigger tools.</string>
+    <string name="settings_custom_rules_delete">Delete Rule</string>
+    <string name="settings_custom_rules_delete_content_desc">Delete custom rule for %1$s</string>
+    <string name="settings_rule_preview_title">Rule Test Preview</string>
+    <string name="settings_rule_preview_prompt">Test a phrase against your rules</string>
+    <string name="settings_rule_preview_placeholder">e.g. flight status</string>
+    <string name="settings_rule_preview_match">Matched Intent: %1$s</string>
+    <string name="settings_rule_preview_no_match">No custom rule matched</string>
+    <string name="settings_rule_preview_risk">Evaluated Risk: %1$s</string>
+    <string name="settings_rule_preview_policy">Policy Decision: %1$s</string>
+
+    <!-- Consent Dashboard -->
+    <string name="settings_consent_dashboard_title">Consent Dashboard</string>
+    <string name="settings_consent_granted">Granted</string>
+    <string name="settings_consent_revoked">Revoked</string>
+    <string name="settings_consent_not_set">Not set</string>
+    <string name="settings_consent_content_desc">%1$s switch, currently %2$s</string>
+
+    <!-- Audit Log -->
+    <string name="settings_audit_log_title">Audit Log</string>
+    <string name="settings_audit_log_desc">See every action AgentDesk has taken on your behalf</string>
+    <string name="settings_audit_log_expand">Expand</string>
+    <string name="settings_audit_log_collapse">Collapse</string>
+    <string name="audit_empty">No audit events yet.</string>
+    <string name="audit_blocked_by_policy">Blocked by policy engine</string>
+    <string name="audit_event_content_desc">Audit event %1$s, target %2$s, risk %3$s, time %4$s</string>
+    <string name="audit_blocked_content_desc">Blocked action %1$s, reason: %2$s</string>
+    <string name="audit_export_button">Export Audit Trail</string>
+    <string name="audit_export_desc">Export local audit events and policy decisions as a secure file</string>
+
+    <!-- Delete All Local Data -->
+    <string name="settings_delete_all_data">Delete all local data</string>
+    <string name="settings_delete_all_dialog_title">Delete all local data?</string>
+    <string name="settings_delete_all_dialog_desc">This permanently clears your notes, indexed documents, and the audit log from this device. This cannot be undone.</string>
+    <string name="settings_delete_all_confirm">Delete everything</string>
+
+    <!-- Cloud Sync -->
+    <string name="settings_cloud_sync_title">Cloud Sync</string>
+    <string name="settings_cloud_sync_desc">Disabled — AgentDesk is local-first. No data leaves your device.</string>
+
+    <!-- Settings Dialogs -->
+    <string name="settings_pin_dialog_title">Set App Lock PIN</string>
+    <string name="settings_pin_dialog_desc">Choose a PIN between 4 and 8 digits.</string>
+    <string name="settings_pin_label">PIN</string>
+    <string name="settings_pin_enable">Enable</string>
+    <string name="settings_vault_export_dialog_title">Export Encrypted Vault</string>
+    <string name="settings_vault_restore_dialog_title">Restore Encrypted Vault</string>
+    <string name="settings_vault_password_prompt">Enter the vault master encryption password (AES-256-GCM).</string>
+    <string name="settings_vault_password_label">Password</string>
+    <string name="settings_vault_export_continue">Continue</string>
+    <string name="settings_vault_restore_decrypt">Decrypt &amp; Restore</string>
+    <string name="settings_add_rule_dialog_title">Add Custom Rule</string>
+    <string name="settings_add_rule_trigger_label">When I say... (Keyword)</string>
+    <string name="settings_add_rule_trigger_placeholder">e.g. flight status</string>
+    <string name="settings_add_rule_intent_label">Intent Action</string>
+    <string name="settings_add_rule_intent_placeholder">e.g. app.open or note.create</string>
+    <string name="settings_add_rule_target_label">Target App / Package (Optional)</string>
+    <string name="settings_add_rule_target_placeholder">e.g. com.airline.app</string>
+    <string name="settings_add_rule_save">Save Rule</string>
+
+    <!-- Health Screen & Diagnostics -->
+    <string name="health_screen_title">Device Health</string>
+    <string name="health_storage_title">Storage</string>
+    <string name="health_storage_detail">%1$.1f GB used of %2$.1f GB — %3$.1f GB free</string>
+    <string name="health_storage_content_desc">Storage: %1$.1f GB used of %2$.1f GB, %3$.1f GB free, %4$d percent used</string>
+    <string name="health_battery_title">Battery</string>
+    <string name="health_battery_charging">%1$d%% — Charging</string>
+    <string name="health_battery_discharging">%1$d%%</string>
+    <string name="health_battery_content_desc">Battery: %1$d percent%2$s</string>
+    <string name="health_battery_charging_suffix">, charging</string>
+    <string name="health_battery_not_charging_suffix">, not charging</string>
+    <string name="health_tier_title">Device Tier</string>
+    <string name="health_thermal_status">Thermal status: %1$s</string>
+    <string name="health_tier_content_desc">Device tier: %1$s. Thermal status: %2$s.</string>
+    <string name="health_privacy_notice">Metrics are read live from this device. Nothing is uploaded.</string>
+    <string name="health_diagnostics_export_button">Export Diagnostics</string>
+    <string name="health_diagnostics_export_desc">Generate an on-demand, privacy-safe local diagnostics bundle</string>
+    <string name="health_diagnostics_export_content_desc">Export local diagnostics bundle</string>
+
+    <!-- Thermal Labels -->
+    <string name="thermal_none">None</string>
+    <string name="thermal_light">Light</string>
+    <string name="thermal_moderate">Moderate</string>
+    <string name="thermal_severe">Severe</string>
+    <string name="thermal_critical">Critical</string>
+    <string name="thermal_emergency">Emergency</string>
+    <string name="thermal_shutdown">Shutdown</string>
+    <string name="thermal_unknown">Unknown</string>
+
+    <!-- Confirmation Dialog & Parameters -->
+    <string name="confirmation_dialog_title">Confirm %1$s</string>
+    <string name="confirmation_proceed">Yes, proceed</string>
+    <string name="confirmation_cancel">Cancel</string>
+    <string name="confirmation_parameters_title">Parameters</string>
+    <string name="confirmation_param_edit_desc">Edit %1$s</string>
+    <string name="confirmation_param_display_desc">%1$s: %2$s</string>
+
+    <!-- Parameter Keys -->
+    <string name="param_key_contact">Contact / Recipient</string>
+    <string name="param_key_body">Message Body</string>
+    <string name="param_key_time">Time</string>
+    <string name="param_key_duration">Duration</string>
+    <string name="param_key_unit">Time Unit</string>
+    <string name="param_key_title">Event Title</string>
+    <string name="param_key_text">Note Text</string>
+    <string name="param_key_destination">Destination</string>
+    <string name="param_key_query">Search Query</string>
+    <string name="param_key_app_name">Application</string>
+
+    <!-- Action Titles -->
+    <string name="intent_sms_draft">SMS Draft</string>
+    <string name="intent_dial_number">Phone Call</string>
+    <string name="intent_email_draft">Email Draft</string>
+    <string name="intent_settings_open">System Settings</string>
+    <string name="intent_note_append">Append Note</string>
+    <string name="intent_note_search">Search Notes</string>
+    <string name="intent_calendar_create">Calendar Event</string>
+    <string name="intent_set_alarm">Set Alarm</string>
+    <string name="intent_set_timer">Set Timer</string>
+    <string name="intent_note_create">Create Note</string>
+    <string name="intent_navigate_map">Navigation</string>
+    <string name="intent_web_search">Web Search</string>
+    <string name="intent_app_open">Open App</string>
+    <string name="intent_device_health">Device Health</string>
+    <string name="intent_library_search">Library Search</string>
+    <string name="intent_action_default">Action</string>
 </resources>

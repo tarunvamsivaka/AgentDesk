@@ -1,11 +1,17 @@
 package com.agentdesk.feature.health
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Battery5Bar
-import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -13,69 +19,168 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-
-private val THERMAL_LABELS = listOf(
-    "None", "Light", "Moderate", "Severe", "Critical", "Emergency", "Shutdown"
-)
 
 /**
  * Health screen — real device metrics: storage (StatFs), battery
  * (BatteryManager), thermal status (PowerManager), tier badge from the
  * latest DeviceCapabilitySnapshotEntity.
+ *
+ * Enhanced with TalkBack accessibility semantics, high-contrast colors,
+ * min 48dp targets, diagnostics export, and string externalization.
  */
 @Composable
 fun HealthScreen(
     modifier: Modifier = Modifier,
     viewModel: HealthViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
+    val exportStatus by viewModel.diagnosticsExportStatus.collectAsState()
+
+    val exportDiagnosticsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.let { stream ->
+                viewModel.exportDiagnosticsBundle(stream)
+            }
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Device Health",
+            text = stringResource(R.string.health_screen_title),
             style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(vertical = 8.dp)
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .padding(vertical = 8.dp)
+                .semantics { heading() }
         )
+
+        // Status banner if diagnostics export occurred
+        if (exportStatus != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = exportStatus ?: "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { viewModel.clearDiagnosticsStatus() },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.thermal_none), // or dismiss
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
 
         val totalGb = state.totalStorageMb / 1024.0
         val freeGb = state.freeStorageMb / 1024.0
+        val usedGb = totalGb - freeGb
         val usedFraction = if (state.totalStorageMb > 0) {
             ((state.totalStorageMb - state.freeStorageMb).toFloat() / state.totalStorageMb)
                 .coerceIn(0f, 1f)
         } else 0f
+        val usedPercent = (usedFraction * 100).toInt()
+
+        val storageDetail = stringResource(R.string.health_storage_detail, usedGb, totalGb, freeGb)
+        val storageDesc = stringResource(R.string.health_storage_content_desc, usedGb, totalGb, freeGb, usedPercent)
 
         HealthCard(
             icon = Icons.Default.Storage,
-            title = "Storage",
-            detail = "%.1f GB used of %.1f GB — %.1f GB free".format(totalGb - freeGb, totalGb, freeGb),
+            title = stringResource(R.string.health_storage_title),
+            detail = storageDetail,
+            contentDesc = storageDesc,
+            stateDesc = "$usedPercent%",
             progress = usedFraction
         )
 
+        val batteryDetail = if (state.isCharging) {
+            stringResource(R.string.health_battery_charging, state.batteryPercent)
+        } else {
+            stringResource(R.string.health_battery_discharging, state.batteryPercent)
+        }
+        val batteryChargingSuffix = if (state.isCharging) {
+            stringResource(R.string.health_battery_charging_suffix)
+        } else {
+            stringResource(R.string.health_battery_not_charging_suffix)
+        }
+        val batteryDesc = stringResource(R.string.health_battery_content_desc, state.batteryPercent, batteryChargingSuffix)
+
         HealthCard(
             icon = Icons.Default.Battery5Bar,
-            title = "Battery",
-            detail = if (state.isCharging) "${state.batteryPercent}% — Charging" else "${state.batteryPercent}%",
+            title = stringResource(R.string.health_battery_title),
+            detail = batteryDetail,
+            contentDesc = batteryDesc,
+            stateDesc = "${state.batteryPercent}%",
             progress = (state.batteryPercent / 100f).coerceIn(0f, 1f)
         )
 
+        val thermalLabel = resolveThermalLabel(state.thermalStatus)
         TierCard(
             tier = state.deviceTier?.name ?: "UNKNOWN",
-            thermalLabel = THERMAL_LABELS.getOrElse(state.thermalStatus) { "Unknown" }
+            thermalLabel = thermalLabel
         )
 
-        Spacer(Modifier.height(8.dp))
+        // On-demand privacy-safe local diagnostics export button
+        OutlinedButton(
+            onClick = {
+                exportDiagnosticsLauncher.launch("agentdesk_diagnostics_${System.currentTimeMillis()}.json")
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics {
+                    contentDescription = "Export local diagnostics bundle"
+                }
+        ) {
+            Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.health_diagnostics_export_button),
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         Text(
-            text = "Metrics are read live from this device. Nothing is uploaded.",
+            text = stringResource(R.string.health_privacy_notice),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
     }
@@ -86,10 +191,17 @@ private fun HealthCard(
     icon: ImageVector,
     title: String,
     detail: String,
+    contentDesc: String,
+    stateDesc: String,
     progress: Float
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = contentDesc
+                stateDescription = stateDesc
+            },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         )
@@ -106,7 +218,11 @@ private fun HealthCard(
             )
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(
                     text = detail,
                     style = MaterialTheme.typography.bodySmall,
@@ -124,8 +240,15 @@ private fun HealthCard(
 
 @Composable
 private fun TierCard(tier: String, thermalLabel: String) {
+    val tierTitle = stringResource(R.string.health_tier_title)
+    val desc = stringResource(R.string.health_tier_content_desc, tier, thermalLabel)
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = desc
+            },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         )
@@ -142,9 +265,13 @@ private fun TierCard(tier: String, thermalLabel: String) {
             )
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = "Device Tier", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    text = "Thermal status: $thermalLabel",
+                    text = tierTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = stringResource(R.string.health_thermal_status, thermalLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -162,4 +289,16 @@ private fun TierCard(tier: String, thermalLabel: String) {
             }
         }
     }
+}
+
+@Composable
+private fun resolveThermalLabel(status: Int): String = when (status) {
+    0 -> stringResource(R.string.thermal_none)
+    1 -> stringResource(R.string.thermal_light)
+    2 -> stringResource(R.string.thermal_moderate)
+    3 -> stringResource(R.string.thermal_severe)
+    4 -> stringResource(R.string.thermal_critical)
+    5 -> stringResource(R.string.thermal_emergency)
+    6 -> stringResource(R.string.thermal_shutdown)
+    else -> stringResource(R.string.thermal_unknown)
 }

@@ -89,7 +89,7 @@ class RuleEngine @Inject constructor() {
         private val RULES = listOf(
             Rule(
                 intentName = Intents.SET_ALARM,
-                pattern = Regex("""(?:set|wake me|alarm)\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)"""),
+                pattern = Regex("""(?:set\s+(?:an?\s+)?alarm|wake me|alarm|set)\s+(?:(?:at|for)\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)"""),
                 extractor = { m -> mapOf("time" to m.groupValues[1].trim()) }
             ),
             Rule(

@@ -17,6 +17,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * High-level policy decision outcome.
+ */
+enum class PolicyDecision {
+    ALLOW,
+    CONFIRM,
+    REJECT
+}
+
+/**
  * PolicyEngine — the final authority on whether a command is allowed to execute.
  *
  * Rules:
@@ -42,73 +51,49 @@ class PolicyEngine @Inject constructor(
         ruleResult: RuleResult? = null
     ): CommandResult {
         val intent = command.intentName
+        val decision = evaluateDecision(intent, command.entities, command.provenance)
+        val finalRisk = determineRisk(intent, command.entities, command.provenance)
 
-        // 1. Hard block — forbidden intents can never be overridden by any config or AI model
-        if (intent in FORBIDDEN_INTENTS) {
-            record(command, commandId, allowed = false, risk = RiskLevel.HIGH,
-                requiresConfirmation = false, reason = "Forbidden intent: $intent")
-            writeAudit(command, "DENIED", RiskLevel.HIGH, "Forbidden intent: $intent")
-            return CommandResult.Rejected(
-                reason = "This action is not permitted by the AgentDesk policy engine.",
-                command = command
-            )
-        }
-
-        // 2. Base risk determination for this intent (hardcoded rules)
-        val baseRisk = when (intent) {
-            Intents.SMS_DRAFT        -> RiskLevel.HIGH
-            Intents.DIAL_NUMBER      -> RiskLevel.HIGH
-            Intents.EMAIL_DRAFT      -> RiskLevel.HIGH
-            Intents.CALENDAR_CREATE  -> RiskLevel.MEDIUM
-            Intents.SET_ALARM        -> if (command.entities["skip_ui"] == "true" || command.entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
-            Intents.SET_TIMER        -> if (command.entities["skip_ui"] == "true" || command.entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
-            Intents.NOTE_CREATE      -> RiskLevel.LOW
-            Intents.NOTE_APPEND      -> RiskLevel.LOW
-            Intents.NOTE_SEARCH      -> RiskLevel.LOW
-            Intents.APP_OPEN         -> RiskLevel.LOW
-            Intents.SETTINGS_OPEN    -> RiskLevel.LOW
-            Intents.LIBRARY_SEARCH   -> RiskLevel.LOW
-            Intents.WEB_SEARCH       -> RiskLevel.LOW
-            Intents.NAVIGATE_MAP     -> RiskLevel.LOW
-            Intents.DEVICE_HEALTH    -> RiskLevel.LOW
-            else                     -> RiskLevel.HIGH
-        }
-
-        // 3. Provenance & Tier 3 Enforcement:
-        // Queries carrying UNTRUSTED_EXTERNAL provenance can NEVER authorize or auto-execute Tier 3
-        // (externally visible / RiskLevel.HIGH) tools without mandatory user confirmation.
-        val isTier3 = isTier3Intent(intent)
-        val isUntrusted = command.provenance == DataProvenance.UNTRUSTED_EXTERNAL
-
-        val finalRisk = if (isUntrusted && isTier3) {
-            RiskLevel.HIGH
-        } else {
-            baseRisk
-        }
-
-        val requiresConfirmation = (finalRisk == RiskLevel.HIGH || finalRisk == RiskLevel.CRITICAL) || (isUntrusted && isTier3)
-
-        if (requiresConfirmation) {
-            val reason = if (isUntrusted && isTier3) {
-                "Untrusted external provenance requires mandatory confirmation for Tier 3 intent: $intent"
-            } else {
-                "High-risk intent: $intent"
+        when (decision) {
+            PolicyDecision.REJECT -> {
+                record(
+                    command, commandId, allowed = false, risk = RiskLevel.HIGH,
+                    requiresConfirmation = false, reason = "Forbidden intent: $intent"
+                )
+                writeAudit(command, "DENIED", RiskLevel.HIGH, "Forbidden intent: $intent")
+                return CommandResult.Rejected(
+                    reason = "This action is not permitted by the AgentDesk policy engine.",
+                    command = command
+                )
             }
-            record(command, commandId, allowed = true, risk = finalRisk,
-                requiresConfirmation = true, reason = reason)
-            writeAudit(command, "NEEDS_CONFIRMATION", finalRisk, reason)
-            return CommandResult.NeedsConfirmation(
-                command = command.copy(riskLevel = finalRisk, requiresConfirmation = true),
-                prompt = confirmationPromptFor(intent, command)
-            )
+            PolicyDecision.CONFIRM -> {
+                val isTier3 = isTier3Intent(intent)
+                val isUntrusted = command.provenance == DataProvenance.UNTRUSTED_EXTERNAL
+                val reason = if (isUntrusted && isTier3) {
+                    "Untrusted external provenance requires mandatory confirmation for Tier 3 intent: $intent"
+                } else {
+                    "High-risk intent: $intent"
+                }
+                record(
+                    command, commandId, allowed = true, risk = finalRisk,
+                    requiresConfirmation = true, reason = reason
+                )
+                writeAudit(command, "NEEDS_CONFIRMATION", finalRisk, reason)
+                return CommandResult.NeedsConfirmation(
+                    command = command.copy(riskLevel = finalRisk, requiresConfirmation = true),
+                    prompt = confirmationPromptFor(intent, command)
+                )
+            }
+            PolicyDecision.ALLOW -> {
+                val decisionStr = if (finalRisk == RiskLevel.MEDIUM) "ACCEPTED_MEDIUM" else "ACCEPTED"
+                record(
+                    command, commandId, allowed = true, risk = finalRisk,
+                    requiresConfirmation = false, reason = "${finalRisk.name}-risk intent: $intent"
+                )
+                writeAudit(command, decisionStr, finalRisk, "${finalRisk.name}-risk intent: $intent")
+                return CommandResult.Accepted(command.copy(riskLevel = finalRisk))
+            }
         }
-
-        // 4. MEDIUM & LOW — accepted, transparent system UI execution without pre-launch blocking
-        val decision = if (finalRisk == RiskLevel.MEDIUM) "ACCEPTED_MEDIUM" else "ACCEPTED"
-        record(command, commandId, allowed = true, risk = finalRisk,
-            requiresConfirmation = false, reason = "${finalRisk.name}-risk intent: $intent")
-        writeAudit(command, decision, finalRisk, "${finalRisk.name}-risk intent: $intent")
-        return CommandResult.Accepted(command.copy(riskLevel = finalRisk))
     }
 
     private fun confirmationPromptFor(intent: String, command: Command): String = when (intent) {
@@ -192,5 +177,55 @@ class PolicyEngine @Inject constructor(
         )
 
         fun isTier3Intent(intent: String): Boolean = intent in TIER_3_INTENTS
+
+        /**
+         * Determines the evaluated risk level for an intent, taking entities and provenance into account.
+         */
+        fun determineRisk(
+            intent: String,
+            entities: Map<String, String> = emptyMap(),
+            provenance: DataProvenance = DataProvenance.USER_DIRECT
+        ): RiskLevel {
+            if (intent in FORBIDDEN_INTENTS) return RiskLevel.HIGH
+            val baseRisk = when (intent) {
+                Intents.SMS_DRAFT        -> RiskLevel.HIGH
+                Intents.DIAL_NUMBER      -> RiskLevel.HIGH
+                Intents.EMAIL_DRAFT      -> RiskLevel.HIGH
+                Intents.CALENDAR_CREATE  -> RiskLevel.MEDIUM
+                Intents.SET_ALARM        -> if (entities["skip_ui"] == "true" || entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
+                Intents.SET_TIMER        -> if (entities["skip_ui"] == "true" || entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
+                Intents.NOTE_CREATE      -> RiskLevel.LOW
+                Intents.NOTE_APPEND      -> RiskLevel.LOW
+                Intents.NOTE_SEARCH      -> RiskLevel.LOW
+                Intents.APP_OPEN         -> RiskLevel.LOW
+                Intents.SETTINGS_OPEN    -> RiskLevel.LOW
+                Intents.LIBRARY_SEARCH   -> RiskLevel.LOW
+                Intents.WEB_SEARCH       -> RiskLevel.LOW
+                Intents.NAVIGATE_MAP     -> RiskLevel.LOW
+                Intents.DEVICE_HEALTH    -> RiskLevel.LOW
+                else                     -> RiskLevel.HIGH
+            }
+            val isTier3 = isTier3Intent(intent)
+            val isUntrusted = provenance == DataProvenance.UNTRUSTED_EXTERNAL
+            return if (isUntrusted && isTier3) RiskLevel.HIGH else baseRisk
+        }
+
+        /**
+         * Evaluates whether an intent execution should be ALLOW, CONFIRM, or REJECT.
+         */
+        fun evaluateDecision(
+            intent: String,
+            entities: Map<String, String> = emptyMap(),
+            provenance: DataProvenance = DataProvenance.USER_DIRECT
+        ): PolicyDecision {
+            if (intent in FORBIDDEN_INTENTS) {
+                return PolicyDecision.REJECT
+            }
+            val risk = determineRisk(intent, entities, provenance)
+            val isTier3 = isTier3Intent(intent)
+            val isUntrusted = provenance == DataProvenance.UNTRUSTED_EXTERNAL
+            val requiresConfirmation = (risk == RiskLevel.HIGH || risk == RiskLevel.CRITICAL) || (isUntrusted && isTier3)
+            return if (requiresConfirmation) PolicyDecision.CONFIRM else PolicyDecision.ALLOW
+        }
     }
 }

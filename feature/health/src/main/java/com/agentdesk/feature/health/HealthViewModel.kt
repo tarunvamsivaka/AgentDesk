@@ -1,13 +1,11 @@
 package com.agentdesk.feature.health
 
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.BatteryManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.common.model.DeviceTier
 import com.agentdesk.core.device.DeviceProfiler
+import com.agentdesk.core.device.LocalDiagnosticsManager
 import com.agentdesk.core.persistence.dao.DeviceDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.OutputStream
 import javax.inject.Inject
 
 /** Live device metrics for the Health screen. */
@@ -35,15 +34,18 @@ data class HealthUiState(
 
 /**
  * HealthViewModel — reads real device metrics via [DeviceProfiler] (StatFs
- * storage, PowerManager thermal status) and [BatteryManager] (battery level
+ * storage, PowerManager thermal status) and BatteryManager (battery level
  * and charging state). Tier comes from the latest
  * DeviceCapabilitySnapshotEntity persisted at onboarding, falling back to a
  * fresh classification when no snapshot exists.
+ *
+ * Provides on-demand local diagnostics bundle export via [LocalDiagnosticsManager].
  */
 @HiltViewModel
 class HealthViewModel(
     private val deviceProfiler: DeviceProfiler,
     private val deviceDao: DeviceDao,
+    private val localDiagnosticsManager: LocalDiagnosticsManager? = null,
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     coroutineScope: CoroutineScope? = null
@@ -53,13 +55,17 @@ class HealthViewModel(
     constructor(
         deviceProfiler: DeviceProfiler,
         deviceDao: DeviceDao,
+        localDiagnosticsManager: LocalDiagnosticsManager,
         @ApplicationContext context: Context
-    ) : this(deviceProfiler, deviceDao, context, Dispatchers.IO, null)
+    ) : this(deviceProfiler, deviceDao, localDiagnosticsManager, context, Dispatchers.IO, null)
 
     private val scope: CoroutineScope = coroutineScope ?: viewModelScope
 
     private val _uiState = MutableStateFlow(HealthUiState())
     val uiState: StateFlow<HealthUiState> = _uiState.asStateFlow()
+
+    private val _diagnosticsExportStatus = MutableStateFlow<String?>(null)
+    val diagnosticsExportStatus: StateFlow<String?> = _diagnosticsExportStatus.asStateFlow()
 
     init {
         refresh()
@@ -92,5 +98,36 @@ class HealthViewModel(
             }
             _uiState.value = newState
         }
+    }
+
+    /**
+     * Exports the privacy-safe local diagnostics bundle to [outputStream] via SAF.
+     */
+    fun exportDiagnosticsBundle(
+        outputStream: OutputStream,
+        onComplete: ((Result<Unit>) -> Unit)? = null
+    ): Job {
+        return scope.launch {
+            val manager = localDiagnosticsManager
+            if (manager == null) {
+                val err = Result.failure<Unit>(IllegalStateException("LocalDiagnosticsManager not configured"))
+                _diagnosticsExportStatus.value = "Export failed: Diagnostics manager unavailable"
+                onComplete?.invoke(err)
+                return@launch
+            }
+            val result = withContext(ioDispatcher) {
+                manager.exportDiagnosticsBundle(outputStream)
+            }
+            if (result.isSuccess) {
+                _diagnosticsExportStatus.value = "Diagnostics bundle exported successfully."
+            } else {
+                _diagnosticsExportStatus.value = "Export failed: ${result.exceptionOrNull()?.message}"
+            }
+            onComplete?.invoke(result)
+        }
+    }
+
+    fun clearDiagnosticsStatus() {
+        _diagnosticsExportStatus.value = null
     }
 }

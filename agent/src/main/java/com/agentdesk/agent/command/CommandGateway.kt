@@ -68,6 +68,25 @@ class CommandGateway @Inject constructor(
         const val STATUS_REJECTED = "REJECTED"
         const val STATUS_NEEDS_CONFIRMATION = "NEEDS_CONFIRMATION"
         const val STATUS_UNKNOWN = "UNKNOWN"
+
+        fun intentToToolId(intentName: String): String = when (intentName) {
+            Intents.SET_ALARM       -> "set_alarm"
+            Intents.SET_TIMER       -> "set_timer"
+            Intents.NOTE_CREATE     -> "create_note"
+            Intents.NOTE_APPEND     -> "append_note"
+            Intents.NOTE_SEARCH     -> "search_notes"
+            Intents.APP_OPEN        -> "open_app"
+            Intents.SETTINGS_OPEN   -> "system_settings"
+            Intents.CALENDAR_CREATE -> "create_calendar_event"
+            Intents.SMS_DRAFT       -> "draft_sms"
+            Intents.EMAIL_DRAFT     -> "draft_email"
+            Intents.DIAL_NUMBER     -> "open_dialer"
+            Intents.LIBRARY_SEARCH  -> "library_search"
+            Intents.WEB_SEARCH      -> "web_search"
+            Intents.NAVIGATE_MAP    -> "navigate_maps"
+            Intents.DEVICE_HEALTH   -> "device_health"
+            else                    -> intentName
+        }
     }
 
     suspend fun submitText(
@@ -735,24 +754,5 @@ class CommandGateway @Inject constructor(
         if (commandId > 0L) {
             commandDao.updateResult(commandId, intentName, status, System.currentTimeMillis() - startedAt)
         }
-    }
-
-    private fun intentToToolId(intentName: String): String = when (intentName) {
-        Intents.SET_ALARM       -> "set_alarm"
-        Intents.SET_TIMER       -> "set_timer"
-        Intents.NOTE_CREATE     -> "create_note"
-        Intents.NOTE_APPEND     -> "append_note"
-        Intents.NOTE_SEARCH     -> "search_notes"
-        Intents.APP_OPEN        -> "open_app"
-        Intents.SETTINGS_OPEN   -> "system_settings"
-        Intents.CALENDAR_CREATE -> "create_calendar_event"
-        Intents.SMS_DRAFT       -> "draft_sms"
-        Intents.EMAIL_DRAFT     -> "draft_email"
-        Intents.DIAL_NUMBER     -> "open_dialer"
-        Intents.LIBRARY_SEARCH  -> "library_search"
-        Intents.WEB_SEARCH      -> "web_search"
-        Intents.NAVIGATE_MAP    -> "navigate_maps"
-        Intents.DEVICE_HEALTH   -> "device_health"
-        else                    -> intentName
     }
 }
