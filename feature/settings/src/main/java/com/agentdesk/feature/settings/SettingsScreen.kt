@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -91,6 +92,7 @@ fun SettingsScreen(
     var showImportPasswordDialog by rememberSaveable { mutableStateOf(false) }
     var showAddRuleDialog by rememberSaveable { mutableStateOf(false) }
     var auditExpanded by rememberSaveable { mutableStateOf(false) }
+    var helpExpanded by rememberSaveable { mutableStateOf(false) }
 
     var exportPendingPassword by rememberSaveable { mutableStateOf("") }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
@@ -439,6 +441,50 @@ fun SettingsScreen(
         }
         if (auditExpanded) {
             AuditScreen()
+        }
+
+        // In-App Help & Trust Guide — expandable trust architecture overview
+        Card(
+            onClick = { helpExpanded = !helpExpanded },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    stateDescription = if (helpExpanded) "Expanded" else "Collapsed"
+                    role = Role.Button
+                }
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Help,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_help_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_help_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (helpExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (helpExpanded) stringResource(R.string.settings_help_collapse) else stringResource(R.string.settings_help_expand),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (helpExpanded) {
+            HelpScreen()
         }
 
         // Delete all local data — destructive, confirmation REQUIRED

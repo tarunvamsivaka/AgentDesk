@@ -81,4 +81,58 @@
     <string name="settings_add_rule_target_label">Target App / Package (Optional)</string>
     <string name="settings_add_rule_target_placeholder">e.g. com.airline.app</string>
     <string name="settings_add_rule_save">Save Rule</string>
+
+    <!-- In-App Help & Trust Guide -->
+    <string name="settings_help_title">Help &amp; Trust Guide</string>
+    <string name="settings_help_desc">Understand how AgentDesk guarantees privacy with zero cloud egress, audit trails, and local encryption.</string>
+    <string name="settings_help_expand">Open Help &amp; Trust Guide</string>
+    <string name="settings_help_collapse">Close Help &amp; Trust Guide</string>
+    <string name="help_screen_title">Help &amp; Trust Guide</string>
+    <string name="help_screen_subtitle">Privacy, Security &amp; Zero-Egress Architecture</string>
+    <string name="help_badge_zero_egress">0 Cloud Egress</string>
+    <string name="help_badge_local_ai">Local SLM Only</string>
+    <string name="help_badge_audit">HMAC-SHA256 Audit</string>
+    <string name="help_badge_vault">AES-256-GCM Vault</string>
+
+    <!-- Pillar 1: Zero Cloud Egress -->
+    <string name="help_zero_egress_title">Zero-Cloud Egress Architecture</string>
+    <string name="help_zero_egress_subtitle">100% On-Device AI • Zero Network Permissions</string>
+    <string name="help_zero_egress_desc">AgentDesk operates with zero network permissions (android.permission.INTERNET is completely absent from the application manifest). All generative AI inferences, vector embeddings, document parsing, and rule evaluations occur strictly on your device hardware. Your private notes, chat history, documents, and health metrics never touch any remote server, cloud provider, or third-party telemetry system.</string>
+    <string name="help_zero_egress_bullet1">Zero network permissions declared or requested</string>
+    <string name="help_zero_egress_bullet2">On-device Small Language Models (SLMs) and deterministic rule fallback</string>
+    <string name="help_zero_egress_bullet3">No telemetry, third-party analytics, or cloud sync backdoors</string>
+
+    <!-- Pillar 2: Cryptographic Audit Trail -->
+    <string name="help_audit_trail_title">Cryptographic Audit Trail</string>
+    <string name="help_audit_trail_subtitle">Tamper-Evident Governance • Immutable Receipts</string>
+    <string name="help_audit_trail_desc">Every intent classification, policy decision, and tool execution is recorded locally in Room DB and cryptographically signed with HMAC-SHA256 receipt digests. Sensitive data is automatically scrubbed by a pre-persistence PII redactor before storage. You can export your audit trail anytime via the Storage Access Framework (SAF) in human-readable JSON or text format.</string>
+    <string name="help_audit_trail_bullet1">HMAC-SHA256 cryptographic receipt digests chain every action</string>
+    <string name="help_audit_trail_bullet2">Pre-persistence PII redactor strips phone numbers, emails, cards, and tokens</string>
+    <string name="help_audit_trail_bullet3">PolicyEngine strictly blocks 10 forbidden intents from silent execution</string>
+
+    <!-- Pillar 3: Encrypted Vault Backup -->
+    <string name="help_vault_title">Encrypted Vault Backup</string>
+    <string name="help_vault_subtitle">AES-256-GCM • 600,000 PBKDF2 Rounds</string>
+    <string name="help_vault_desc">Your personal notes, custom rules, and indexed data can be backed up as an encrypted .agentdesk file. Backups use authenticated AES-256-GCM encryption with 600,000 PBKDF2 derivation rounds. The backup never leaves your physical control and is saved via Android Storage Access Framework (SAF) directly to your chosen local folder or removable drive.</string>
+    <string name="help_vault_bullet1">Authenticated AES-256-GCM with unique 12-byte IV and 32-byte salt per export</string>
+    <string name="help_vault_bullet2">Key derivation hardened to 600,000 PBKDF2 iterations</string>
+    <string name="help_vault_bullet3">Direct offline export and import via Storage Access Framework</string>
+
+    <!-- Pillar 4: Security Contact -->
+    <string name="help_security_contact_title">Security &amp; Vulnerability Disclosure</string>
+    <string name="help_security_contact_subtitle">Responsible Disclosure • 48-Hour Response SLA</string>
+    <string name="help_security_contact_desc">Security is an architectural invariant of AgentDesk. If you discover a potential vulnerability or security flaw, please report it directly to our security engineering team. We guarantee a response within 48 hours and release verified fixes within 14 calendar days.</string>
+    <string name="help_security_email_label">Security Contact Email</string>
+    <string name="help_security_email_value">security@agentdesk.local</string>
+    <string name="help_security_sla_label">Response SLA</string>
+    <string name="help_security_sla_value">48 hours acknowledgment / 14 days patch</string>
+
+    <!-- FAQ -->
+    <string name="help_faq_title">Frequently Asked Trust Questions</string>
+    <string name="help_faq_q1">Can AgentDesk send messages or make calls automatically?</string>
+    <string name="help_faq_a1">Never. Silent background execution of communication tools is architecturally forbidden by PolicyEngine. AgentDesk will only launch the system SMS or Phone app via standard Android Intents, requiring you to manually review and press Send or Call.</string>
+    <string name="help_faq_q2">How does AgentDesk run AI models without the internet?</string>
+    <string name="help_faq_a2">AgentDesk executes local Small Language Models (SLMs) and deterministic rule fallbacks directly on your device CPU, GPU, or NPU using Google ML Kit GenAI Prompt API and optimized on-device inference engines.</string>
+    <string name="help_faq_q3">How can I verify that no data is leaving my device?</string>
+    <string name="help_faq_a3">You can inspect the app permissions in Android Settings — AgentDesk requests no internet permissions. You can also inspect the source code, verify reproducible builds using docs/REPRODUCIBLE_BUILDS.md, and export your local audit log at any time.</string>
 </resources>
