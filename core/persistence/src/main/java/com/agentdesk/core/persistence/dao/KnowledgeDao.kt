@@ -31,8 +31,17 @@ interface KnowledgeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDocument(document: DocumentEntity): Long
 
+    @Query("SELECT * FROM document WHERE id = :id LIMIT 1")
+    suspend fun findDocumentById(id: Long): DocumentEntity?
+
+    @Query("SELECT * FROM document WHERE id IN (:documentIds)")
+    suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity>
+
     @Query("SELECT * FROM document WHERE source_id = :sourceId")
     suspend fun documentsForSource(sourceId: Long): List<DocumentEntity>
+
+    @Query("SELECT * FROM knowledge_source WHERE id IN (:sourceIds)")
+    suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity>
 
     // Text chunks
     @Insert(onConflict = OnConflictStrategy.REPLACE)

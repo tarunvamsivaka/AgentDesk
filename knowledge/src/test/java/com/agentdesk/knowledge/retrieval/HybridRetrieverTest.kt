@@ -1,5 +1,6 @@
 package com.agentdesk.knowledge.retrieval
 
+import com.agentdesk.core.common.model.KnowledgeSourceType
 import com.agentdesk.core.persistence.dao.FtsSearchDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
 import com.agentdesk.core.persistence.entity.*
@@ -11,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import kotlin.math.exp
 
 class HybridRetrieverTest {
 
@@ -105,7 +107,6 @@ class HybridRetrieverTest {
     fun retrieve_benchmark2000QuantizedChunksUnder40ms() = runBlocking {
         val random = java.util.Random(999)
         val corpusSize = 2000
-        val dim = 2 // matching MockEmbeddingGenerator dimension
 
         val mockCorpus = List(corpusSize) { idx ->
             val v = floatArrayOf(random.nextFloat(), random.nextFloat())
@@ -137,6 +138,330 @@ class HybridRetrieverTest {
         assertTrue("Retrieval of 2000 chunks took ${durationMs}ms, exceeding 40ms SLA", durationMs < 40.0)
     }
 
+    // --- Task 4.1 Unit Tests: Citations, Freshness & Explainability ---
+
+    @Test
+    fun retrieveWithExplanation_returnsDocumentCitationsWithExactMetadata() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+
+        val source = KnowledgeSourceEntity(
+            id = 10L,
+            displayName = "Passport Guide 2026.pdf",
+            uri = "content://docs/passport.pdf",
+            sourceType = KnowledgeSourceType.PDF_FILE,
+            addedAt = fixedNow - 86400000L
+        )
+        val document = DocumentEntity(
+            id = 50L,
+            sourceId = 10L,
+            title = "Official US Passport Renewal Guide",
+            pageCount = 12,
+            charCount = 5000,
+            createdAt = fixedNow - 86400000L
+        )
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val chunk = TextChunkEntity(
+            id = 301L,
+            documentId = 50L,
+            chunkIndex = 3,
+            content = "For renewal by mail submit form DS-82 with most recent passport and fee.",
+            charOffset = 1250,
+            pageNumber = 4,
+            createdAt = fixedNow,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+
+        mockKnowledgeDao.storedSources[source.id] = source
+        mockKnowledgeDao.storedDocuments[document.id] = document
+        mockKnowledgeDao.storedChunks[chunk.id] = chunk
+        mockFtsDao.results = listOf(chunk)
+
+        val result = retriever.retrieveWithExplanation(
+            query = "passport renewal",
+            limit = 5,
+            nowMs = fixedNow
+        )
+
+        assertEquals("passport renewal", result.query)
+        assertEquals(1, result.size)
+        assertEquals(1, result.citations.size)
+
+        val citation = result.citations[0]
+        assertEquals(50L, citation.documentId)
+        assertEquals("Official US Passport Renewal Guide", citation.documentTitle)
+        assertEquals("Passport Guide 2026.pdf", citation.sourceDisplayName)
+        assertEquals(4, citation.pageNumber)
+        assertEquals(1250, citation.charOffset)
+        assertEquals(3, citation.chunkIndex)
+        assertEquals("For renewal by mail submit form DS-82 with most recent passport and fee.", citation.snippet)
+        assertTrue("Relevance score must be positive", citation.relevanceScore > 0f)
+    }
+
+    @Test
+    fun retrieveWithExplanation_recordsComprehensiveWhyThisAnswerExplanation() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val chunk = TextChunkEntity(
+            id = 401L,
+            documentId = 1L,
+            chunkIndex = 0,
+            content = "Bank statement for mortgage application",
+            createdAt = fixedNow,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+
+        mockKnowledgeDao.storedChunks[chunk.id] = chunk
+        mockFtsDao.results = listOf(chunk)
+
+        val result = retriever.retrieveWithExplanation(
+            query = "mortgage statement",
+            limit = 1,
+            nowMs = fixedNow
+        )
+
+        assertEquals(1, result.explanations.size)
+        val explanation = result.explanations[0]
+
+        // FTS rank 1
+        assertEquals(1, explanation.ftsRank)
+        // Vector score for identical normalized vector is ~1.0
+        assertTrue("Vector score should be ~1.0, was ${explanation.vectorScore}", explanation.vectorScore > 0.95f)
+        // RRF score: 1/(60+1) + 1/(60+1) = 2/61 ≈ 0.03278
+        assertEquals(2f / 61f, explanation.rrfScore, 0.001f)
+        // Freshness boost at age 0 days is 1.0f
+        assertEquals(1.0f, explanation.freshnessBoost, 0.0001f)
+        // Human-readable summary
+        assertTrue(explanation.summary.contains("lexical match at rank #1"))
+        assertTrue(explanation.summary.contains("vector similarity"))
+        assertTrue(explanation.summary.contains("RRF score"))
+        assertTrue(explanation.summary.contains("freshness boost 1.00x"))
+        assertEquals(explanation.summary, explanation.explanationSummary)
+    }
+
+    @Test
+    fun retrieveWithExplanation_appliesPerSourceExponentialTimeDecayFreshness() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+        val oneDayMs = 86_400_000L
+        val thirtyDaysAgo = fixedNow - (30 * oneDayMs)
+
+        // Source 1: SHARED_TEXT (transient snippet, lambda = 0.05)
+        val sourceTransient = KnowledgeSourceEntity(
+            id = 1L,
+            displayName = "Shared SMS snippet",
+            uri = "content://shared/sms",
+            sourceType = KnowledgeSourceType.SHARED_TEXT
+        )
+        val docTransient = DocumentEntity(id = 11L, sourceId = 1L, title = "Verification Code Note")
+
+        // Source 2: PDF_FILE (long-term reference document, lambda = 0.005)
+        val sourceDoc = KnowledgeSourceEntity(
+            id = 2L,
+            displayName = "Employee Handbook.pdf",
+            uri = "content://docs/handbook.pdf",
+            sourceType = KnowledgeSourceType.PDF_FILE
+        )
+        val docRef = DocumentEntity(id = 12L, sourceId = 2L, title = "Handbook 2025")
+
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val chunkTransient = TextChunkEntity(
+            id = 501L,
+            documentId = 11L,
+            chunkIndex = 0,
+            content = "Old code note",
+            createdAt = thirtyDaysAgo,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+        val chunkRef = TextChunkEntity(
+            id = 502L,
+            documentId = 12L,
+            chunkIndex = 0,
+            content = "Handbook policies",
+            createdAt = thirtyDaysAgo,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+
+        mockKnowledgeDao.storedSources[sourceTransient.id] = sourceTransient
+        mockKnowledgeDao.storedSources[sourceDoc.id] = sourceDoc
+        mockKnowledgeDao.storedDocuments[docTransient.id] = docTransient
+        mockKnowledgeDao.storedDocuments[docRef.id] = docRef
+        mockKnowledgeDao.storedChunks[chunkTransient.id] = chunkTransient
+        mockKnowledgeDao.storedChunks[chunkRef.id] = chunkRef
+        mockFtsDao.results = listOf(chunkTransient, chunkRef)
+
+        val result = retriever.retrieveWithExplanation(
+            query = "policy note",
+            limit = 10,
+            nowMs = fixedNow
+        )
+
+        assertEquals(2, result.size)
+        val itemTransient = result.first { it.chunk.id == 501L }
+        val itemRef = result.first { it.chunk.id == 502L }
+
+        // Expected decay for 30 days:
+        // SHARED_TEXT: exp(-0.05 * 30) = exp(-1.5) ≈ 0.2231
+        // PDF_FILE:    exp(-0.005 * 30) = exp(-0.15) ≈ 0.8607
+        val expectedTransientBoost = exp(-0.05 * 30.0).toFloat()
+        val expectedRefBoost = exp(-0.005 * 30.0).toFloat()
+
+        assertEquals(expectedTransientBoost, itemTransient.explanation.freshnessBoost, 0.02f)
+        assertEquals(expectedRefBoost, itemRef.explanation.freshnessBoost, 0.02f)
+        assertTrue(
+            "Reference PDF decay must retain significantly more weight than transient text",
+            itemRef.explanation.freshnessBoost > itemTransient.explanation.freshnessBoost * 3
+        )
+    }
+
+    @Test
+    fun retrieveWithExplanation_freshnessReRanksRecentDocumentAboveOlderHigherRankedDocument() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+        val oneDayMs = 86_400_000L
+
+        // Old document (90 days old) with high vector similarity
+        val qOld = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val oldChunk = TextChunkEntity(
+            id = 601L,
+            documentId = 1L,
+            chunkIndex = 0,
+            content = "Quarterly financial summary Q1",
+            createdAt = fixedNow - (90 * oneDayMs),
+            quantizedEmbedding = qOld.bytes,
+            quantizationScale = qOld.scale,
+            vectorNorm = qOld.norm
+        )
+
+        // Brand new document (0 days old) with slightly lower similarity
+        val qNew = FastVectorMath.quantizeToInt8(floatArrayOf(0.6f, 0.8f))
+        val newChunk = TextChunkEntity(
+            id = 602L,
+            documentId = 2L,
+            chunkIndex = 0,
+            content = "Quarterly financial summary Q4 latest",
+            createdAt = fixedNow,
+            quantizedEmbedding = qNew.bytes,
+            quantizationScale = qNew.scale,
+            vectorNorm = qNew.norm
+        )
+
+        mockKnowledgeDao.storedChunks[oldChunk.id] = oldChunk
+        mockKnowledgeDao.storedChunks[newChunk.id] = newChunk
+
+        // FTS returns oldChunk at rank 1, newChunk at rank 2
+        mockFtsDao.results = listOf(oldChunk, newChunk)
+
+        // Without freshness: oldChunk has higher rank and wins
+        val withoutFreshness = retriever.retrieveWithExplanation(
+            query = "quarterly financial",
+            limit = 2,
+            applyFreshness = false,
+            nowMs = fixedNow
+        )
+        assertEquals(601L, withoutFreshness[0].chunk.id)
+
+        // With freshness: 90 days of decay penalizes oldChunk; newChunk is fresh (1.0x) and wins!
+        val withFreshness = retriever.retrieveWithExplanation(
+            query = "quarterly financial",
+            limit = 2,
+            applyFreshness = true,
+            nowMs = fixedNow
+        )
+        assertEquals(602L, withFreshness[0].chunk.id)
+        assertTrue(withFreshness[0].explanation.freshnessBoost > withFreshness[1].explanation.freshnessBoost)
+    }
+
+    @Test
+    fun retrieveWithExplanation_fallbackQuantizedVectorAppliesCitationsAndFreshness() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+
+        val doc = DocumentEntity(id = 20L, sourceId = 5L, title = "Offline Tech Specs")
+        val src = KnowledgeSourceEntity(id = 5L, displayName = "Specs.txt", uri = "content://specs", sourceType = KnowledgeSourceType.TEXT_FILE)
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val chunk = TextChunkEntity(
+            id = 701L,
+            documentId = 20L,
+            chunkIndex = 0,
+            content = "Hardware architecture and chip specifications",
+            createdAt = fixedNow,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+
+        mockKnowledgeDao.storedSources[src.id] = src
+        mockKnowledgeDao.storedDocuments[doc.id] = doc
+        mockKnowledgeDao.storedChunks[chunk.id] = chunk
+
+        // Empty FTS causes fallback to scan stored quantized embeddings
+        mockFtsDao.results = emptyList()
+
+        val result = retriever.retrieveWithExplanation(
+            query = "hardware architecture",
+            limit = 1,
+            nowMs = fixedNow
+        )
+
+        assertEquals(1, result.size)
+        assertEquals(701L, result[0].chunk.id)
+        assertEquals("Offline Tech Specs", result[0].citation.documentTitle)
+        assertEquals("Specs.txt", result[0].citation.sourceDisplayName)
+        assertEquals(-1, result[0].explanation.ftsRank)
+        assertTrue(result[0].explanation.summary.contains("no lexical match"))
+        assertTrue(result[0].explanation.summary.contains("vector similarity"))
+    }
+
+    @Test
+    fun retrieveWithExplanation_emptyQueryReturnsEmptyResult() = runBlocking {
+        val result = retriever.retrieveWithExplanation("   ")
+        assertTrue(result.isEmpty())
+        assertEquals(0, result.size)
+        assertEquals(0, result.totalCandidates)
+        assertTrue(result.citations.isEmpty())
+        assertTrue(result.explanations.isEmpty())
+    }
+
+    @Test
+    fun retrieveWithExplanation_handlesMissingDocumentsOrSourcesGracefully() = runBlocking {
+        val fixedNow = 1_700_000_000_000L
+
+        // Chunk whose document does not exist in mock database
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        val chunk = TextChunkEntity(
+            id = 801L,
+            documentId = 9999L,
+            chunkIndex = 5,
+            content = "Orphaned chunk without document entry",
+            createdAt = fixedNow,
+            quantizedEmbedding = q.bytes,
+            quantizationScale = q.scale,
+            vectorNorm = q.norm
+        )
+
+        mockKnowledgeDao.storedChunks[chunk.id] = chunk
+        mockFtsDao.results = listOf(chunk)
+
+        val result = retriever.retrieveWithExplanation(
+            query = "orphaned chunk",
+            limit = 1,
+            nowMs = fixedNow
+        )
+
+        assertEquals(1, result.size)
+        val citation = result.citations[0]
+        assertEquals(9999L, citation.documentId)
+        assertEquals("Document #9999", citation.documentTitle)
+        assertTrue(citation.sourceDisplayName.contains("Source #") || citation.sourceDisplayName.contains("Unknown"))
+        assertEquals(1.0f, result.explanations[0].freshnessBoost, 0.001f)
+    }
+
     // --- Mock Implementations ---
 
     class MockFtsSearchDao : FtsSearchDao {
@@ -154,6 +479,8 @@ class HybridRetrieverTest {
     class MockKnowledgeDao : KnowledgeDao {
         val storedChunks = mutableMapOf<Long, TextChunkEntity>()
         val storedEmbeddings = mutableListOf<EmbeddingVectorEntity>()
+        val storedDocuments = mutableMapOf<Long, DocumentEntity>()
+        val storedSources = mutableMapOf<Long, KnowledgeSourceEntity>()
 
         override suspend fun getAllEmbeddingsWithBlobs(): List<EmbeddingVectorEntity> = storedEmbeddings
 
@@ -166,29 +493,57 @@ class HybridRetrieverTest {
         }
 
         override fun observeSources(): Flow<List<KnowledgeSourceEntity>> = emptyFlow()
-        override suspend fun findSourceById(id: Long): KnowledgeSourceEntity? = null
-        override suspend fun insertSource(source: KnowledgeSourceEntity): Long = 1L
-        override suspend fun updateSource(source: KnowledgeSourceEntity) {}
-        override suspend fun deleteSource(source: KnowledgeSourceEntity) {}
+        override suspend fun findSourceById(id: Long): KnowledgeSourceEntity? = storedSources[id]
+        override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> {
+            return sourceIds.mapNotNull { storedSources[it] }
+        }
+        override suspend fun insertSource(source: KnowledgeSourceEntity): Long {
+            storedSources[source.id] = source
+            return source.id
+        }
+        override suspend fun updateSource(source: KnowledgeSourceEntity) {
+            storedSources[source.id] = source
+        }
+        override suspend fun deleteSource(source: KnowledgeSourceEntity) {
+            storedSources.remove(source.id)
+        }
         override suspend fun updateIndexStatus(sourceId: Long, status: com.agentdesk.core.common.model.IndexStatus) {}
-        override suspend fun insertDocument(document: DocumentEntity): Long = 1L
-        override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> = emptyList()
-        override suspend fun insertChunks(chunks: List<TextChunkEntity>) {}
-        override suspend fun chunksForDocument(documentId: Long): List<TextChunkEntity> = storedChunks.values.toList()
+
+        override suspend fun insertDocument(document: DocumentEntity): Long {
+            storedDocuments[document.id] = document
+            return document.id
+        }
+        override suspend fun findDocumentById(id: Long): DocumentEntity? = storedDocuments[id]
+        override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> {
+            return documentIds.mapNotNull { storedDocuments[it] }
+        }
+        override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> {
+            return storedDocuments.values.filter { it.sourceId == sourceId }
+        }
+
+        override suspend fun insertChunks(chunks: List<TextChunkEntity>) {
+            chunks.forEach { storedChunks[it.id] = it }
+        }
+        override suspend fun chunksForDocument(documentId: Long): List<TextChunkEntity> =
+            storedChunks.values.filter { it.documentId == documentId }
         override suspend fun findChunkById(chunkId: Long): TextChunkEntity? = storedChunks[chunkId]
+
         override suspend fun insertIndexJob(job: IndexJobEntity): Long = 1L
         override suspend fun updateIndexJob(job: IndexJobEntity) {}
         override suspend fun latestJobForSource(sourceId: Long): IndexJobEntity? = null
+
         override suspend fun insertEmbedding(embedding: EmbeddingVectorEntity): Long = 1L
         override suspend fun insertEmbeddings(embeddings: List<EmbeddingVectorEntity>) { storedEmbeddings.addAll(embeddings) }
         override suspend fun findEmbeddingForChunk(chunkId: Long): EmbeddingVectorEntity? = storedEmbeddings.find { it.chunkId == chunkId }
+
         override suspend fun insertSharedItem(item: SharedItemEntity): Long = 1L
         override suspend fun insertExtractedEntity(entity: ExtractedEntityEntity): Long = 1L
         override fun observeSharedItems(limit: Int): Flow<List<SharedItemEntity>> = emptyFlow()
         override suspend fun entitiesForSharedItem(itemId: Long): List<ExtractedEntityEntity> = emptyList()
-        override suspend fun deleteAllChunks() {}
-        override suspend fun deleteAllDocuments() {}
-        override suspend fun deleteAllSources() {}
+
+        override suspend fun deleteAllChunks() { storedChunks.clear() }
+        override suspend fun deleteAllDocuments() { storedDocuments.clear() }
+        override suspend fun deleteAllSources() { storedSources.clear() }
         override suspend fun deleteAllSharedItems() {}
         override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {}
         override suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long) {}

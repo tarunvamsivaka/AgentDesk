@@ -32,7 +32,10 @@ private class FakeKnowledgeDao : KnowledgeDao {
     override suspend fun deleteSource(source: KnowledgeSourceEntity) {}
     override suspend fun updateIndexStatus(sourceId: Long, status: IndexStatus) {}
     override suspend fun insertDocument(document: DocumentEntity): Long = 1L
+    override suspend fun findDocumentById(id: Long): DocumentEntity? = null
+    override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> = emptyList()
     override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> = emptyList()
+    override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> = emptyList()
     override suspend fun insertChunks(chunks: List<TextChunkEntity>) {}
     override suspend fun chunksForDocument(documentId: Long): List<TextChunkEntity> = emptyList()
     override suspend fun findChunkById(chunkId: Long): TextChunkEntity? = null
