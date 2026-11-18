@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,16 +34,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
 import com.agentdesk.app.MainActivity
 import com.agentdesk.app.shortcut.ShortcutHelper
+import com.agentdesk.app.ui.lock.LockScreen
 import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.app.voice.OfflineVoiceController
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.security.AppLockManager
+import com.agentdesk.core.security.lock.VerifyPinResult
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -56,9 +59,14 @@ import javax.inject.Inject
  *
  * Supports typed and 100% offline voice command execution with immediate feedback,
  * while maintaining Zero Cloud Egress.
+ *
+ * AppLock & Privacy:
+ * - Guarantees [FLAG_SECURE] window protection.
+ * - Enforces [LockScreen] rendering when AppLock is active, completely suppressing
+ *   [CommandGateway] and [OfflineVoiceController] until verified.
  */
 @AndroidEntryPoint
-class AssistantOverlayActivity : ComponentActivity() {
+class AssistantOverlayActivity : FragmentActivity() {
 
     @Inject
     lateinit var commandGateway: CommandGateway
@@ -72,24 +80,22 @@ class AssistantOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Check app lock privacy flag
-        lifecycleScope.launch {
-            if (appLockManager.isLockEnabledAsync()) {
-                window.setFlags(
-                    WindowManager.LayoutParams.FLAG_SECURE,
-                    WindowManager.LayoutParams.FLAG_SECURE
-                )
-            }
-        }
+        // Enforce window privacy on overlay immediately per AGENTS.md 5.5
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
 
         val autoStartVoice = intent?.action == ShortcutHelper.ACTION_VOICE_COMMAND
 
         setContent {
             AgentDeskTheme {
-                AssistantOverlayContent(
+                AssistantOverlayRoot(
+                    appLockManager = appLockManager,
                     commandGateway = commandGateway,
                     voiceController = voiceController,
                     autoStartVoice = autoStartVoice,
+                    activity = this,
                     onDismiss = { finish() },
                     onOpenFullChat = { prompt ->
                         val chatIntent = Intent(this, MainActivity::class.java).apply {
@@ -107,6 +113,119 @@ class AssistantOverlayActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         voiceController.destroy()
+    }
+}
+
+@Composable
+private fun AssistantOverlayRoot(
+    appLockManager: AppLockManager,
+    commandGateway: CommandGateway,
+    voiceController: OfflineVoiceController,
+    autoStartVoice: Boolean,
+    activity: FragmentActivity,
+    onDismiss: () -> Unit,
+    onOpenFullChat: (String) -> Unit
+) {
+    var isLockChecked by rememberSaveable { mutableStateOf(false) }
+    var isLocked by rememberSaveable { mutableStateOf(false) }
+    var lockError by rememberSaveable { mutableStateOf<String?>(null) }
+    var lockoutSeconds by remember { mutableStateOf(0L) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        if (!isLockChecked) {
+            val lockEnabled = appLockManager.isLockEnabledAsync()
+            isLocked = lockEnabled
+            if (lockEnabled) {
+                lockoutSeconds = appLockManager.getRemainingLockoutMillis() / 1000L
+            }
+            isLockChecked = true
+        }
+    }
+
+    if (!isLockChecked) {
+        // Safe scrim while resolving security status
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+        )
+    } else if (isLocked) {
+        // AppLock enforcement: Voice and CommandGateway are fully suppressed
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            LockScreen(
+                onBiometricRequest = {
+                    appLockManager.authenticate(
+                        activity = activity,
+                        onSuccess = {
+                            isLocked = false
+                            lockError = null
+                            lockoutSeconds = 0L
+                        },
+                        onFailure = {
+                            val rem = appLockManager.getRemainingLockoutMillis() / 1000L
+                            lockoutSeconds = rem
+                            lockError = if (rem > 0) "Locked out for ${rem}s." else "Authentication failed. Try again."
+                        },
+                        onError = { msg -> lockError = msg }
+                    )
+                },
+                onPinSubmit = { pin ->
+                    scope.launch {
+                        when (val result = appLockManager.verifyPin(pin)) {
+                            is VerifyPinResult.Unlocked -> {
+                                isLocked = false
+                                lockError = null
+                                lockoutSeconds = 0L
+                            }
+                            is VerifyPinResult.LockedOut -> {
+                                val rem = (result.remainingMillis + 999L) / 1000L
+                                lockoutSeconds = rem
+                                lockError = "Too many failed attempts. Try again in ${rem}s."
+                            }
+                            is VerifyPinResult.InvalidPin -> {
+                                lockoutSeconds = 0L
+                                lockError = if (result.remainingAttempts > 0) {
+                                    "Incorrect PIN. ${result.remainingAttempts} attempts remaining."
+                                } else {
+                                    "Incorrect PIN."
+                                }
+                            }
+                        }
+                    }
+                },
+                errorMessage = lockError,
+                remainingLockoutSeconds = lockoutSeconds,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Allow user to dismiss overlay without unlocking
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close overlay",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+    } else {
+        AssistantOverlayContent(
+            commandGateway = commandGateway,
+            voiceController = voiceController,
+            autoStartVoice = autoStartVoice,
+            onDismiss = onDismiss,
+            onOpenFullChat = onOpenFullChat
+        )
     }
 }
 

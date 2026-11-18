@@ -1,0 +1,86 @@
+package com.agentdesk.app.manifest
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * ManifestSanitizationTest — validates Phase 1 AndroidManifest.xml hygiene and security invariants.
+ *
+ * Verifies:
+ * 1. android.permission.USE_FINGERPRINT is removed (deprecated since API 28).
+ * 2. android.permission.PACKAGE_USAGE_STATS is removed (protected permission risk).
+ * 3. android.permission.USE_BIOMETRIC is retained for AppLock authentication.
+ * 4. android.permission.ACCESS_NETWORK_STATE is removed via tools:node="remove" to prevent
+ *    transitive library network permission merging.
+ * 5. No active or commented-out cloud/internet references exist.
+ */
+class ManifestSanitizationTest {
+
+    private fun getAppManifestFile(): File {
+        var current: File? = File(".").canonicalFile
+        while (current != null) {
+            val manifest = File(current, "app/src/main/AndroidManifest.xml")
+            if (manifest.exists()) {
+                return manifest
+            }
+            current = current.parentFile
+        }
+        return File("app/src/main/AndroidManifest.xml")
+    }
+
+    @Test
+    fun testDeprecatedFingerprintPermissionRemoved() {
+        val manifest = getAppManifestFile()
+        assertTrue("Manifest must exist at ${manifest.absolutePath}", manifest.exists())
+        val content = manifest.readText()
+
+        assertFalse(
+            "android.permission.USE_FINGERPRINT must be removed in favor of USE_BIOMETRIC",
+            content.contains("android.permission.USE_FINGERPRINT")
+        )
+        assertTrue(
+            "android.permission.USE_BIOMETRIC must be retained",
+            content.contains("android.permission.USE_BIOMETRIC")
+        )
+    }
+
+    @Test
+    fun testProtectedPackageUsageStatsRemoved() {
+        val manifest = getAppManifestFile()
+        val content = manifest.readText()
+
+        assertFalse(
+            "android.permission.PACKAGE_USAGE_STATS must be removed to avoid Play Store protected permission policy violations",
+            content.contains("android.permission.PACKAGE_USAGE_STATS")
+        )
+    }
+
+    @Test
+    fun testAccessNetworkStateRemovedGuardPresent() {
+        val manifest = getAppManifestFile()
+        val content = manifest.readText()
+
+        assertTrue(
+            "ACCESS_NETWORK_STATE must be stripped via tools:node=\"remove\" to prevent transitive library network leakage",
+            content.contains("android.permission.ACCESS_NETWORK_STATE") &&
+                    content.contains("tools:node=\"remove\"")
+        )
+    }
+
+    @Test
+    fun testZeroCloudReferencesInManifest() {
+        val manifest = getAppManifestFile()
+        val content = manifest.readText()
+
+        assertFalse(
+            "Manifest must not contain any reference to android.permission.INTERNET (even in comments)",
+            content.contains("android.permission.INTERNET")
+        )
+        assertFalse(
+            "Manifest must not contain comments hinting at future cloud features",
+            content.contains("optional cloud feature")
+        )
+    }
+}

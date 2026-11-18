@@ -14,8 +14,15 @@ android {
         applicationId = "com.agentdesk.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-mvp"
+        val appVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+            ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+            ?: 1
+        val appVersionName = (project.findProperty("versionName") as? String)
+            ?: System.getenv("VERSION_NAME")
+            ?: "0.1.0-mvp"
+
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
@@ -63,7 +70,14 @@ android {
                 "**/*.version",
                 "META-INF/*.version",
                 "META-INF/INDEX.LIST",
-                "META-INF/DEPENDENCIES"
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/license.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/notice.txt",
+                "META-INF/*.kotlin_module"
             )
         }
         jniLibs {
