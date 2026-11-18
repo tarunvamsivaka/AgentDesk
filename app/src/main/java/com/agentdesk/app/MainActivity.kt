@@ -20,6 +20,7 @@ import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.persistence.dao.ConsentDao
 import com.agentdesk.core.security.AppLockManager
+import com.agentdesk.core.security.lock.VerifyPinResult
 import com.agentdesk.core.settings.ConsentKeys
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -150,14 +151,25 @@ private fun AgentDeskRoot(
             },
             onPinSubmit = { pin ->
                 scope.launch {
-                    if (appLockManager.verifyPin(pin)) {
-                        isLocked = false
-                        lockError = null
-                        lockoutSeconds = 0L
-                    } else {
-                        val rem = appLockManager.getRemainingLockoutMillis() / 1000L
-                        lockoutSeconds = rem
-                        lockError = if (rem > 0) "Too many failed attempts. Try again in ${rem}s." else "Incorrect PIN."
+                    when (val result = appLockManager.verifyPin(pin)) {
+                        is VerifyPinResult.Unlocked -> {
+                            isLocked = false
+                            lockError = null
+                            lockoutSeconds = 0L
+                        }
+                        is VerifyPinResult.LockedOut -> {
+                            val rem = (result.remainingMillis + 999L) / 1000L
+                            lockoutSeconds = rem
+                            lockError = "Too many failed attempts. Try again in ${rem}s."
+                        }
+                        is VerifyPinResult.InvalidPin -> {
+                            lockoutSeconds = 0L
+                            lockError = if (result.remainingAttempts > 0) {
+                                "Incorrect PIN. ${result.remainingAttempts} attempts remaining."
+                            } else {
+                                "Incorrect PIN."
+                            }
+                        }
                     }
                 }
             },

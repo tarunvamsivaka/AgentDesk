@@ -9,7 +9,7 @@ import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.common.tools.ToolRunner
-import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.CommandDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
@@ -48,7 +48,7 @@ import org.junit.Test
 class Challenger2ConfirmationAuditTest {
 
     private class SignerAuditDao(
-        private val signer: DefaultAuditReceiptSigner = DefaultAuditReceiptSigner()
+        private val signer: AndroidKeyStoreAuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)
     ) : AuditDao {
         val events = mutableListOf<AuditEventEntity>()
         private var sequenceCounter = 0L

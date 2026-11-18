@@ -12,7 +12,7 @@ import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.BatteryState
 import com.agentdesk.core.device.DeviceProfiler
-import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.CommandDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
@@ -74,9 +74,7 @@ class FakeCommandDao : CommandDao {
     }
 }
 
-class FakeAuditDao(
-    private val signer: DefaultAuditReceiptSigner = DefaultAuditReceiptSigner()
-) : AuditDao {
+class FakeAuditDao(private val signer: AndroidKeyStoreAuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)) : AuditDao {
     val events = mutableListOf<AuditEventEntity>()
     private val eventsFlow = MutableStateFlow<List<AuditEventEntity>>(emptyList())
     private var sequenceCounter = 0L
@@ -466,7 +464,7 @@ class FakeZeroCloudEgressSandbox {
 // ---------------------------------------------------------------------------
 
 class E2ETestHarness {
-    val signer = DefaultAuditReceiptSigner()
+    val signer = AndroidKeyStoreAuditReceiptSigner(null)
     val commandDao = FakeCommandDao()
     val auditDao = FakeAuditDao(signer)
     val policyDecisionDao = FakePolicyDecisionDao()

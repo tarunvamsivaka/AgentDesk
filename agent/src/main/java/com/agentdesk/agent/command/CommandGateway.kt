@@ -11,8 +11,8 @@ import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.ResourceGovernor
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
-import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.CommandDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
@@ -53,7 +53,7 @@ class CommandGateway @Inject constructor(
     private val habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine? = null,
     private val taskDao: TaskDao? = null,
     private val confirmationDao: ConfirmationDao? = null,
-    private val auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner()
+    private val auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)
 ) {
 
     companion object {

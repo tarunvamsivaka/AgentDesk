@@ -104,7 +104,17 @@ class AppLockManager internal constructor(
     @Volatile
     private var cachedLockoutUntilEpochMs: Long = 0L
 
-    internal var currentTimeProvider: () -> Long = { System.currentTimeMillis() }
+    internal var elapsedRealtimeProvider: () -> Long = {
+        try {
+            android.os.SystemClock.elapsedRealtime()
+        } catch (_: Throwable) {
+            System.currentTimeMillis()
+        }
+    }
+
+    internal var currentTimeProvider: () -> Long
+        get() = elapsedRealtimeProvider
+        set(value) { elapsedRealtimeProvider = value }
 
     init {
         coroutineScope.launch {
@@ -146,6 +156,9 @@ class AppLockManager internal constructor(
     }
 
     suspend fun enableLock(pin: String) {
+        require(isValidPin(pin)) {
+            "PIN must be between $MIN_PIN_LENGTH and $MAX_PIN_LENGTH numeric digits."
+        }
         val salt = generateSalt()
         val hash = pbkdf2(pin, salt, PBKDF2_ITERATIONS)
         dataStore.edit { prefs ->
@@ -194,7 +207,7 @@ class AppLockManager internal constructor(
      * Returns remaining lockout time in milliseconds, or 0 if not locked out.
      */
     fun getRemainingLockoutMillis(): Long {
-        val now = currentTimeProvider()
+        val now = elapsedRealtimeProvider()
         val remaining = cachedLockoutUntilEpochMs - now
         return if (remaining > 0L) remaining else 0L
     }
@@ -208,13 +221,13 @@ class AppLockManager internal constructor(
      * Verifies the submitted PIN against the persisted PBKDF2 hash.
      * Enforces slow KDF (100,000 rounds), constant-time comparison, and exponential lockout.
      */
-    suspend fun verifyPin(pin: String): Boolean {
+    suspend fun verifyPin(pin: String): VerifyPinResult {
         // Fast rejection if currently locked out
         if (isLockedOut()) {
-            return false
+            return VerifyPinResult.LockedOut(getRemainingLockoutMillis())
         }
 
-        val (salt, storedHash) = readSaltAndHash() ?: return false
+        val (salt, storedHash) = readSaltAndHash() ?: return VerifyPinResult.InvalidPin(0)
 
         // Compute 100,000-iteration PBKDF2 hash
         val computed100k = withContext(Dispatchers.Default) {
@@ -223,7 +236,7 @@ class AppLockManager internal constructor(
 
         if (MessageDigest.isEqual(computed100k, storedHash)) {
             handleSuccessfulAuth()
-            return true
+            return VerifyPinResult.Unlocked
         }
 
         // Backward compatibility: check if legacy 10,000-round hash matches
@@ -234,12 +247,17 @@ class AppLockManager internal constructor(
             // Automatically upgrade stored hash to 100,000 iterations
             upgradePinHash(pin, salt)
             handleSuccessfulAuth()
-            return true
+            return VerifyPinResult.Unlocked
         }
 
         // Verification failed — increment failed attempts and evaluate lockout
-        handleFailedAttempt()
-        return false
+        val newCount = handleFailedAttempt()
+        return if (isLockedOut()) {
+            VerifyPinResult.LockedOut(getRemainingLockoutMillis())
+        } else {
+            val remaining = (MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT - newCount).coerceAtLeast(0)
+            VerifyPinResult.InvalidPin(remainingAttempts = remaining)
+        }
     }
 
     private suspend fun handleSuccessfulAuth() {
@@ -255,7 +273,7 @@ class AppLockManager internal constructor(
         unlock()
     }
 
-    private suspend fun handleFailedAttempt() {
+    private suspend fun handleFailedAttempt(): Int {
         val newCount = cachedFailedAttempts + 1
         cachedFailedAttempts = newCount
         _failedAttemptsFlow.value = newCount
@@ -264,7 +282,7 @@ class AppLockManager internal constructor(
         if (newCount >= MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT) {
             val exponent = (newCount - MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(6)
             val delayMs = BASE_LOCKOUT_MS * (1L shl exponent)
-            lockoutUntil = currentTimeProvider() + delayMs
+            lockoutUntil = elapsedRealtimeProvider() + delayMs
             cachedLockoutUntilEpochMs = lockoutUntil
             _lockoutUntilFlow.value = lockoutUntil
         }
@@ -275,6 +293,7 @@ class AppLockManager internal constructor(
                 prefs[LOCKOUT_UNTIL_KEY] = lockoutUntil.toString()
             }
         }
+        return newCount
     }
 
     private suspend fun upgradePinHash(pin: String, salt: ByteArray) {
@@ -433,6 +452,13 @@ class AppLockManager internal constructor(
         const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
         const val BASE_LOCKOUT_MS = 30_000L // 30 seconds
 
+        const val MIN_PIN_LENGTH = 6
+        const val MAX_PIN_LENGTH = 8
+
+        fun isValidPin(pin: String): Boolean {
+            return pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }
+        }
+
         private val secureRandom = SecureRandom()
 
         fun generateSalt(): ByteArray = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
@@ -440,3 +466,9 @@ class AppLockManager internal constructor(
 }
 
 enum class AppLockState { LOCKED, UNLOCKED }
+
+sealed interface VerifyPinResult {
+    data object Unlocked : VerifyPinResult
+    data class InvalidPin(val remainingAttempts: Int) : VerifyPinResult
+    data class LockedOut(val remainingMillis: Long) : VerifyPinResult
+}

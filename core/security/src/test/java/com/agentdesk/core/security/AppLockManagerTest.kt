@@ -7,12 +7,14 @@ import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.agentdesk.core.security.lock.VerifyPinResult
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -163,7 +165,43 @@ class AppLockManagerTest {
     }
 
     // -------------------------------------------------------------------------
-    // 4. Correct PIN Verification & Lock Flow
+    // 4. PIN Length & Character Validation Tests (6-8 Digits)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `isValidPin enforces 6 to 8 numeric digits`() {
+        assertTrue("6-digit PIN is valid", AppLockManager.isValidPin("123456"))
+        assertTrue("7-digit PIN is valid", AppLockManager.isValidPin("1234567"))
+        assertTrue("8-digit PIN is valid", AppLockManager.isValidPin("12345678"))
+
+        assertFalse("5-digit PIN is rejected", AppLockManager.isValidPin("12345"))
+        assertFalse("4-digit PIN is rejected", AppLockManager.isValidPin("1234"))
+        assertFalse("9-digit PIN is rejected", AppLockManager.isValidPin("123456789"))
+        assertFalse("PIN with letters is rejected", AppLockManager.isValidPin("12345a"))
+        assertFalse("PIN with symbols is rejected", AppLockManager.isValidPin("12345#"))
+        assertFalse("Empty PIN is rejected", AppLockManager.isValidPin(""))
+    }
+
+    @Test
+    fun `enableLock throws IllegalArgumentException for PINs outside 6-8 digits`() {
+        runBlocking {
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { appLockManager.enableLock("1234") }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { appLockManager.enableLock("12345") }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { appLockManager.enableLock("123456789") }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { appLockManager.enableLock("abcdef") }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Correct PIN Verification & Lock Flow
     // -------------------------------------------------------------------------
 
     @Test
@@ -175,7 +213,7 @@ class AppLockManagerTest {
 
     @Test
     fun `enableLock sets lock enabled and transitions to LOCKED state`() = runBlocking {
-        appLockManager.enableLock("2468")
+        appLockManager.enableLock("246810")
 
         assertTrue("Lock should be enabled after enableLock", appLockManager.isLockEnabled())
         assertTrue("App should be in locked state", appLockManager.isLocked())
@@ -183,52 +221,57 @@ class AppLockManagerTest {
     }
 
     @Test
-    fun `verifyPin with correct pin returns true and unlocks app`() = runBlocking {
-        appLockManager.enableLock("2468")
+    fun `verifyPin with correct pin returns Unlocked and unlocks app`() = runBlocking {
+        appLockManager.enableLock("246810")
         assertTrue(appLockManager.isLocked())
 
-        val result = appLockManager.verifyPin("2468")
+        val result = appLockManager.verifyPin("246810")
 
-        assertTrue("Verification with correct PIN must return true", result)
+        assertEquals("Verification with correct PIN must return Unlocked", VerifyPinResult.Unlocked, result)
         assertFalse("App must be unlocked after correct PIN", appLockManager.isLocked())
         assertEquals(AppLockState.UNLOCKED, appLockManager.lockState.value)
     }
 
     // -------------------------------------------------------------------------
-    // 5. Incorrect PIN Rejection Tests
+    // 6. Incorrect PIN Rejection Tests
     // -------------------------------------------------------------------------
 
     @Test
-    fun `verifyPin with wrong pin returns false and remains locked`() = runBlocking {
-        appLockManager.enableLock("2468")
+    fun `verifyPin with wrong pin returns InvalidPin and remains locked`() = runBlocking {
+        appLockManager.enableLock("246810")
 
-        val result = appLockManager.verifyPin("0000")
+        val result = appLockManager.verifyPin("000000")
 
-        assertFalse("Verification with wrong PIN must return false", result)
+        assertTrue("Verification with wrong PIN must return InvalidPin", result is VerifyPinResult.InvalidPin)
+        assertEquals(4, (result as VerifyPinResult.InvalidPin).remainingAttempts)
         assertTrue("App must remain locked on failed verification", appLockManager.isLocked())
         assertEquals(AppLockState.LOCKED, appLockManager.lockState.value)
     }
 
     @Test
     fun `verifyPin with empty or partial pin is rejected`() = runBlocking {
-        appLockManager.enableLock("1234")
+        appLockManager.enableLock("123456")
 
-        assertFalse(appLockManager.verifyPin(""))
-        assertFalse(appLockManager.verifyPin("123"))
-        assertFalse(appLockManager.verifyPin("12345"))
+        val res1 = appLockManager.verifyPin("")
+        assertTrue(res1 is VerifyPinResult.InvalidPin)
+        val res2 = appLockManager.verifyPin("123")
+        assertTrue(res2 is VerifyPinResult.InvalidPin)
+        val res3 = appLockManager.verifyPin("12345")
+        assertTrue(res3 is VerifyPinResult.InvalidPin)
         assertTrue("App must remain locked", appLockManager.isLocked())
     }
 
     @Test
-    fun `verifyPin without setting lock returns false`() = runBlocking {
-        assertFalse(
-            "Calling verifyPin before enabling lock must safely return false",
-            appLockManager.verifyPin("1234")
+    fun `verifyPin without setting lock returns InvalidPin`() = runBlocking {
+        val result = appLockManager.verifyPin("123456")
+        assertTrue(
+            "Calling verifyPin before enabling lock must safely return InvalidPin",
+            result is VerifyPinResult.InvalidPin
         )
     }
 
     // -------------------------------------------------------------------------
-    // 6. Constant-Time Comparison Tests
+    // 7. Constant-Time Comparison Tests
     // -------------------------------------------------------------------------
 
     @Test
@@ -246,7 +289,7 @@ class AppLockManagerTest {
     }
 
     // -------------------------------------------------------------------------
-    // 7. Lock / Unlock State Management
+    // 8. Lock / Unlock State Management
     // -------------------------------------------------------------------------
 
     @Test
@@ -262,7 +305,7 @@ class AppLockManagerTest {
 
     @Test
     fun `disableLock clears credentials and sets UNLOCKED state`() = runBlocking {
-        appLockManager.enableLock("5678")
+        appLockManager.enableLock("567890")
         assertTrue(appLockManager.isLockEnabled())
         assertTrue(appLockManager.isLocked())
 
@@ -272,42 +315,45 @@ class AppLockManagerTest {
         assertFalse("App must be unlocked", appLockManager.isLocked())
         assertEquals(AppLockState.UNLOCKED, appLockManager.lockState.value)
 
-        // Verifying PIN after disable should return false
-        assertFalse(appLockManager.verifyPin("5678"))
+        // Verifying PIN after disable should return InvalidPin
+        val result = appLockManager.verifyPin("567890")
+        assertTrue(result is VerifyPinResult.InvalidPin)
     }
 
     // -------------------------------------------------------------------------
-    // 8. Failed Attempts Counter & Exponential Lockout Delay Tests
+    // 9. Failed Attempts Counter & Monotonic Lockout Delay Tests
     // -------------------------------------------------------------------------
 
     @Test
     fun `failed attempts increment on wrong PIN and 5 failures trigger 30s lockout`() = runBlocking {
         var currentTime = 1000000L
-        appLockManager.currentTimeProvider = { currentTime }
-        appLockManager.enableLock("1234")
+        appLockManager.elapsedRealtimeProvider = { currentTime }
+        appLockManager.enableLock("123456")
 
         assertEquals(0, appLockManager.getFailedAttempts())
         assertFalse(appLockManager.isLockedOut())
 
         // 4 failed attempts should not trigger lockout
         for (i in 1..4) {
-            val res = appLockManager.verifyPin("9999")
-            assertFalse(res)
+            val res = appLockManager.verifyPin("999999")
+            assertTrue(res is VerifyPinResult.InvalidPin)
+            assertEquals(5 - i, (res as VerifyPinResult.InvalidPin).remainingAttempts)
             assertEquals(i, appLockManager.getFailedAttempts())
             assertFalse("Should not be locked out before 5 attempts", appLockManager.isLockedOut())
             assertEquals(0L, appLockManager.getRemainingLockoutMillis())
         }
 
         // 5th failed attempt triggers 30s lockout
-        val res5 = appLockManager.verifyPin("9999")
-        assertFalse(res5)
+        val res5 = appLockManager.verifyPin("999999")
+        assertTrue("5th failed attempt must return LockedOut", res5 is VerifyPinResult.LockedOut)
+        assertEquals(30_000L, (res5 as VerifyPinResult.LockedOut).remainingMillis)
         assertEquals(5, appLockManager.getFailedAttempts())
         assertTrue("Must be locked out after 5 failed attempts", appLockManager.isLockedOut())
         assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
 
-        // While locked out, even the correct PIN is rejected immediately
-        val resWhileLocked = appLockManager.verifyPin("1234")
-        assertFalse("Must reject even correct PIN during active lockout", resWhileLocked)
+        // While locked out, even the correct PIN is rejected immediately with LockedOut
+        val resWhileLocked = appLockManager.verifyPin("123456")
+        assertTrue("Must reject even correct PIN during active lockout", resWhileLocked is VerifyPinResult.LockedOut)
 
         // Advance clock by 30 seconds
         currentTime += 30_000L
@@ -315,8 +361,8 @@ class AppLockManagerTest {
         assertEquals(0L, appLockManager.getRemainingLockoutMillis())
 
         // Now correct PIN should succeed and reset failed attempts
-        val resUnlocked = appLockManager.verifyPin("1234")
-        assertTrue("Correct PIN after lockout expiry must succeed", resUnlocked)
+        val resUnlocked = appLockManager.verifyPin("123456")
+        assertEquals(VerifyPinResult.Unlocked, resUnlocked)
         assertEquals(0, appLockManager.getFailedAttempts())
         assertFalse(appLockManager.isLockedOut())
     }
@@ -324,11 +370,11 @@ class AppLockManagerTest {
     @Test
     fun `exponential lockout doubles duration on subsequent failures`() = runBlocking {
         var currentTime = 2000000L
-        appLockManager.currentTimeProvider = { currentTime }
-        appLockManager.enableLock("1234")
+        appLockManager.elapsedRealtimeProvider = { currentTime }
+        appLockManager.enableLock("123456")
 
         // 5 failed attempts -> 30s
-        repeat(5) { appLockManager.verifyPin("0000") }
+        repeat(5) { appLockManager.verifyPin("000000") }
         assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
 
         // Advance 30s to expire first lockout
@@ -336,7 +382,9 @@ class AppLockManagerTest {
         assertFalse(appLockManager.isLockedOut())
 
         // 6th failed attempt -> 60s lockout
-        appLockManager.verifyPin("0000")
+        val res6 = appLockManager.verifyPin("000000")
+        assertTrue(res6 is VerifyPinResult.LockedOut)
+        assertEquals(60_000L, (res6 as VerifyPinResult.LockedOut).remainingMillis)
         assertEquals(6, appLockManager.getFailedAttempts())
         assertTrue(appLockManager.isLockedOut())
         assertEquals(60_000L, appLockManager.getRemainingLockoutMillis())
@@ -346,7 +394,9 @@ class AppLockManagerTest {
         assertFalse(appLockManager.isLockedOut())
 
         // 7th failed attempt -> 120s lockout
-        appLockManager.verifyPin("0000")
+        val res7 = appLockManager.verifyPin("000000")
+        assertTrue(res7 is VerifyPinResult.LockedOut)
+        assertEquals(120_000L, (res7 as VerifyPinResult.LockedOut).remainingMillis)
         assertEquals(7, appLockManager.getFailedAttempts())
         assertTrue(appLockManager.isLockedOut())
         assertEquals(120_000L, appLockManager.getRemainingLockoutMillis())
@@ -367,7 +417,7 @@ class AppLockManagerTest {
         appLockManager.lock()
 
         val verified = appLockManager.verifyPin("4321")
-        assertTrue("Legacy 10k PIN must verify successfully", verified)
+        assertEquals(VerifyPinResult.Unlocked, verified)
         assertFalse("App must be unlocked", appLockManager.isLocked())
 
         // Verify that stored hash has been upgraded to 100,000 iterations

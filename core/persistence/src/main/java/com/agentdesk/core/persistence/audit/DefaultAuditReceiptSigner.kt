@@ -12,22 +12,16 @@ import javax.inject.Singleton
  * Production implementation of [AuditReceiptSigner] providing sequential HMAC-SHA256
  * cryptographic receipt chaining for AgentDesk audit logs.
  */
-@Singleton
 class DefaultAuditReceiptSigner(
     private val auditKey: ByteArray
 ) : AuditReceiptSigner {
 
-    @Inject
-    constructor() : this(DEFAULT_STATIC_KEY)
+    init {
+        require(auditKey.size >= 16) { "Audit HMAC key must be at least 128 bits (16 bytes)" }
+    }
 
     companion object {
         const val GENESIS_PAYLOAD = "AGENTDESK_GENESIS_BLOCK"
-
-        /**
-         * 256-bit deterministic static audit seed key for local HMAC signing.
-         * Cryptographically isolated from cloud egress.
-         */
-        private val DEFAULT_STATIC_KEY = "AGENTDESK_AUDIT_CHAIN_HMAC_KEY_V1_2026_SECURE".toByteArray(StandardCharsets.UTF_8)
     }
 
     override val genesisDigest: String by lazy {

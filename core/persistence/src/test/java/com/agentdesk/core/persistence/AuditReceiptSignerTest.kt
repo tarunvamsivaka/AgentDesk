@@ -1,6 +1,8 @@
 package com.agentdesk.core.persistence
 
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.TestAuditFixtures
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +26,32 @@ class AuditReceiptSignerTest {
 
     @Before
     fun setUp() {
-        signer = DefaultAuditReceiptSigner()
+        signer = DefaultAuditReceiptSigner(TestAuditFixtures.TEST_AUDIT_KEY)
+    }
+
+    @Test
+    fun testAndroidKeyStoreSignerGeneratesDeterministicChainAndVerifies() {
+        val hardwareSigner = AndroidKeyStoreAuditReceiptSigner(context = null)
+        val genesis = hardwareSigner.genesisDigest
+        assertEquals(64, genesis.length)
+        assertTrue(genesis.matches(Regex("[0-9a-f]{64}")))
+
+        val e1 = hardwareSigner.signEvent(
+            AuditEventEntity(eventType = "command.execute", summary = "ALLOWED", occurredAt = 1000L),
+            sequence = 1L,
+            prevDigest = genesis
+        )
+        val e2 = hardwareSigner.signEvent(
+            AuditEventEntity(eventType = "note.create", summary = "ALLOWED", occurredAt = 1050L),
+            sequence = 2L,
+            prevDigest = e1.receiptDigest
+        )
+
+        assertTrue(hardwareSigner.verifyChain(listOf(e1, e2)))
+
+        // Tamper test
+        val tampered = e2.copy(summary = "DENIED")
+        assertFalse(hardwareSigner.verifyChain(listOf(e1, tampered)))
     }
 
     @Test
