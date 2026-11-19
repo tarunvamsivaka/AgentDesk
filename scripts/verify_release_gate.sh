@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 PROJECT_ROOT="$(pwd)"
 TMP_DIR="$PROJECT_ROOT/.agentdesk-tmp/gate"
 APK="app/build/outputs/apk/release/app-release.apk"
-GATE_PHASE="${AGENTDESK_GATE_PHASE:-1}"   # set to 2 from Phase 2 onward
+GATE_PHASE="${AGENTDESK_GATE_PHASE:-2}"   # set to 2 from Phase 2 onward
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
