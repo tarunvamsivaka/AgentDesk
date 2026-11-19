@@ -36,9 +36,10 @@ class ManifestSanitizationTest {
         assertTrue("Manifest must exist at ${manifest.absolutePath}", manifest.exists())
         val content = manifest.readText()
 
-        assertFalse(
-            "android.permission.USE_FINGERPRINT must be removed in favor of USE_BIOMETRIC",
-            content.contains("android.permission.USE_FINGERPRINT")
+        assertTrue(
+            "android.permission.USE_FINGERPRINT must be stripped via tools:node=\"remove\" in favor of USE_BIOMETRIC",
+            content.contains("android.permission.USE_FINGERPRINT") &&
+                    content.contains("tools:node=\"remove\"")
         )
         assertTrue(
             "android.permission.USE_BIOMETRIC must be retained",

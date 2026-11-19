@@ -60,6 +60,11 @@
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
 
+    <!-- Guard against transitive library deprecated fingerprint permission merging -->
+    <uses-permission
+        android:name="android.permission.USE_FINGERPRINT"
+        tools:node="remove" />
+
     <!-- EXPLICITLY NOT DECLARED (forbidden by design):
          - READ_SMS
          - RECEIVE_SMS
