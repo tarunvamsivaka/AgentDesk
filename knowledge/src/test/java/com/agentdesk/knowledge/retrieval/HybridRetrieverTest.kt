@@ -126,8 +126,10 @@ class HybridRetrieverTest {
         // Pre-filter returns 200 candidates
         mockFtsDao.results = mockCorpus.take(200)
 
-        // Warmup
-        retriever.retrieve("warmup query", limit = 10)
+        // Warmup (allow JVM JIT to optimize)
+        repeat(5) {
+            retriever.retrieve("warmup query", limit = 10)
+        }
 
         // Benchmark
         val startNs = System.nanoTime()
