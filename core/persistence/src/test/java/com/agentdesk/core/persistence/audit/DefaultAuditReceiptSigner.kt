@@ -5,12 +5,13 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
- * Production implementation of [AuditReceiptSigner] providing sequential HMAC-SHA256
+ * Test implementation of [AuditReceiptSigner] providing sequential HMAC-SHA256
  * cryptographic receipt chaining for AgentDesk audit logs.
+ *
+ * This implementation is strictly isolated to test fixtures (test scopes) to ensure
+ * no static keys or fallback signers are bundled into production releases.
  */
 class DefaultAuditReceiptSigner(
     private val auditKey: ByteArray
