@@ -5,8 +5,18 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkManager
+import com.agentdesk.agent.rule.RuleEngine
+import com.agentdesk.core.persistence.dao.CustomRuleDao
+import com.agentdesk.core.persistence.entity.CustomRuleEntity
 import com.agentdesk.core.persistence.worker.RetentionCleanupWorker
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import javax.inject.Inject
 
 /**
@@ -16,6 +26,7 @@ import javax.inject.Inject
  * - Initialize Hilt dependency injection
  * - Configure WorkManager with Hilt worker factory
  * - Schedule RetentionCleanupWorker (24h periodic, battery-safe)
+ * - Hydrate RuleEngine with persistent user rules from CustomRuleDao (QA-09)
  * - No cloud services initialized here
  * - No analytics or crash reporting by default
  */
@@ -24,6 +35,12 @@ class AgentDeskApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var customRuleDao: CustomRuleDao
+
+    @Inject
+    lateinit var ruleEngine: RuleEngine
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -34,6 +51,7 @@ class AgentDeskApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         scheduleRetentionCleanup()
+        hydrateRuleEngine()
     }
 
     /**
@@ -47,5 +65,63 @@ class AgentDeskApplication : Application(), Configuration.Provider {
             ExistingPeriodicWorkPolicy.KEEP,
             RetentionCleanupWorker.buildPeriodicRequest()
         )
+    }
+
+    /**
+     * Launches an asynchronous coroutine on Dispatchers.IO to fetch all persistent rules
+     * from CustomRuleDao and hydrate the in-memory RuleEngine (QA-09).
+     */
+    fun hydrateRuleEngine(
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher)
+    ): Job {
+        return scope.launch(dispatcher) {
+            try {
+                val entities = customRuleDao.getAll()
+                val rules = entities.map { mapEntityToCustomRule(it) }
+                ruleEngine.hydrate(rules)
+            } catch (e: Exception) {
+                // RuleEngine will remain with precompiled default rules if Room fetch fails
+            }
+        }
+    }
+
+    companion object {
+        fun mapEntityToCustomRule(entity: CustomRuleEntity): RuleEngine.CustomRule {
+            return RuleEngine.CustomRule(
+                id = entity.id,
+                triggerPhrase = entity.triggerPhrase,
+                intentName = entity.intentName,
+                targetAppOrPackage = entity.targetAppOrPackage,
+                defaultParameters = parseParametersJson(entity.defaultParametersJson)
+            )
+        }
+
+        fun parseParametersJson(jsonStr: String): Map<String, String> {
+            if (jsonStr.isBlank() || jsonStr == "{}") return emptyMap()
+            return try {
+                val json = JSONObject(jsonStr)
+                val map = mutableMapOf<String, String>()
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = json.optString(key, "")
+                }
+                map
+            } catch (_: Throwable) {
+                parseFlatJsonFallback(jsonStr)
+            }
+        }
+
+        private fun parseFlatJsonFallback(jsonStr: String): Map<String, String> {
+            val clean = jsonStr.trim().removeSurrounding("{", "}").trim()
+            if (clean.isBlank()) return emptyMap()
+            val map = mutableMapOf<String, String>()
+            val regex = Regex(""""([^"]+)"\s*:\s*"([^"]*)"""")
+            for (match in regex.findAll(clean)) {
+                map[match.groupValues[1]] = match.groupValues[2]
+            }
+            return map
+        }
     }
 }
