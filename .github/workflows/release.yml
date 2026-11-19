@@ -44,13 +44,17 @@ jobs:
           ./gradlew lintRelease --no-daemon || true
 
       # =========================================================================
-      # Stage 2: Signed Release Build
+      # Stage 2: Signed Release Build & Verification Gate
       # =========================================================================
-      - name: Stage 2 - Setup Release Keystore & Assemble Signed Release Artifacts
+      - name: Stage 2 - Setup Release Keystore & Environment
         run: |
           echo "[*] Stage 2: Setting up release signing keystore..."
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+            echo "AGENTDESK_KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
+            echo "AGENTDESK_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+            echo "AGENTDESK_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
+            echo "AGENTDESK_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
             echo "KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
             echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
             echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
@@ -61,16 +65,25 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "agentdesk_release_password" -keypass "agentdesk_release_password" \
               -dname "CN=AgentDesk Release, O=AgentDesk, C=US"
+            echo "AGENTDESK_KEYSTORE_PATH=$(pwd)/ci-release.keystore" >> $GITHUB_ENV
+            echo "AGENTDESK_KEYSTORE_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
+            echo "AGENTDESK_KEY_ALIAS=agentdesk" >> $GITHUB_ENV
+            echo "AGENTDESK_KEY_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
             echo "KEYSTORE_PATH=$(pwd)/ci-release.keystore" >> $GITHUB_ENV
             echo "KEYSTORE_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
             echo "KEY_ALIAS=agentdesk" >> $GITHUB_ENV
             echo "KEY_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
           fi
 
-      - name: Stage 2 - Build Signed Release APK & Bundle
+      - name: Stage 2 - Execute Strict Release Gate Verification Script
         run: |
-          echo "[*] Stage 2: Building assembleRelease and bundleRelease..."
-          ./gradlew assembleRelease bundleRelease --no-daemon
+          chmod +x scripts/verify_release_gate.sh
+          ./scripts/verify_release_gate.sh
+
+      - name: Stage 2 - Build Signed Release Bundle
+        run: |
+          echo "[*] Stage 2: Building bundleRelease..."
+          ./gradlew bundleRelease --no-daemon
 
       # =========================================================================
       # Stage 3: apksigner Verification
