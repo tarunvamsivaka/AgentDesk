@@ -1,27 +1,30 @@
 # AgentDesk
 
 [![AgentDesk CI](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/tarunvamsivaka/AgentDesk?color=blue&label=Release)](https://github.com/tarunvamsivaka/AgentDesk/releases)
+[![Release](https://img.shields.io/badge/Release-v2.0.0-blue.svg)](https://github.com/tarunvamsivaka/AgentDesk/releases)
 [![Security Policy](https://img.shields.io/badge/Security-Policy%20(SECURITY.md)-red.svg)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
 [![Zero-Cloud Egress](https://img.shields.io/badge/Network%20Permissions-0%20(Zero--Cloud%20Egress)-success.svg)](docs/NON_NEGOTIABLE_CONSTRAINTS.md)
-[![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-HMAC--SHA256-blueviolet.svg)](docs/ARCHITECTURE.md)
+[![Database Encryption](https://img.shields.io/badge/Database-SQLCipher%20AES--256-blue.svg)](docs/ARCHITECTURE.md)
+[![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-AndroidKeyStore%20HMAC-blueviolet.svg)](docs/ARCHITECTURE.md)
 
-> **Adaptive, privacy-first, on-device AI copilot for Android.**
+> **Adaptive, privacy-first, on-device AI copilot for Android (v2.0.0 Production Release).**
 > AgentDesk provides an offline-native personal assistant that parses personal files, completes everyday device actions, schedules events, monitors hardware health, and drafts communications — running entirely on-device with mathematical zero cloud egress.
 
 ---
 
 ## Architectural Invariants
 
-Every subsystem and feature in AgentDesk is bound by five non-negotiable architectural guarantees:
+Every subsystem and feature in AgentDesk is bound by seven non-negotiable architectural guarantees:
 
 1. **Zero-Cloud Egress:** Exactly `0` network permissions (`android.permission.INTERNET`). Verified continuously in CI via `ZeroCloudEgressVerificationTest`. No cloud telemetry, no remote inference fallbacks, and no network sockets.
-2. **Cryptographic Auditability:** Every agent decision and tool execution is signed with an HMAC-SHA256 audit digest via `DefaultAuditReceiptSigner` and immutably recorded to `AuditDao`.
-3. **Pre-Persistence PII Redaction:** High-throughput $O(N)$ linear-time redaction (`Redactor`) strips phone numbers, email addresses, credit cards, and authorization tokens prior to SQLite/Room persistence.
-4. **Hardware-Aware Governance:** Dynamic profiling (`DeviceProfiler`) assigns device tiers (`LOW`, `MID`, `HIGH`) to throttle embedding batch sizes, vector search chunk limits, and concurrency via `ResourceGovernor`.
-5. **Policy & Consent Gating:** High-risk actions (`RiskLevel.HIGH` / `RiskLevel.MEDIUM`) are strictly intercepted by `PolicyEngine`, requiring explicit Human-in-the-Loop (HITL) approval via `ConfirmationParameterCard`.
+2. **SQLCipher Database Encryption at Rest:** The entire Room database (`agentdesk.db`) is encrypted using 256-bit AES SQLCipher (`net.zetetic:sqlcipher-android`) with CSPRNG passphrases wrapped in `AndroidKeyStore`.
+3. **Cryptographic Auditability:** Every agent decision and tool execution is signed with an HMAC-SHA256 audit digest via `AndroidKeyStoreAuditReceiptSigner` using non-exportable hardware-backed keys, recorded immutably to `AuditDao`.
+4. **Pre-Persistence PII Redaction:** Multi-stage linear-time scrubbing (`Redactor`) validates credit cards via Luhn checksum, isolates PEM private keys, scrubs cloud tokens, strips national IDs, and normalizes phone numbers prior to storage.
+5. **Multi-Tier Local Inference & Transparency:** Queries execute through deterministic rules (Tier 0), Google AICore Prompt API / Gemini Nano (Tier 1), or embedded quantized SLMs (Tier 2), displaying active inference transparency chips in the UI.
+6. **Streaming AEAD Encrypted Vault Backup:** Backup archives use Vault v2 format with 600,000 PBKDF2-HMAC-SHA256 iterations and 64 KB chunked AES-256-GCM AEAD streaming with monotonic chunk nonces.
+7. **Policy & Consent Gating:** High-risk actions (`RiskLevel.HIGH` / `RiskLevel.MEDIUM`) are strictly intercepted by `PolicyEngine`, requiring explicit Human-in-the-Loop (HITL) approval via `ConfirmationParameterCard`.
 
 ---
 
@@ -47,15 +50,15 @@ graph TD
     end
 
     subgraph Domain_Layer["Orchestration & Intelligence"]
-        D1[:agent - RuleEngine, PolicyEngine, CommandGateway, Task DAG]
+        D1[:agent - RuleEngine, PolicyEngine, CommandGateway, Task DAG, AiCorePromptApiEngine]
         D2[:tools - Alarm, Calendar, Dial, SMS, QuickNote, Settings]
-        D3[:knowledge - HybridRetriever, FastVectorMath, Chunker, Parsers]
+        D3[:knowledge - HybridRetriever, LiteRtEmbeddingGenerator, Chunker, PdfTextExtractor]
     end
 
     subgraph Core_Layer["Core Foundations (:core:*)"]
-        C1[:core:security - KeyStoreManager, AppLockManager, Redactor, Vault]
+        C1[:core:security - KeyStoreManager, AppLockManager, Redactor, VaultBackupManager]
         C2[:core:device - DeviceProfiler, ResourceGovernor]
-        C3[:core:persistence - AgentDeskDatabase, Room DAOs, FTS4/FTS5]
+        C3[:core:persistence - AgentDeskDatabase, Room DAOs, SQLCipher, FTS4]
         C4[:core:settings - DataStore Preferences & ConsentRepository]
         C5[:core:common - Domain Models, Result, RiskLevel, Enums]
     end
@@ -73,18 +76,18 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 
 | Module | Architectural Layer | Key Responsibilities & Capabilities |
 | :--- | :--- | :--- |
-| **`:app`** | Application Shell | App bootstrap, Hilt dependency graph container, system overlays (`AssistantOverlayActivity`), Quick Settings Tile (`AgentDeskTileService`), AppWidget, dynamic launcher shortcuts, and share target routing. |
-| **`:feature:chat`** | Feature UI | Conversational UI, multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
+| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), AppWidget, and dynamic launcher shortcuts. |
+| **`:feature:chat`** | Feature UI | Conversational UI, active inference tier chip (`Tier 0: Rules`, `Tier 1: Gemini Nano`, `Tier 2: Local SLM`), multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
 | **`:feature:library`** | Feature UI | Document import center, index synchronization status, semantic document viewer, and local knowledge search. |
 | **`:feature:health`** | Feature UI | Real-time device health dashboard (battery thermals, memory pressure, internal storage stats, and battery optimization state). |
-| **`:feature:settings`** | Feature UI | App lock PIN/Biometric configuration, user-defined custom prompt rules builder, audit log receipt viewer, and encrypted vault export/import. |
+| **`:feature:settings`** | Feature UI | App lock PIN (6–8 digits with monotonic lockout)/Biometric configuration, user-defined custom prompt rules builder with live regex preview, hardware audit receipt viewer, and 64 KB streaming AEAD vault export/import. |
 | **`:feature:onboarding`** | Feature UI | First-run privacy consent wizard, transparent permission onboarding, and zero-egress architecture verification display. |
-| **`:agent`** | Orchestration | `RuleEngine` regex fast-path, `PolicyEngine` security boundary, universal SLM strategy (`OnDeviceInferenceProvider`), and multi-step `TaskDao` execution DAG with checkpoint recovery. |
+| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary, Google AICore Prompt API engine with token cache validation (>=600 tokens), `DynamicEntityExtractor`, and multi-step `TaskDao` execution DAG with checkpoint recovery. |
 | **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`). |
-| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor`, `DocxTextExtractor`, `MarkdownTextExtractor`), semantic window chunking, int8 quantized RRF search (`HybridRetriever`, `FastVectorMath`), and background `IndexWorker`. |
-| **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), PBKDF2 app lock (`AppLockManager`), $O(N)$ linear PII scrubber (`Redactor`), and AES-GCM vault backup engine. |
+| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), 384-dimensional dense semantic vector embeddings (`LiteRtEmbeddingGenerator`), paged cursor retrieval (500 chunks/page) with bounded top-K min-heap (`HybridRetriever`), and background `IndexWorker`. |
+| **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), hardened PBKDF2 app lock with 6–8 digit PIN and monotonic lockout (`AppLockManager`), multi-stage linear PII scrubber (`Redactor`), and 64 KB streaming AEAD vault v2 (`VaultBackupManager`). |
 | **`:core:device`** | Core Foundation | Hardware capability profiling (`DeviceProfiler`), dynamic tier evaluation (`DeviceTier`), and thermal/memory governor (`ResourceGovernor`). |
-| **`:core:persistence`** | Core Foundation | Room 2.6+ database with migrations (v1 &rarr; v7), FTS4 full-text search, vector chunk tables, audit log persistence (`AuditDao`), and task state DAG storage (`TaskDao`). |
+| **`:core:persistence`** | Core Foundation | Room 2.6+ database encrypted at rest with SQLCipher (`net.zetetic:sqlcipher-android`), migrations (v1 &rarr; v10), `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and hardware-signed audit log persistence (`AuditDao`, `AndroidKeyStoreAuditReceiptSigner`). |
 | **`:core:settings`** | Core Foundation | Proto/Preferences DataStore, user consent state, custom rule configurations, and theme preferences. |
 | **`:core:common`** | Core Foundation | Cross-cutting data contracts, domain models, risk levels (`RiskLevel`), tool definitions, and common extension functions. |
 
@@ -108,16 +111,18 @@ Empirical benchmarks collected across device tiers under simulated battery and R
 
 ---
 
-## Native Android OS Integration (v1.1 – v1.2)
+## Native Android OS Integration (v2.0.0)
 
 AgentDesk integrates directly into native Android system surfaces:
 
-* **Assistant Overlay Bottom-Sheet (`AssistantOverlayActivity`):** Handles `android.intent.action.ASSIST`. Long-pressing the power button or swiping from navigation corners brings up a floating translucent bottom sheet over any current foreground application.
+* **Assistant Overlay Bottom-Sheet (`AssistantOverlayActivity`):** Handles `android.intent.action.ASSIST`. Intercepts power-button hold or navigation-corner swipes with synchronous `FLAG_SECURE` window protection and full-screen `LockScreen` authentication.
+* **100% Guaranteed Offline Speech Recognition (`OfflineVoiceController`):** On Android 12+ (API 31+), instantiates `SpeechRecognizer.createOnDeviceSpeechRecognizer(context)` to guarantee offline recognition without network fallback, wiping audio buffers immediately after transcription.
+* **Share Target Authentication Gating (`ShareReceiverActivity`):** Sanitizes and quarantines incoming shared content (25 MB cap) and defers execution to `MainActivity` when locked.
 * **Quick Settings Tile (`AgentDeskTileService`):** Provides a 1-tap quick tile in the notification shade to launch the assistant or query quick actions without opening the full launcher app.
 * **Dynamic Launcher Shortcuts (`ShortcutHelper`):** Exposes native app shortcuts on the home screen icon: *"Quick Note"*, *"Voice Command"*, and *"Search Library"*.
 * **Interactive AppWidget (`AgentDeskAppWidgetProvider`):** Home screen widget featuring a quick-prompt action bar, live pinned note counters, and pending task confirmation alerts.
-* **100% Offline Speech Recognition (`OfflineVoiceController`):** On-device voice dictation utilizing Android's `SpeechRecognizer` with `RecognizerIntent.EXTRA_PREFER_OFFLINE = true`.
-* **Hardware-Bound Biometric Security (`KeyStoreManager` & `AppLockManager`):** Hardware-isolated AES-256-GCM cipher binding with StrongBox/TEE protection and automatic PIN fallback.
+* **Hardware-Bound Biometric Security (`KeyStoreManager` & `AppLockManager`):** Hardware-isolated AES-256-GCM cipher binding with StrongBox/TEE protection and 6–8 digit PIN fallback with monotonic exponential lockout.
+* **Streaming Encrypted Vault Backup v2 (`VaultBackupManager`):** Export full database state in 64 KB AES-256-GCM AEAD blocks with 600,000 PBKDF2 iterations.
 * **Direct Calendar Fast-Path (`CalendarEventTool`):** High-speed direct calendar event creation via `ContentResolver` when `WRITE_CALENDAR` is granted, with graceful system intent fallback.
 
 ---
