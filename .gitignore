@@ -26,3 +26,12 @@ test_output*.txt
 .agents/teamwork/
 .agents/skills/android-profiler/references/perfetto/bin/trace_processor
 
+# AgentDesk Scratch and Secret Isolation
+.agentdesk-tmp/
+*.jks
+keystore.properties
+.env
+.env.*
+SHA256SUMS.txt
+
+

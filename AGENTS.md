@@ -1,9 +1,21 @@
+All agents MUST obey docs/ANTIGRAVITY_CONSTITUTION.md and load matching files from docs/constitution/profiles/ as binding project law.
+
 # AgentDesk: Rules and Restrictions for AI Agents
 
 *Binding rules for any AI agent (or human using an AI agent) that plans, writes code, or executes tasks in the AgentDesk repository. It extends the existing `AGENTS.md` and `docs/NON_NEGOTIABLE_CONSTRAINTS.md`; where they conflict, the stricter rule wins. Rules use MUST, MUST NOT and SHOULD in their usual sense.*
 
 ## 0. How to use this document
 
+- All agents MUST obey `docs/ANTIGRAVITY_CONSTITUTION.md` and load matching files from `docs/constitution/profiles/` as binding project law.
+- Core rules are active in `.agents/rules/`:
+  - `.agents/rules/the-antigravity-constitution-claude-code.md` (Engineering Ethos & Craftsmanship)
+  - `.agents/rules/00-system-safety-and-isolation.md` (System Safety & Workspace Boundaries)
+  - `.agents/rules/01-agentdesk-non-negotiables.md` (Architectural Non-Negotiables)
+  - `.agents/rules/02-android-kotlin-standards.md` (Android & Kotlin Standards)
+- Workflows live in `.agents/workflows/` (`plan-phase.md`, `implement-ticket.md`, `qa-audit.md`, `cut-release.md`, `monthly-maintenance.md`, `target-sdk-upgrade.md`).
+- Master handover specification: `ANTIGRAVITY_MASTER_HANDOVER.md`.
+- Comprehensive QA report and fix roadmap: `docs/AgentDesk_Complete_Fix_and_Development_Plan.md`.
+- Automated release gate script: `scripts/verify_release_gate.sh`.
 - Read Sections 1 to 3 before every task. Read the sections for the modules you will touch before you edit them.
 - If a rule blocks a task, **stop and ask**. Never work around a rule, weaken a check, or delete a test to make progress.
 - If the repo contradicts this document (for example, a README claim the code does not meet), report the contradiction; do not silently "fix" it by editing the claim or the test.
