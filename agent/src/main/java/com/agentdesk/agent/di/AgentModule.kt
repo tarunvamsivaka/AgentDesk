@@ -1,11 +1,13 @@
 package com.agentdesk.agent.di
 
 import android.content.Context
+import com.agentdesk.agent.intent.AiCorePromptApiEngine
 import com.agentdesk.agent.intent.CascadingOnDeviceLlmManager
 import com.agentdesk.agent.intent.DeterministicRuleFallback
 import com.agentdesk.agent.intent.MlKitPromptApiProvider
 import com.agentdesk.agent.intent.OnDeviceLlmManager
 import com.agentdesk.agent.intent.OnnxLocalSlmProvider
+import com.agentdesk.agent.intent.PromptApiEngine
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
@@ -36,9 +38,16 @@ object AgentModule {
 
     @Provides
     @Singleton
-    fun provideMlKitPromptApiProvider(
+    fun providePromptApiEngine(
         @ApplicationContext context: Context
-    ): MlKitPromptApiProvider = MlKitPromptApiProvider(context)
+    ): PromptApiEngine = AiCorePromptApiEngine(context)
+
+    @Provides
+    @Singleton
+    fun provideMlKitPromptApiProvider(
+        @ApplicationContext context: Context,
+        promptEngine: PromptApiEngine
+    ): MlKitPromptApiProvider = MlKitPromptApiProvider(context, promptEngine)
 
     @Provides
     @Singleton

@@ -40,7 +40,7 @@ import javax.inject.Singleton
  * 5. Hardware-aware governance via [ResourceGovernor]
  */
 @Singleton
-class CommandGateway @Inject constructor(
+open class CommandGateway @Inject constructor(
     private val ruleEngine: RuleEngine,
     private val policyEngine: PolicyEngine,
     private val toolRunner: ToolRunner,
@@ -89,7 +89,7 @@ class CommandGateway @Inject constructor(
         }
     }
 
-    suspend fun submitText(
+    open suspend fun submitText(
         rawInput: String,
         source: CommandSource = CommandSource.USER_CHAT,
         threadId: Long? = null,
@@ -141,13 +141,14 @@ class CommandGateway @Inject constructor(
         val resolution = resolveIntent(normalized, thermalThrottled)
         if (resolution.isClarification) {
             finish(commandId, resolution.intentName, STATUS_UNKNOWN, startedAt)
-            return@withContext CommandOutcome.Clarification(rawInput, resolution.clarificationChips)
+            return@withContext CommandOutcome.Clarification(rawInput, resolution.clarificationChips, resolution.tier)
         }
         if (resolution.intentName.isBlank() || resolution.intentName == "unknown") {
             finish(commandId, "unknown", STATUS_UNKNOWN, startedAt)
             return@withContext CommandOutcome.Clarification(
                 rawInput,
-                resolution.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") }
+                resolution.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") },
+                resolution.tier
             )
         }
 
@@ -165,16 +166,16 @@ class CommandGateway @Inject constructor(
         when (val policy = policyEngine.evaluate(command, commandId)) {
             is CommandResult.Rejected -> {
                 finish(commandId, resolution.intentName, STATUS_REJECTED, startedAt)
-                CommandOutcome.Rejected(policy.reason)
+                CommandOutcome.Rejected(policy.reason, resolution.tier)
             }
             is CommandResult.NeedsConfirmation -> {
                 finish(commandId, resolution.intentName, STATUS_NEEDS_CONFIRMATION, startedAt)
-                CommandOutcome.NeedsUserConfirmation(policy.command, policy.prompt)
+                CommandOutcome.NeedsUserConfirmation(policy.command, policy.prompt, inferenceTier = resolution.tier)
             }
             is CommandResult.Accepted ->
-                executeCommand(policy.command, commandId, startedAt)
+                executeCommand(policy.command, commandId, startedAt, resolution.tier)
             is CommandResult.Unknown ->
-                CommandOutcome.Unknown(rawInput)
+                CommandOutcome.Unknown(rawInput, resolution.tier)
         }
     }
 
@@ -644,7 +645,8 @@ class CommandGateway @Inject constructor(
         val entities: Map<String, String>,
         val confidence: Float,
         val isClarification: Boolean = false,
-        val clarificationChips: List<String> = emptyList()
+        val clarificationChips: List<String> = emptyList(),
+        val tier: String = "Tier 0: Deterministic Rules"
     )
 
     private suspend fun resolveIntent(normalized: String, thermalThrottled: Boolean): IntentResolution {
@@ -654,7 +656,8 @@ class CommandGateway @Inject constructor(
                 return IntentResolution(
                     intentName = forbidden,
                     entities = emptyMap(),
-                    confidence = 1.0f
+                    confidence = 1.0f,
+                    tier = "Tier 0: Deterministic Rules"
                 )
             }
         }
@@ -662,18 +665,34 @@ class CommandGateway @Inject constructor(
         // Tier 0: Regex RuleEngine (<5ms)
         val ruleResult = ruleEngine.evaluate(normalized)
         if (ruleResult != null && ruleResult.confidence >= CONFIDENCE_THRESHOLD) {
-            return IntentResolution(ruleResult.intentName, ruleResult.entities, ruleResult.confidence)
+            return IntentResolution(
+                ruleResult.intentName,
+                ruleResult.entities,
+                ruleResult.confidence,
+                tier = "Tier 0: Deterministic Rules"
+            )
         }
 
         // Habit prediction boost
         val boosted = habitPredictionEngine?.boostIntentIfHabitual(normalized)
         if (boosted != null && boosted.confidence >= CONFIDENCE_THRESHOLD) {
-            return IntentResolution(boosted.intentName, boosted.entities, boosted.confidence)
+            return IntentResolution(
+                boosted.intentName,
+                boosted.entities,
+                boosted.confidence,
+                tier = "Tier 0: Deterministic Rules"
+            )
         }
 
         // Tier 1 & 2: On-device SLM
         val throttled = thermalThrottled || (resourceGovernor != null && !resourceGovernor.canRunLlm())
         val slmResult = llmManager.classifyIntent(normalized, thermalThrottled = throttled)
+
+        val slmTier = when (llmManager.currentExecutionTier) {
+            com.agentdesk.agent.intent.ModelExecutionTier.TIER_1_AICORE -> "Tier 1: Gemini Nano"
+            com.agentdesk.agent.intent.ModelExecutionTier.TIER_2_LITERT -> "Tier 2: Local SLM"
+            else -> "Tier 0: Deterministic Rules"
+        }
 
         if (slmResult.intentName == "clarification") {
             return IntentResolution(
@@ -681,12 +700,18 @@ class CommandGateway @Inject constructor(
                 entities = emptyMap(),
                 confidence = slmResult.confidence,
                 isClarification = true,
-                clarificationChips = slmResult.clarificationChips
+                clarificationChips = slmResult.clarificationChips,
+                tier = slmTier
             )
         }
 
         if (slmResult.confidence >= CONFIDENCE_THRESHOLD && slmResult.intentName != "unknown") {
-            return IntentResolution(slmResult.intentName, slmResult.entities, slmResult.confidence)
+            return IntentResolution(
+                slmResult.intentName,
+                slmResult.entities,
+                slmResult.confidence,
+                tier = slmTier
+            )
         }
 
         return IntentResolution(
@@ -694,14 +719,16 @@ class CommandGateway @Inject constructor(
             entities = emptyMap(),
             confidence = slmResult.confidence,
             isClarification = true,
-            clarificationChips = slmResult.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") }
+            clarificationChips = slmResult.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") },
+            tier = slmTier
         )
     }
 
     private suspend fun executeCommand(
         command: Command,
         commandId: Long,
-        startedAt: Long
+        startedAt: Long,
+        inferenceTier: String = "Tier 0: Deterministic Rules"
     ): CommandOutcome.Executed {
         // Defense-in-depth safety check: Untrusted external provenance can NEVER auto-execute Tier 3 / high-risk tools without confirmation
         if (command.provenance == DataProvenance.UNTRUSTED_EXTERNAL &&
@@ -732,7 +759,7 @@ class CommandGateway @Inject constructor(
             if (result.success) STATUS_COMPLETED else STATUS_FAILED,
             startedAt
         )
-        return CommandOutcome.Executed(result.message, command.intentName)
+        return CommandOutcome.Executed(result.message, command.intentName, inferenceTier = inferenceTier)
     }
 
     private suspend fun insertAuditEvent(event: AuditEventEntity) {

@@ -49,7 +49,8 @@ data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val inputText: String = "",
     val isProcessing: Boolean = false,
-    val pendingConfirmation: PendingConfirmation? = null
+    val pendingConfirmation: PendingConfirmation? = null,
+    val activeInferenceTier: String = "Tier 0: Deterministic Rules"
 )
 
 data class PendingConfirmation(
@@ -213,6 +214,10 @@ class ChatViewModel(
         }
     }
 
+    fun setActiveInferenceTier(tier: String) {
+        _uiState.update { it.copy(activeInferenceTier = tier) }
+    }
+
     fun clearConversation() {
         viewModelScope.launch(ioDispatcher) {
             val threadId = getOrCreateThreadId()
@@ -235,6 +240,7 @@ class ChatViewModel(
     }
 
     private suspend fun handleOutcome(outcome: CommandOutcome, threadId: Long) {
+        _uiState.update { it.copy(activeInferenceTier = outcome.inferenceTier) }
         when (outcome) {
             is CommandOutcome.Executed -> {
                 conversationDao.insertMessage(

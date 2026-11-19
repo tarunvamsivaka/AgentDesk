@@ -172,28 +172,28 @@ open class DefaultOnDeviceLlmManager(
             )
         }
 
-        // Tier 1 & 2 semantic intent mapping
+        // Tier 1 & 2 semantic intent mapping with dynamic entity extraction
         return when {
-            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") ->
+            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") || normalized.contains("alarm") ->
                 ClassifiedIntent(
                     intentName = Intents.SET_ALARM,
                     confidence = 0.95f,
-                    entities = mapOf("hour" to "7", "minute" to "0")
+                    entities = DynamicEntityExtractor.extractAlarmEntities(userInput)
                 )
 
-            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") ->
+            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") || normalized.contains("sms") ->
                 ClassifiedIntent(
                     intentName = Intents.SMS_DRAFT,
                     confidence = 0.92f,
-                    entities = mapOf("contact" to "John", "message" to "Meeting at 5"),
+                    entities = DynamicEntityExtractor.extractSmsEntities(userInput),
                     requiresConfirmation = true
                 )
 
-            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") ->
+            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") || normalized.contains("search library") ->
                 ClassifiedIntent(
                     intentName = Intents.LIBRARY_SEARCH,
                     confidence = 0.90f,
-                    entities = mapOf("query" to normalized)
+                    entities = DynamicEntityExtractor.extractLibrarySearchEntities(userInput)
                 )
 
             normalized.contains("how hot is the phone") || normalized.contains("battery status") || normalized.contains("system status") ->
@@ -206,7 +206,7 @@ open class DefaultOnDeviceLlmManager(
                 ClassifiedIntent(
                     intentName = Intents.DIAL_NUMBER,
                     confidence = 0.94f,
-                    entities = mapOf("contact" to "Mom"),
+                    entities = DynamicEntityExtractor.extractDialEntities(userInput),
                     requiresConfirmation = true
                 )
 

@@ -104,28 +104,28 @@ class OnnxLocalSlmProvider @Inject constructor(
         isLoaded = true
         activeModelFile = findLocalModelBundle()
 
-        // Semantic onnx/quantized classifier intent mapping
+        // Semantic onnx/quantized classifier intent mapping with dynamic entity extraction
         return when {
-            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") ->
+            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") || normalized.contains("alarm") ->
                 ClassifiedIntent(
                     intentName = Intents.SET_ALARM,
                     confidence = 0.93f,
-                    entities = mapOf("hour" to "7", "minute" to "0")
+                    entities = DynamicEntityExtractor.extractAlarmEntities(prompt)
                 )
 
-            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") ->
+            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") || normalized.contains("sms") ->
                 ClassifiedIntent(
                     intentName = Intents.SMS_DRAFT,
                     confidence = 0.90f,
-                    entities = mapOf("contact" to "John", "message" to "Meeting at 5"),
+                    entities = DynamicEntityExtractor.extractSmsEntities(prompt),
                     requiresConfirmation = true
                 )
 
-            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") ->
+            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") || normalized.contains("search library") ->
                 ClassifiedIntent(
                     intentName = Intents.LIBRARY_SEARCH,
                     confidence = 0.88f,
-                    entities = mapOf("query" to normalized)
+                    entities = DynamicEntityExtractor.extractLibrarySearchEntities(prompt)
                 )
 
             normalized.contains("how hot is the phone") || normalized.contains("battery status") || normalized.contains("system status") ->
@@ -138,7 +138,7 @@ class OnnxLocalSlmProvider @Inject constructor(
                 ClassifiedIntent(
                     intentName = Intents.DIAL_NUMBER,
                     confidence = 0.92f,
-                    entities = mapOf("contact" to "Mom"),
+                    entities = DynamicEntityExtractor.extractDialEntities(prompt),
                     requiresConfirmation = true
                 )
 

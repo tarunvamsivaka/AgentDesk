@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -54,6 +55,14 @@ fun ChatScreen(
             .fillMaxSize()
             .imePadding()
     ) {
+
+        // Active inference tier transparency chip (QA-07)
+        InferenceTierChip(
+            tier = uiState.activeInferenceTier,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 8.dp, bottom = 4.dp)
+        )
 
         // Message list
         LazyColumn(
@@ -110,6 +119,30 @@ fun ChatScreen(
 // ---------------------------------------------------------------------------
 // Sub-composables
 // ---------------------------------------------------------------------------
+
+@Composable
+private fun InferenceTierChip(
+    tier: String,
+    modifier: Modifier = Modifier
+) {
+    SuggestionChip(
+        onClick = { /* Informational status indicator */ },
+        label = {
+            Text(
+                text = tier,
+                style = MaterialTheme.typography.labelSmall
+            )
+        },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.SmartToy,
+                contentDescription = "Active Inference Tier",
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        modifier = modifier
+    )
+}
 
 @Composable
 private fun ChatBubble(message: ChatMessage) {
