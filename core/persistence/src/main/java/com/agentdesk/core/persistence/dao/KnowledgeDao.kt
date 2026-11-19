@@ -82,6 +82,9 @@ interface KnowledgeDao {
     @Query("SELECT * FROM text_chunk WHERE quantized_embedding IS NOT NULL")
     suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity>
 
+    @Query("SELECT * FROM text_chunk WHERE quantized_embedding IS NOT NULL AND id > :lastId ORDER BY id ASC LIMIT :pageSize")
+    suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long = 0L, pageSize: Int = 500): List<TextChunkEntity>
+
 
     // ─── Share Bridge ──────────────────────────────────────────────────────────
 

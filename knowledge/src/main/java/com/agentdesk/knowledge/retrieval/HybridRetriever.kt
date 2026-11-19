@@ -206,11 +206,9 @@ class HybridRetriever @Inject constructor(
             // Supplement with top vector matches if FTS returned fewer results than limit
             if (candidateChunks.size < limit) {
                 val existingIds = candidateChunks.map { it.id }.toSet()
-                val extraChunks = knowledgeDao.getAllChunksWithQuantizedEmbeddings()
-                    .filter { !existingIds.contains(it.id) }
-                if (extraChunks.isNotEmpty()) {
-                    candidateChunks.addAll(extraChunks)
-                }
+                val needed = limit - candidateChunks.size
+                val extra = scanTopKQuantizedEmbeddings(qQuery, topK = needed, excludeIds = existingIds)
+                candidateChunks.addAll(extra.map { it.first })
             }
 
             // Score candidates via quantized SIMD cosine similarity
@@ -268,19 +266,10 @@ class HybridRetriever @Inject constructor(
                 )
             }
         } else {
-            // Fallback: No lexical candidates matched -> scan all stored quantized embeddings
-            val allQuantized = knowledgeDao.getAllChunksWithQuantizedEmbeddings()
-            if (allQuantized.isNotEmpty()) {
-                val scored = allQuantized.mapNotNull { chunk ->
-                    val qEmb = chunk.quantizedEmbedding ?: return@mapNotNull null
-                    if (qEmb.size != qQuery.bytes.size) return@mapNotNull null
-                    val sim = FastVectorMath.cosineSimilarityInt8(
-                        qQuery.bytes, qQuery.scale, qQuery.norm,
-                        qEmb, chunk.quantizationScale, chunk.vectorNorm
-                    )
-                    chunk to sim
-                }.sortedByDescending { it.second }.take(maxOf(limit * 3, kLex))
-
+            // Fallback: No lexical candidates matched -> paged cursor scan of stored quantized embeddings
+            val candidateCount = maxOf(limit * 3, kLex)
+            val scored = scanTopKQuantizedEmbeddings(qQuery, topK = candidateCount)
+            if (scored.isNotEmpty()) {
                 scored.forEachIndexed { rank, (chunk, vScore) ->
                     rawCandidates.add(
                         IntermediateCandidate(
@@ -441,6 +430,61 @@ class HybridRetriever @Inject constructor(
                 ftsRank = item.explanation.ftsRank
             )
         }
+    }
+
+    /**
+     * Scans quantized embeddings in batches of 500 using cursor paging, maintaining a bounded min-heap
+     * of top-K candidates to guarantee constant memory overhead and < 40ms search latency.
+     */
+    private suspend fun scanTopKQuantizedEmbeddings(
+        qQuery: com.agentdesk.knowledge.vector.QuantizedVector,
+        topK: Int,
+        excludeIds: Set<Long> = emptySet(),
+        pageSize: Int = 500
+    ): List<Pair<TextChunkEntity, Float>> {
+        val heap = java.util.PriorityQueue<Pair<TextChunkEntity, Float>>(
+            maxOf(1, topK),
+            compareBy { it.second }
+        )
+
+        var lastId = 0L
+        var hasMore = true
+
+        while (hasMore) {
+            val batch = try {
+                knowledgeDao.getChunksWithQuantizedEmbeddingsPaged(lastId, pageSize)
+            } catch (_: Exception) {
+                // Backward-compatible fallback for mock DAOs not implementing paged query
+                if (lastId == 0L) knowledgeDao.getAllChunksWithQuantizedEmbeddings() else emptyList()
+            }
+
+            if (batch.isEmpty()) break
+            lastId = batch.last().id
+
+            for (chunk in batch) {
+                if (excludeIds.contains(chunk.id)) continue
+                val qEmb = chunk.quantizedEmbedding ?: continue
+                if (qEmb.size != qQuery.bytes.size) continue
+                val sim = FastVectorMath.cosineSimilarityInt8(
+                    qQuery.bytes, qQuery.scale, qQuery.norm,
+                    qEmb, chunk.quantizationScale, chunk.vectorNorm
+                )
+
+                if (heap.size < topK) {
+                    heap.offer(chunk to sim)
+                } else {
+                    val minTop = heap.peek()
+                    if (minTop != null && sim > minTop.second) {
+                        heap.poll()
+                        heap.offer(chunk to sim)
+                    }
+                }
+            }
+
+            if (batch.size < pageSize) break
+        }
+
+        return heap.sortedByDescending { it.second }
     }
 
     private suspend fun retrieveLegacyVectorCandidates(

@@ -48,6 +48,7 @@ private class FakeKnowledgeDao : KnowledgeDao {
     override suspend fun getAllEmbeddingsWithBlobs(): List<EmbeddingVectorEntity> = emptyList()
     override suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity> = emptyList()
     override suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity> = emptyList()
+    override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> = emptyList()
 
     override suspend fun insertSharedItem(item: SharedItemEntity): Long {
         sharedItems.add(item)

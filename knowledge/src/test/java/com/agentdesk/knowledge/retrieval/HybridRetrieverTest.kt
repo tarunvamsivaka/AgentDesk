@@ -202,6 +202,64 @@ class HybridRetrieverTest {
     }
 
     @Test
+    fun retrieve_semanticRecallPhysicianRetrievesDoctorInTop3() = runBlocking {
+        val fakeContext = object : android.content.ContextWrapper(null) {
+            override fun getFilesDir(): java.io.File? = null
+        }
+        val denseGenerator = com.agentdesk.knowledge.vector.LiteRtEmbeddingGenerator(fakeContext)
+        val semanticRetriever = HybridRetriever(mockFtsDao, mockKnowledgeDao, denseGenerator)
+
+        val vDoc = denseGenerator.generateEmbedding("Doctor appointment next Tuesday with Dr Smith at clinic")
+        val vFlight = denseGenerator.generateEmbedding("Flight ticket to Tokyo Japan airline reservation")
+        val vTax = denseGenerator.generateEmbedding("Annual corporate tax return invoice report")
+        val vGrocery = denseGenerator.generateEmbedding("Grocery shopping list milk eggs bread apples")
+
+        val qDoc = FastVectorMath.quantizeToInt8(vDoc)
+        val qFlight = FastVectorMath.quantizeToInt8(vFlight)
+        val qTax = FastVectorMath.quantizeToInt8(vTax)
+        val qGrocery = FastVectorMath.quantizeToInt8(vGrocery)
+
+        val chunkDoctor = TextChunkEntity(
+            id = 501L, documentId = 10L, chunkIndex = 0,
+            content = "Doctor appointment next Tuesday with Dr Smith at clinic",
+            quantizedEmbedding = qDoc.bytes, quantizationScale = qDoc.scale, vectorNorm = qDoc.norm
+        )
+        val chunkFlight = TextChunkEntity(
+            id = 502L, documentId = 11L, chunkIndex = 0,
+            content = "Flight ticket to Tokyo Japan airline reservation",
+            quantizedEmbedding = qFlight.bytes, quantizationScale = qFlight.scale, vectorNorm = qFlight.norm
+        )
+        val chunkTax = TextChunkEntity(
+            id = 503L, documentId = 12L, chunkIndex = 0,
+            content = "Annual corporate tax return invoice report",
+            quantizedEmbedding = qTax.bytes, quantizationScale = qTax.scale, vectorNorm = qTax.norm
+        )
+        val chunkGrocery = TextChunkEntity(
+            id = 504L, documentId = 13L, chunkIndex = 0,
+            content = "Grocery shopping list milk eggs bread apples",
+            quantizedEmbedding = qGrocery.bytes, quantizationScale = qGrocery.scale, vectorNorm = qGrocery.norm
+        )
+
+        mockKnowledgeDao.storedChunks[501L] = chunkDoctor
+        mockKnowledgeDao.storedChunks[502L] = chunkFlight
+        mockKnowledgeDao.storedChunks[503L] = chunkTax
+        mockKnowledgeDao.storedChunks[504L] = chunkGrocery
+
+        // FTS returns empty to force pure semantic vector fallback scan
+        mockFtsDao.results = emptyList()
+
+        val startNs = System.nanoTime()
+        val results = semanticRetriever.retrieve("physician appointment", limit = 3)
+        val durationMs = (System.nanoTime() - startNs) / 1_000_000.0
+
+        assertFalse("Results must not be empty", results.isEmpty())
+        assertTrue("Latency must be < 40ms, was ${durationMs}ms", durationMs < 40.0)
+
+        val topChunk = results.first()
+        assertEquals("Top result should be the doctor appointment", 501L, topChunk.chunk.id)
+    }
+
+    @Test
     fun retrieveWithExplanation_recordsComprehensiveWhyThisAnswerExplanation() = runBlocking {
         val fixedNow = 1_700_000_000_000L
 
@@ -492,6 +550,13 @@ class HybridRetrieverTest {
 
         override suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity> {
             return storedChunks.values.filter { it.quantizedEmbedding != null }
+        }
+
+        override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> {
+            return storedChunks.values
+                .filter { it.quantizedEmbedding != null && it.id > lastId }
+                .sortedBy { it.id }
+                .take(pageSize)
         }
 
         override fun observeSources(): Flow<List<KnowledgeSourceEntity>> = emptyFlow()
