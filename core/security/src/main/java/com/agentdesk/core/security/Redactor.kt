@@ -189,6 +189,6 @@ class Redactor @Inject constructor() {
 
         private val CARD_PATTERN = Regex("""\b(?:\d[ -]?){13,19}\b""")
         private val EMAIL_PATTERN = Regex("""[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}""")
-        private val PHONE_PATTERN = Regex("""(?<!\w)(?:\(?\+?\d[\d\s\-\.\(\)]{7,16}\d)(?!\w)""")
+        private val PHONE_PATTERN = Regex("""(?<!\d)(?<!\d\s)(?<!\d[-.])(?:\+\d[\d\s\-\.\(\)]{7,14}\d|\(?\d{3}\)?[\s\-\.]\d{3}[\s\-\.]\d{4}|\b\d{3}[\s\-\.]\d{4}\b|\b\d{10,11}\b)(?![\s\-.]?\d)""")
     }
 }
