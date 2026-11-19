@@ -13,6 +13,7 @@ import com.agentdesk.app.overlay.AssistantOverlayActivity
 import com.agentdesk.app.shortcut.ShortcutHelper
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.NoteDao
+import com.agentdesk.core.security.AppLockManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -28,8 +29,8 @@ import kotlinx.coroutines.launch
  * Displays:
  * 1. Quick-prompt bar: 1-tap fast access to AssistantOverlayActivity.
  * 2. Voice command button: Launches offline voice dictation overlay.
- * 3. Latest pinned note count: Queried asynchronously from [NoteDao].
- * 4. Pending task confirmation alerts: Queried from [ConfirmationDao].
+ * 3. Latest pinned note count: Queried asynchronously from [NoteDao] (redacted if AppLock active).
+ * 4. Pending task confirmation alerts: Queried from [ConfirmationDao] (redacted if AppLock active).
  */
 class AgentDeskAppWidgetProvider : AppWidgetProvider() {
 
@@ -38,6 +39,7 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
     interface WidgetEntryPoint {
         fun noteDao(): NoteDao
         fun confirmationDao(): ConfirmationDao
+        fun appLockManager(): AppLockManager
     }
 
     override fun onUpdate(
@@ -121,14 +123,21 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
         if (entryPoint != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val noteCount = entryPoint.noteDao().observeAll().first().size
-                    val pendingCount = entryPoint.confirmationDao().observeRecent(50).first().count { it.userConfirmed == null }
+                    val isLockEnabled = entryPoint.appLockManager().isLockEnabledAsync()
+                    if (isLockEnabled) {
+                        // Enforce AppLock gating: redact private notes & actions counts
+                        views.setTextViewText(R.id.widget_note_count, "Notes: Locked")
+                        views.setTextViewText(R.id.widget_pending_alert, "Protected by AppLock")
+                    } else {
+                        val noteCount = entryPoint.noteDao().observeAll().first().size
+                        val pendingCount = entryPoint.confirmationDao().observeRecent(50).first().count { it.userConfirmed == null }
 
-                    views.setTextViewText(R.id.widget_note_count, "Notes: $noteCount")
-                    views.setTextViewText(
-                        R.id.widget_pending_alert,
-                        if (pendingCount > 0) "Pending Actions: $pendingCount" else "All Actions Clear"
-                    )
+                        views.setTextViewText(R.id.widget_note_count, "Notes: $noteCount")
+                        views.setTextViewText(
+                            R.id.widget_pending_alert,
+                            if (pendingCount > 0) "Pending Actions: $pendingCount" else "All Actions Clear"
+                        )
+                    }
                     appWidgetManager.updateAppWidget(appWidgetId, views)
                 } catch (_: Exception) {
                     // Retain default view values on query failure
