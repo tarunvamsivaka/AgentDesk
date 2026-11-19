@@ -818,7 +818,7 @@ private fun PinDialog(
                         imeAction = ImeAction.Done
                     ),
                     keyboardActions = KeyboardActions(
-                        onDone = { if (pin.length >= 4) onConfirm(pin) }
+                        onDone = { if (pin.length >= 6) onConfirm(pin) }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -827,7 +827,7 @@ private fun PinDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(pin) },
-                enabled = pin.length >= 4,
+                enabled = pin.length >= 6,
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             ) { Text(stringResource(R.string.settings_pin_enable)) }
         },

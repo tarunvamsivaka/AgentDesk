@@ -64,7 +64,7 @@
 
     <!-- Dialogs -->
     <string name="settings_pin_dialog_title">Set App Lock PIN</string>
-    <string name="settings_pin_dialog_desc">Choose a PIN between 4 and 8 digits.</string>
+    <string name="settings_pin_dialog_desc">Choose a PIN between 6 and 8 digits.</string>
     <string name="settings_pin_label">PIN</string>
     <string name="settings_pin_enable">Enable</string>
     <string name="settings_vault_export_dialog_title">Export Encrypted Vault</string>

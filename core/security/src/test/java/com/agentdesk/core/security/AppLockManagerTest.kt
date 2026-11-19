@@ -430,4 +430,99 @@ class AppLockManagerTest {
             MessageDigest.isEqual(expected100kHash, updatedHash)
         )
     }
+
+    // -------------------------------------------------------------------------
+    // 10. Process Restart and Reboot Handling Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `lockout delay doubles each time and is capped at 15 minutes`() = runBlocking {
+        var currentTime = 3000000L
+        appLockManager.elapsedRealtimeProvider = { currentTime }
+        appLockManager.enableLock("123456")
+
+        // First 5 failures trigger the initial 30s lockout
+        repeat(5) { appLockManager.verifyPin("000000") }
+        assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Attempt 6: advance past 30s lockout -> delay becomes 60s
+        currentTime += 30_001L
+        appLockManager.verifyPin("000000")
+        assertEquals(60_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Attempt 7: advance past 60s lockout -> delay becomes 120s
+        currentTime += 60_001L
+        appLockManager.verifyPin("000000")
+        assertEquals(120_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Attempt 8: advance past 120s lockout -> delay becomes 240s
+        currentTime += 120_001L
+        appLockManager.verifyPin("000000")
+        assertEquals(240_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Attempt 9: advance past 240s lockout -> delay becomes 480s
+        currentTime += 240_001L
+        appLockManager.verifyPin("000000")
+        assertEquals(480_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Attempt 10: advance past 480s lockout -> delay capped at 900s (15 min)
+        currentTime += 480_001L
+        appLockManager.verifyPin("000000")
+        val remaining = appLockManager.getRemainingLockoutMillis()
+        assertEquals(AppLockManager.MAX_LOCKOUT_MS, remaining)
+        assertEquals(15 * 60 * 1000L, remaining)
+    }
+
+    @Test
+    fun `lockout persists across process restart`() = runBlocking {
+        var currentTime = 4000000L
+        appLockManager.elapsedRealtimeProvider = { currentTime }
+        appLockManager.enableLock("123456")
+
+        repeat(5) { appLockManager.verifyPin("000000") }
+        assertTrue(appLockManager.isLockedOut())
+        assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Simulate process kill and recreate AppLockManager using same DataStore
+        val restartedManager = AppLockManager(dataStore = testDataStore)
+        restartedManager.elapsedRealtimeProvider = { currentTime }
+        // Wait for DataStore flow collection
+        restartedManager.isLockEnabledAsync()
+
+        assertTrue("Lockout must persist across process restart", restartedManager.isLockedOut())
+        assertEquals(30_000L, restartedManager.getRemainingLockoutMillis())
+        assertEquals(5, restartedManager.getFailedAttempts())
+    }
+
+    @Test
+    fun `reboot handling maintains lockout via wall clock and boot ID`() = runBlocking {
+        var elapsed = 5000000L
+        var wallClock = 1700000000000L
+        var currentBootId = "boot_initial_uuid"
+
+        appLockManager.elapsedRealtimeProvider = { elapsed }
+        appLockManager.wallClockProvider = { wallClock }
+        appLockManager.bootIdProvider = { currentBootId }
+        appLockManager.enableLock("123456")
+
+        // Trigger 30s lockout
+        repeat(5) { appLockManager.verifyPin("000000") }
+        assertTrue(appLockManager.isLockedOut())
+        assertEquals(30_000L, appLockManager.getRemainingLockoutMillis())
+
+        // Simulate device reboot: boot ID changes and elapsed resets to 5 seconds
+        currentBootId = "boot_after_reboot_uuid"
+        elapsed = 5_000L // Reset to 5s after boot
+        wallClock += 10_000L // 10s elapsed in real world
+
+        // Remaining should be 30s - 10s = 20s
+        val remainingAfterReboot = appLockManager.getRemainingLockoutMillis()
+        assertEquals(20_000L, remainingAfterReboot)
+        assertTrue("Must remain locked out across reboot if deadline not reached", appLockManager.isLockedOut())
+
+        // Advance wall clock by 25 seconds (past deadline)
+        wallClock += 25_000L
+        assertEquals(0L, appLockManager.getRemainingLockoutMillis())
+        assertFalse("Lockout must expire once wall clock passes deadline", appLockManager.isLockedOut())
+    }
 }

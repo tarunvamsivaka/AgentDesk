@@ -104,6 +104,12 @@ class AppLockManager internal constructor(
     @Volatile
     private var cachedLockoutUntilEpochMs: Long = 0L
 
+    @Volatile
+    private var cachedBootId: String = ""
+
+    @Volatile
+    private var cachedWallClockDeadline: Long = 0L
+
     internal var elapsedRealtimeProvider: () -> Long = {
         try {
             android.os.SystemClock.elapsedRealtime()
@@ -115,6 +121,9 @@ class AppLockManager internal constructor(
     internal var currentTimeProvider: () -> Long
         get() = elapsedRealtimeProvider
         set(value) { elapsedRealtimeProvider = value }
+
+    internal var bootIdProvider: () -> String = { readSystemBootId() }
+    internal var wallClockProvider: () -> Long = { System.currentTimeMillis() }
 
     init {
         coroutineScope.launch {
@@ -132,6 +141,11 @@ class AppLockManager internal constructor(
                     val lockoutUntil = prefs[LOCKOUT_UNTIL_KEY]?.toLongOrNull() ?: 0L
                     cachedLockoutUntilEpochMs = lockoutUntil
                     _lockoutUntilFlow.value = lockoutUntil
+
+                    val storedBoot = prefs[BOOT_ID_KEY] ?: ""
+                    cachedBootId = storedBoot
+                    val storedWall = prefs[WALL_CLOCK_DEADLINE_KEY]?.toLongOrNull() ?: 0L
+                    cachedWallClockDeadline = storedWall
 
                     if (isFirstEmission) {
                         isFirstEmission = false
@@ -207,9 +221,16 @@ class AppLockManager internal constructor(
      * Returns remaining lockout time in milliseconds, or 0 if not locked out.
      */
     fun getRemainingLockoutMillis(): Long {
+        val storedBoot = cachedBootId
+        val currentBoot = bootIdProvider()
+        if (storedBoot.isNotEmpty() && storedBoot != currentBoot) {
+            val nowWall = wallClockProvider()
+            val remainingWall = cachedWallClockDeadline - nowWall
+            return if (remainingWall > 0L) remainingWall.coerceAtMost(MAX_LOCKOUT_MS) else 0L
+        }
         val now = elapsedRealtimeProvider()
         val remaining = cachedLockoutUntilEpochMs - now
-        return if (remaining > 0L) remaining else 0L
+        return if (remaining > 0L) remaining.coerceAtMost(MAX_LOCKOUT_MS) else 0L
     }
 
     /**
@@ -263,12 +284,16 @@ class AppLockManager internal constructor(
     private suspend fun handleSuccessfulAuth() {
         cachedFailedAttempts = 0
         cachedLockoutUntilEpochMs = 0L
+        cachedBootId = ""
+        cachedWallClockDeadline = 0L
         _failedAttemptsFlow.value = 0
         _lockoutUntilFlow.value = 0L
 
         dataStore.edit { prefs ->
             prefs[FAILED_ATTEMPTS_KEY] = "0"
             prefs[LOCKOUT_UNTIL_KEY] = "0"
+            prefs.remove(BOOT_ID_KEY)
+            prefs.remove(WALL_CLOCK_DEADLINE_KEY)
         }
         unlock()
     }
@@ -279,11 +304,16 @@ class AppLockManager internal constructor(
         _failedAttemptsFlow.value = newCount
 
         var lockoutUntil = 0L
+        var wallClockDeadline = 0L
+        val currentBootId = bootIdProvider()
         if (newCount >= MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT) {
             val exponent = (newCount - MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(6)
-            val delayMs = BASE_LOCKOUT_MS * (1L shl exponent)
+            val delayMs = (BASE_LOCKOUT_MS * (1L shl exponent)).coerceAtMost(MAX_LOCKOUT_MS)
             lockoutUntil = elapsedRealtimeProvider() + delayMs
+            wallClockDeadline = wallClockProvider() + delayMs
             cachedLockoutUntilEpochMs = lockoutUntil
+            cachedBootId = currentBootId
+            cachedWallClockDeadline = wallClockDeadline
             _lockoutUntilFlow.value = lockoutUntil
         }
 
@@ -291,6 +321,8 @@ class AppLockManager internal constructor(
             prefs[FAILED_ATTEMPTS_KEY] = newCount.toString()
             if (lockoutUntil > 0L) {
                 prefs[LOCKOUT_UNTIL_KEY] = lockoutUntil.toString()
+                prefs[BOOT_ID_KEY] = currentBootId
+                prefs[WALL_CLOCK_DEADLINE_KEY] = wallClockDeadline.toString()
             }
         }
         return newCount
@@ -306,11 +338,15 @@ class AppLockManager internal constructor(
     suspend fun resetLockout() {
         cachedFailedAttempts = 0
         cachedLockoutUntilEpochMs = 0L
+        cachedBootId = ""
+        cachedWallClockDeadline = 0L
         _failedAttemptsFlow.value = 0
         _lockoutUntilFlow.value = 0L
         dataStore.edit { prefs ->
             prefs[FAILED_ATTEMPTS_KEY] = "0"
             prefs[LOCKOUT_UNTIL_KEY] = "0"
+            prefs.remove(BOOT_ID_KEY)
+            prefs.remove(WALL_CLOCK_DEADLINE_KEY)
         }
     }
 
@@ -443,6 +479,8 @@ class AppLockManager internal constructor(
         val ENABLED_KEY = stringPreferencesKey("app_lock_enabled")
         val FAILED_ATTEMPTS_KEY = stringPreferencesKey("pin_failed_attempts")
         val LOCKOUT_UNTIL_KEY = stringPreferencesKey("pin_lockout_until_epoch_ms")
+        val BOOT_ID_KEY = stringPreferencesKey("pin_lockout_boot_id")
+        val WALL_CLOCK_DEADLINE_KEY = stringPreferencesKey("pin_lockout_wall_clock_ms")
 
         const val SALT_BYTES = 16
         const val PBKDF2_ITERATIONS = 100_000
@@ -451,12 +489,22 @@ class AppLockManager internal constructor(
 
         const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
         const val BASE_LOCKOUT_MS = 30_000L // 30 seconds
+        const val MAX_LOCKOUT_MS = 15 * 60 * 1000L // 15 minutes max lockout
 
         const val MIN_PIN_LENGTH = 6
         const val MAX_PIN_LENGTH = 8
 
         fun isValidPin(pin: String): Boolean {
             return pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }
+        }
+
+        fun readSystemBootId(): String {
+            return try {
+                val file = java.io.File("/proc/sys/kernel/random/boot_id")
+                if (file.exists()) file.readText().trim() else "system_boot_id"
+            } catch (_: Throwable) {
+                "system_boot_id"
+            }
         }
 
         private val secureRandom = SecureRandom()

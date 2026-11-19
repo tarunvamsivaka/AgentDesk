@@ -197,7 +197,7 @@ fun LockScreen(
                         onPinSubmit(pin)
                     }
                 },
-                enabled = pin.length >= 4 && !isLockedOut,
+                enabled = pin.length >= 6 && !isLockedOut,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (isLockedOut) "Locked (${remainingLockoutSeconds}s)" else "Unlock")
