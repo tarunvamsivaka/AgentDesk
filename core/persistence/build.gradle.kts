@@ -28,9 +28,12 @@ android {
     }
 }
 
+tasks.withType<JavaCompile>().configureEach {
+    exclude("**/byRounds/**")
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.incremental", "true")
 }
 
 dependencies {
@@ -38,6 +41,7 @@ dependencies {
     implementation(libs.android.core.ktx)
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
+    implementation(libs.sqlcipher.android)
     ksp(libs.room.compiler)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -45,6 +49,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.workmanager)
     implementation(libs.hilt.work)
-    ksp(libs.hilt.compiler)
+    ksp(libs.hilt.work.compiler)
     testImplementation(libs.junit)
 }

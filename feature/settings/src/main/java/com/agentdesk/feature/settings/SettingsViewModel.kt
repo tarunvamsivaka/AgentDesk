@@ -10,10 +10,12 @@ import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConsentDao
+import com.agentdesk.core.persistence.dao.CustomRuleDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
 import com.agentdesk.core.persistence.dao.NoteDao
 import com.agentdesk.core.persistence.db.AgentDeskDatabase
 import com.agentdesk.core.persistence.entity.ConsentRecordEntity
+import com.agentdesk.core.persistence.entity.CustomRuleEntity
 import com.agentdesk.core.persistence.entity.NoteEntity
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.core.security.VaultBackupManager
@@ -75,6 +77,7 @@ class SettingsViewModel @Inject constructor(
     private val knowledgeDao: KnowledgeDao?,
     private val auditDao: AuditDao?,
     private val vaultBackupManager: VaultBackupManager?,
+    private val customRuleDao: CustomRuleDao? = null,
     private val ruleEngine: RuleEngine
 ) : ViewModel() {
 
@@ -87,6 +90,7 @@ class SettingsViewModel @Inject constructor(
         knowledgeDao = null,
         auditDao = null,
         vaultBackupManager = null,
+        customRuleDao = null,
         ruleEngine = ruleEngine
     )
 
@@ -104,6 +108,30 @@ class SettingsViewModel @Inject constructor(
 
     private val _testRuleResult = MutableStateFlow<RuleTestResult?>(null)
     val testRuleResult: StateFlow<RuleTestResult?> = _testRuleResult.asStateFlow()
+
+    init {
+        if (customRuleDao != null) {
+            viewModelScope.launch {
+                customRuleDao.observeAll().collect { entities ->
+                    val rules = entities.map { entity ->
+                        RuleEngine.CustomRule(
+                            id = entity.id,
+                            triggerPhrase = entity.triggerPhrase,
+                            intentName = entity.intentName,
+                            targetAppOrPackage = entity.targetAppOrPackage,
+                            defaultParameters = parseParametersJson(entity.defaultParametersJson)
+                        )
+                    }
+                    ruleEngine.clearCustomRules()
+                    ruleEngine.hydrate(rules)
+                    _customRules.value = ruleEngine.getCustomRules()
+                    if (_testRulePhrase.value.isNotBlank()) {
+                        _testRuleResult.value = testRule(_testRulePhrase.value)
+                    }
+                }
+            }
+        }
+    }
 
     /** All consent records, newest update first. */
     val consents: Flow<List<ConsentRecordEntity>> = consentDao?.observeAll() ?: kotlinx.coroutines.flow.emptyFlow()
@@ -150,7 +178,10 @@ class SettingsViewModel @Inject constructor(
                     knowledgeDao?.deleteAllSharedItems()
                     noteDao?.deleteAll()
                     auditDao?.deleteAll()
+                    customRuleDao?.deleteAll()
                 }
+                ruleEngine.clearCustomRules()
+                _customRules.value = emptyList()
             }
         }
     }
@@ -168,6 +199,25 @@ class SettingsViewModel @Inject constructor(
         if (_testRulePhrase.value.isNotBlank()) {
             _testRuleResult.value = testRule(_testRulePhrase.value)
         }
+        if (customRuleDao != null) {
+            viewModelScope.launch {
+                val paramsJson = if (rule.defaultParameters.isNotEmpty()) {
+                    JSONObject(rule.defaultParameters).toString()
+                } else {
+                    "{}"
+                }
+                customRuleDao.insert(
+                    CustomRuleEntity(
+                        id = rule.id,
+                        triggerPhrase = rule.triggerPhrase,
+                        intentName = rule.intentName,
+                        targetAppOrPackage = rule.targetAppOrPackage,
+                        defaultParametersJson = paramsJson,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
     }
 
     fun removeCustomRule(ruleId: String) {
@@ -175,6 +225,11 @@ class SettingsViewModel @Inject constructor(
         _customRules.value = ruleEngine.getCustomRules()
         if (_testRulePhrase.value.isNotBlank()) {
             _testRuleResult.value = testRule(_testRulePhrase.value)
+        }
+        if (customRuleDao != null) {
+            viewModelScope.launch {
+                customRuleDao.deleteById(ruleId)
+            }
         }
     }
 
@@ -333,12 +388,21 @@ class SettingsViewModel @Inject constructor(
                         for (i in 0 until rulesArray.length()) {
                             val r = rulesArray.getJSONObject(i)
                             val targetApp = r.optString("targetApp").ifBlank { null }
-                            ruleEngine.registerCustomRule(
-                                RuleEngine.CustomRule(
-                                    id = r.getString("id"),
-                                    triggerPhrase = r.getString("triggerPhrase"),
-                                    intentName = r.getString("intentName"),
-                                    targetAppOrPackage = targetApp
+                            val rule = RuleEngine.CustomRule(
+                                id = r.getString("id"),
+                                triggerPhrase = r.getString("triggerPhrase"),
+                                intentName = r.getString("intentName"),
+                                targetAppOrPackage = targetApp
+                            )
+                            ruleEngine.registerCustomRule(rule)
+                            customRuleDao?.insert(
+                                CustomRuleEntity(
+                                    id = rule.id,
+                                    triggerPhrase = rule.triggerPhrase,
+                                    intentName = rule.intentName,
+                                    targetAppOrPackage = rule.targetAppOrPackage,
+                                    defaultParametersJson = "{}",
+                                    createdAt = System.currentTimeMillis()
                                 )
                             )
                         }
@@ -359,5 +423,20 @@ class SettingsViewModel @Inject constructor(
 
     fun clearVaultStatusMessage() {
         _vaultStatusMessage.value = null
+    }
+
+    private fun parseParametersJson(jsonStr: String): Map<String, String> {
+        return try {
+            val json = JSONObject(jsonStr)
+            val map = mutableMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                map[key] = json.optString(key, "")
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 }

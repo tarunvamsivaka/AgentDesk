@@ -36,8 +36,9 @@ import com.agentdesk.core.persistence.entity.*
         ExtractedEntityEntity::class,
         NoteEntity::class,
         UserHabitEntity::class,
+        CustomRuleEntity::class,
     ],
-    version = 7,
+    version = 10,
     exportSchema = true
 )
 @TypeConverters(AppConverters::class)
@@ -55,4 +56,5 @@ abstract class AgentDeskDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun conversationDao(): ConversationDao
     abstract fun userHabitDao(): UserHabitDao
+    abstract fun customRuleDao(): CustomRuleDao
 }

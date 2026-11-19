@@ -33,6 +33,12 @@ class RuleEngine @Inject constructor() {
 
     fun getCustomRules(): List<CustomRule> = customRules.toList()
 
+    fun hydrate(rules: List<CustomRule>) {
+        for (rule in rules) {
+            registerCustomRule(rule)
+        }
+    }
+
     fun clearCustomRules() {
         customRules.clear()
     }
