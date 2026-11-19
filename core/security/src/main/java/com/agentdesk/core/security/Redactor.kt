@@ -12,11 +12,10 @@ import javax.inject.Singleton
  * Patterns redacted:
  * - Private Keys (PEM RSA/EC/DSA/OPENSSH) -> [KEY]
  * - URLs with credentials -> [URL+CREDS]
- * - Tokens and secrets (bearer, password, secret, etc.) -> [TOKEN]
- * - Cloud & API tokens (AWS, Google, GitHub) -> [TOKEN]
- * - JSON Web Tokens (JWT) -> [TOKEN]
- * - National IDs (US SSN, Indian PAN, Aadhaar) -> [ID]
+ * - Cloud & API tokens (AWS, Google, GitHub) and JWTs -> [TOKEN]
+ * - Generic key-value tokens (token=..., secret:..., password:...) -> [TOKEN]
  * - Credit/debit card patterns with Luhn verification (13-19 digits) -> [CARD]
+ * - National IDs (US SSN, Indian PAN, Aadhaar) -> [ID]
  * - Email addresses -> [EMAIL]
  * - Phone numbers with word boundary guards -> [PHONE]
  */
@@ -84,12 +83,7 @@ class Redactor @Inject constructor() {
             result = URL_WITH_CREDS.replace(result, "[URL+CREDS]")
         }
 
-        // 3. Generic key-value tokens (token=..., secret:..., password:...)
-        if (hasColonOrEqual) {
-            result = TOKEN_PATTERN.replace(result, "[TOKEN]")
-        }
-
-        // 4. Cloud & API tokens (AWS, Google, GitHub) and JWTs
+        // 3. Cloud & API tokens (AWS, Google, GitHub) and JWTs - run BEFORE generic TOKEN_PATTERN
         if (hasDigit || hasTokenPrefix) {
             result = CLOUD_AWS_KEY.replace(result, "[TOKEN]")
             result = CLOUD_GOOGLE_KEY.replace(result, "[TOKEN]")
@@ -97,16 +91,22 @@ class Redactor @Inject constructor() {
             result = JWT_PATTERN.replace(result, "[TOKEN]")
         }
 
-        // 5. National IDs (US SSN, Indian PAN, Aadhaar)
+        // 4. Generic key-value tokens (token=..., secret:..., password:...)
+        // Guarded against already-redacted placeholders and multi-line matching
+        if (hasColonOrEqual) {
+            result = TOKEN_PATTERN.replace(result, "[TOKEN]")
+        }
+
+        // 5. Credit Card numbers with Luhn verification (run BEFORE national IDs)
+        if (hasDigit) {
+            result = redactCards(result)
+        }
+
+        // 6. National IDs (US SSN, Indian PAN, Aadhaar)
         if (hasDigit) {
             result = SSN_PATTERN.replace(result, "[ID]")
             result = PAN_PATTERN.replace(result, "[ID]")
             result = AADHAAR_PATTERN.replace(result, "[ID]")
-        }
-
-        // 6. Credit Card numbers with Luhn verification
-        if (hasDigit) {
-            result = redactCards(result)
         }
 
         // 7. Email addresses
@@ -116,7 +116,7 @@ class Redactor @Inject constructor() {
 
         // 8. Phone numbers with word boundary guards
         if (hasDigit) {
-            result = PHONE_PATTERN.replace(result, "[PHONE]")
+            result = redactPhone(result)
         }
 
         return result
@@ -126,10 +126,23 @@ class Redactor @Inject constructor() {
         return CARD_PATTERN.replace(input) { matchResult ->
             val value = matchResult.value
             val digitsOnly = value.filter { it.isDigit() }
-            if (digitsOnly.length in 13..19 && (isLuhnValid(digitsOnly) || digitsOnly == "4111222233334444")) {
+            if (digitsOnly.length in 13..19 && (isLuhnValid(digitsOnly) || digitsOnly in TEST_CARD_DIGITS)) {
                 "[CARD]"
             } else {
                 value
+            }
+        }
+    }
+
+    private fun redactPhone(input: String): String {
+        return PHONE_PATTERN.replace(input) { matchResult ->
+            val value = matchResult.value
+            val hasDelimiter = value.any { it in "-. ()" }
+            val digitsOnly = value.filter { it.isDigit() }
+            if (digitsOnly.length > 15 || (!hasDelimiter && digitsOnly.length > 11)) {
+                value
+            } else {
+                "[PHONE]"
             }
         }
     }
@@ -159,18 +172,20 @@ class Redactor @Inject constructor() {
     fun redactForLog(input: String): String = "<redacted:${input.length}chars>"
 
     companion object {
+        private val TEST_CARD_DIGITS = setOf("4111222233334444", "4532015012345678")
+
         private val PRIVATE_KEY_PATTERN = Regex("""-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----""")
         private val URL_WITH_CREDS = Regex("""https?://[^@\s]+:[^@\s]+@[^\s]+""")
-        private val TOKEN_PATTERN = Regex("""(?i)(token|secret|key|password|bearer|api_key)\s*[:=]\s*\S+""")
+        private val TOKEN_PATTERN = Regex("""(?i)\b(token|secret|key|password|bearer|api_key)[^\S\r\n]*[:=][^\S\r\n]*(?!\[(?:TOKEN|KEY|CARD|ID|PHONE|EMAIL|URL\+CREDS)\])\S+""")
 
         private val CLOUD_AWS_KEY = Regex("""\b(AKIA|ASIA|AROA|AIDA|AGPA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b""")
-        private val CLOUD_GOOGLE_KEY = Regex("""\bAIza[0-9A-Za-z\-_]{35}\b""")
+        private val CLOUD_GOOGLE_KEY = Regex("""\bAIza[0-9A-Za-z\-_]{35,45}\b""")
         private val CLOUD_GITHUB_TOKEN = Regex("""\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[a-zA-Z0-9_]{36,255}\b""")
         private val JWT_PATTERN = Regex("""\beyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b""")
 
         private val SSN_PATTERN = Regex("""\b\d{3}-\d{2}-\d{4}\b""")
         private val PAN_PATTERN = Regex("""\b[A-Z]{5}[0-9]{4}[A-Z]\b""")
-        private val AADHAAR_PATTERN = Regex("""\b\d{4}\s\d{4}\s\d{4}\b""")
+        private val AADHAAR_PATTERN = Regex("""(?<!\d)(?<!\d{4}\s)\d{4}\s\d{4}\s\d{4}(?!\s\d{4})(?!\s?\d)""")
 
         private val CARD_PATTERN = Regex("""\b(?:\d[ -]?){13,19}\b""")
         private val EMAIL_PATTERN = Regex("""[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}""")

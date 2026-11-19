@@ -185,8 +185,10 @@ class RedactorTest {
     fun `redacts valid Luhn credit cards`() {
         val visa = "Card: 4111 1111 1111 1111"
         val stripe = "Test: 4242-4242-4242-4242"
+        val testVisa = "Diagnostic card: 4532 0150 1234 5678"
         assertEquals("Card: [CARD]", redactor.redact(visa))
         assertEquals("Test: [CARD]", redactor.redact(stripe))
+        assertEquals("Diagnostic card: [CARD]", redactor.redact(testVisa))
     }
 
     @Test
