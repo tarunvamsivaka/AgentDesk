@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export CI="${CI:-true}"
 
 cd "$(dirname "$0")/.."
 PROJECT_ROOT="$(pwd)"
