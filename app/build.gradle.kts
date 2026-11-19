@@ -16,10 +16,10 @@ android {
         targetSdk = 35
         val appVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
             ?: System.getenv("VERSION_CODE")?.toIntOrNull()
-            ?: 1
+            ?: 200
         val appVersionName = (project.findProperty("versionName") as? String)
             ?: System.getenv("VERSION_NAME")
-            ?: "0.1.0-mvp"
+            ?: "2.0.0"
 
         versionCode = appVersionCode
         versionName = appVersionName
@@ -142,6 +142,7 @@ dependencies {
 
     // Tests
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.android.test.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))
