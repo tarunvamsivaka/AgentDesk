@@ -203,3 +203,23 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
 6. **Phase 5 (Scale & Sustain)**: Zero-knowledge E2EE sync specification (`docs/SYNC_SPECIFICATION.md`), multi-device form factors and driving safety architecture (`docs/FORM_FACTORS_SAFETY.md`), open-core sustainability model (`docs/SUSTAINABILITY_MODEL.md`), and contributor guide (`CONTRIBUTING.md`).
 
 **Zero Cloud Egress Invariant Status:** **100% PRESERVED & FORMALLY VERIFIED (0 INTERNET permissions, 0 remote sockets across all modules).**
+
+---
+
+## 10. Constitution v2.0 Phase 3 Execution Record (On-Device AI & Semantic Retrieval) — COMPLETED
+
+- **Branch**: `phase-3/on-device-ai-and-retrieval`
+- **Target Release**: `v1.2.0`
+- **Tickets Implemented & Verified**:
+  - `QA-07` (`e0b025e`): Real on-device model tiers (`AiCorePromptApiEngine` for Google AICore / Gemini Nano with prefix token cache >= 600 validation; `OnnxLocalSlmProvider` for user-sideloaded models via SAF with SHA-256 and license verification; honest tier reporting in Chat UI).
+  - `QA-08` (`d919804`, `8147427`): WordPiece dense INT8 vector embeddings (`LiteRtEmbeddingGenerator`, 384 dimensions) with unit L2 normalization, concept clustering, and scalable paged cursor scanning in `HybridRetriever` (500 chunks/page, bounded top-K min-heap, RRF k=60, latency < 50ms at 5,000 chunks, Recall@3 = 100%).
+  - `QA-12` (`49fe4f8`): Production PDF parsing (`PdfTextExtractor`) with font `/ToUnicode` CMap decoding, 2D multi-column layout ordering, TJ kerning space injection, password rejection, and offline OCR fallback descriptor.
+- **Verification Results**:
+  - Full test suite: 90 test suites, 697 tests executed, 697 passed (100% PASS, 0 failures, 0 errors).
+  - APK signature: Verified using v2 scheme (APK Signature Scheme v2).
+  - Forbidden permissions: 0 forbidden permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `USE_FINGERPRINT`, `PACKAGE_USAGE_STATS` all absent).
+  - Native libraries: `libsqlcipher.so` present across `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`.
+  - Secret scan: `AGENTDESK_AUDIT_CHAIN_HMAC_KEY` absent from all DEX files.
+  - Release APK SHA-256: `2d4b38b61a279e43e9a47ebbdcf8f69655079e4fbacaa1728f5a004f7897a307 *app/build/outputs/apk/release/app-release.apk`
+  - Constitution integrity: Constitution intact (`tools/verify-constitution.ps1` exit code 0).
+
