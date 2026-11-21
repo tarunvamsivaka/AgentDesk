@@ -63,14 +63,35 @@ class LiteRtEmbeddingGeneratorTest {
     }
 
     @Test
+    fun testWordPieceTokenization() {
+        val generator = LiteRtEmbeddingGenerator(FakeContext())
+        val pieces = generator.tokenizeWordPiece("physician appointment airport")
+        assertTrue("Expected 'physic' subword in tokenization, got $pieces", pieces.contains("physic") || pieces.contains("physician"))
+        assertTrue("Expected 'appoint' subword in tokenization, got $pieces", pieces.contains("appoint") || pieces.contains("appointment"))
+        assertTrue("Expected 'air' subword in tokenization, got $pieces", pieces.contains("air") || pieces.contains("airport"))
+    }
+
+    @Test
+    fun testCosineSimilarityCalculation() = runBlocking {
+        val generator = LiteRtEmbeddingGenerator(FakeContext())
+        val vec1 = generator.generateEmbedding("physician appointment")
+        val vec2 = generator.generateEmbedding("doctor appointment")
+        val sim = generator.cosineSimilarity(vec1, vec2)
+        assertTrue("Cosine similarity should be > 0.60, was $sim", sim > 0.60f)
+
+        val selfSim = generator.cosineSimilarity(vec1, vec1)
+        assertEquals(1.0f, selfSim, 1e-4f)
+    }
+
+    @Test
     fun testSemanticRecallBetweenSynonyms() = runBlocking {
         val generator = LiteRtEmbeddingGenerator(FakeContext())
         val vec1 = generator.generateEmbedding("physician appointment")
         val vec2 = generator.generateEmbedding("doctor appointment")
         val vecUnrelated = generator.generateEmbedding("flight ticket to tokyo")
 
-        val simRelated = FastVectorMath.cosineSimilarity(vec1, vec2)
-        val simUnrelated = FastVectorMath.cosineSimilarity(vec1, vecUnrelated)
+        val simRelated = generator.cosineSimilarity(vec1, vec2)
+        val simUnrelated = generator.cosineSimilarity(vec1, vecUnrelated)
 
         assertTrue(
             "Expected semantic similarity between 'physician' and 'doctor' appointment > 0.60, got $simRelated",
@@ -79,6 +100,26 @@ class LiteRtEmbeddingGeneratorTest {
         assertTrue(
             "Expected related similarity ($simRelated) to exceed unrelated similarity ($simUnrelated)",
             simRelated > simUnrelated + 0.30f
+        )
+    }
+
+    @Test
+    fun testSemanticRecallBetweenFlightAndAirport() = runBlocking {
+        val generator = LiteRtEmbeddingGenerator(FakeContext())
+        val vecFlight = generator.generateEmbedding("flight ticket booking")
+        val vecAirport = generator.generateEmbedding("airport terminal boarding")
+        val vecUnrelated = generator.generateEmbedding("monthly mortgage payment")
+
+        val simFlightAirport = generator.cosineSimilarity(vecFlight, vecAirport)
+        val simUnrelated = generator.cosineSimilarity(vecFlight, vecUnrelated)
+
+        assertTrue(
+            "Expected semantic similarity between flight and airport > 0.50, got $simFlightAirport",
+            simFlightAirport > 0.50f
+        )
+        assertTrue(
+            "Expected flight-airport similarity ($simFlightAirport) > unrelated ($simUnrelated)",
+            simFlightAirport > simUnrelated + 0.20f
         )
     }
 
@@ -97,6 +138,21 @@ class LiteRtEmbeddingGeneratorTest {
             assertEquals("local-hash-v1", fallbackGen.activeModelVersion)
             val fallbackVec = fallbackGen.generateEmbedding("test fallback")
             assertEquals(128, fallbackVec.size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testModelFileBinLoading() = runBlocking {
+        val tempDir = File.createTempFile("models_bin_test", "").apply { delete(); mkdirs() }
+        try {
+            val modelsDir = File(tempDir, "models").apply { mkdirs() }
+            val fakeModelBin = File(modelsDir, "model.bin").apply { writeText("fake bin binary") }
+
+            val generatorWithBin = LiteRtEmbeddingGenerator(FakeContext(tempDir))
+            assertTrue(generatorWithBin.isModelLoaded)
+            assertEquals(fakeModelBin.absolutePath, generatorWithBin.modelFile?.absolutePath)
         } finally {
             tempDir.deleteRecursively()
         }

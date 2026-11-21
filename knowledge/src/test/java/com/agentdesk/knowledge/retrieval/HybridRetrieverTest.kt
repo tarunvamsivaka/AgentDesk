@@ -522,6 +522,93 @@ class HybridRetrieverTest {
         assertEquals(1.0f, result.explanations[0].freshnessBoost, 0.001f)
     }
 
+    @Test
+    fun retrieve_latencyUnder50msAndRecallAt3Above85PercentAt5000Chunks() = runBlocking {
+        val fakeContext = object : android.content.ContextWrapper(null) {
+            override fun getFilesDir(): java.io.File? = null
+        }
+        val denseGenerator = com.agentdesk.knowledge.vector.LiteRtEmbeddingGenerator(fakeContext)
+        val retriever5k = HybridRetriever(mockFtsDao, mockKnowledgeDao, denseGenerator)
+
+        // 8 semantic test pairs corresponding to distinct clusters 0..7
+        val testPairs = listOf(
+            Triple(1001L, "physician consultation", "Doctor appointment with medical specialist at hospital clinic"),
+            Triple(1002L, "session timetable planner", "Meeting appointment scheduled calendar reservation booking"),
+            Triple(1003L, "banking debt financing", "Monthly mortgage payment commercial bank loan interest schedule"),
+            Triple(1004L, "flight departure transit", "Airport terminal airline ticket runway boardingpass"),
+            Triple(1005L, "attorney legal counsel", "Contract agreement clause and privacy policy compliance terms"),
+            Triple(1006L, "sms voicemail mailbox", "Direct messaging text chat conversation inbox notification"),
+            Triple(1007L, "work priority backlog", "Project task assignment deadline objective deliverable workflow"),
+            Triple(1008L, "developer software programming", "Application system code bug fix and git repository pull request")
+        )
+
+        // Insert target chunks
+        for ((id, _, content) in testPairs) {
+            val vec = denseGenerator.generateEmbedding(content)
+            val q = FastVectorMath.quantizeToInt8(vec)
+            val chunk = TextChunkEntity(
+                id = id,
+                documentId = 1L,
+                chunkIndex = (id % 100).toInt(),
+                content = content,
+                quantizedEmbedding = q.bytes,
+                quantizationScale = q.scale,
+                vectorNorm = q.norm
+            )
+            mockKnowledgeDao.storedChunks[id] = chunk
+        }
+
+        // Generate 4,992 background chunks with quantized embeddings
+        val dummyVec = FloatArray(384) { 0.01f }
+        val dummyQ = FastVectorMath.quantizeToInt8(dummyVec)
+
+        for (i in 2000L..6991L) {
+            val chunk = TextChunkEntity(
+                id = i,
+                documentId = 2L,
+                chunkIndex = (i % 50).toInt(),
+                content = "General background information note chunk number $i",
+                quantizedEmbedding = dummyQ.bytes,
+                quantizationScale = dummyQ.scale,
+                vectorNorm = dummyQ.norm
+            )
+            mockKnowledgeDao.storedChunks[i] = chunk
+        }
+
+        assertEquals(5000, mockKnowledgeDao.storedChunks.size)
+
+        // Empty FTS to force full-corpus paged cursor scan across 5,000 chunks
+        mockFtsDao.results = emptyList()
+
+        // Warmup JIT
+        repeat(2) {
+            retriever5k.retrieve("warmup query", limit = 3)
+        }
+
+        var hitsInTop3 = 0
+        var totalLatencyMs = 0.0
+
+        for ((targetId, query, _) in testPairs) {
+            val startNs = System.nanoTime()
+            val results = retriever5k.retrieve(query, limit = 3)
+            val durationMs = (System.nanoTime() - startNs) / 1_000_000.0
+            totalLatencyMs += durationMs
+
+            assertTrue("Individual query latency must be < 50ms, was ${durationMs}ms for '$query'", durationMs < 50.0)
+
+            val inTop3 = results.take(3).any { it.chunk.id == targetId }
+            if (inTop3) {
+                hitsInTop3++
+            }
+        }
+
+        val recallAt3 = hitsInTop3.toDouble() / testPairs.size.toDouble()
+        val avgLatency = totalLatencyMs / testPairs.size.toDouble()
+
+        assertTrue("Average latency across 5,000 chunks must be < 50ms, was ${avgLatency}ms", avgLatency < 50.0)
+        assertTrue("Recall@3 must be >= 0.85 across semantic synonym queries, was $recallAt3 ($hitsInTop3/${testPairs.size})", recallAt3 >= 0.85)
+    }
+
     // --- Mock Implementations ---
 
     class MockFtsSearchDao : FtsSearchDao {
@@ -537,7 +624,7 @@ class HybridRetrieverTest {
     }
 
     class MockKnowledgeDao : KnowledgeDao {
-        val storedChunks = mutableMapOf<Long, TextChunkEntity>()
+        val storedChunks = java.util.TreeMap<Long, TextChunkEntity>()
         val storedEmbeddings = mutableListOf<EmbeddingVectorEntity>()
         val storedDocuments = mutableMapOf<Long, DocumentEntity>()
         val storedSources = mutableMapOf<Long, KnowledgeSourceEntity>()
@@ -553,9 +640,8 @@ class HybridRetrieverTest {
         }
 
         override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> {
-            return storedChunks.values
-                .filter { it.quantizedEmbedding != null && it.id > lastId }
-                .sortedBy { it.id }
+            return storedChunks.tailMap(lastId, false).values
+                .filter { it.quantizedEmbedding != null }
                 .take(pageSize)
         }
 

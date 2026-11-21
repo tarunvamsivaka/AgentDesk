@@ -87,7 +87,8 @@ data class RetrievalResult(
  *   RRF_Score(d) = 1.0 / (k + r_lex(d)) + 1.0 / (k + r_vec(d))
  *   Final_Score(d) = RRF_Score(d) * freshnessBoost(d)
  *
- * Latency SLA: P95 < 40ms on modern ARM64 devices for 2,000 chunks.
+ * Latency SLA: P95 < 40ms on modern ARM64 devices for 2,000 chunks; < 50ms for 5,000 chunks.
+ * Recall SLA: Recall@3 >= 0.85 across semantic synonym queries.
  * Architectural Guarantee: 100% on-device, zero cloud egress.
  */
 @Singleton
@@ -183,37 +184,50 @@ class HybridRetriever @Inject constructor(
             return@withContext RetrievalResult(query = query, items = emptyList(), totalCandidates = 0)
         }
 
-        // Stage 1: Candidate pre-filtering via FTS
-        val ftsCandidates = ftsSearchDao.safeSearch(trimmed, limit = kLex)
-
         // Generate query embedding & quantize to int8
         val queryVector = embeddingGenerator.generateEmbedding(trimmed)
         val qQuery = FastVectorMath.quantizeToInt8(queryVector)
 
-        data class IntermediateCandidate(
-            val chunk: TextChunkEntity,
-            val ftsRank: Int,
-            val vectorScore: Float,
-            val rrfScore: Float
-        )
+        // Stage 1: Candidate pre-filtering via FTS (sparse lexical)
+        val ftsCandidates = ftsSearchDao.safeSearch(trimmed, limit = kLex)
+        val ftsRankMap = ftsCandidates.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
 
-        val rawCandidates = mutableListOf<IntermediateCandidate>()
+        // Stage 2: Dense vector candidates via paged cursor scan with bounded PriorityQueue (dense semantic)
+        val targetVectorCount = maxOf(limit * 3, 50)
+        val vectorCandidates = scanTopKQuantizedEmbeddings(qQuery, topK = targetVectorCount, pageSize = 500)
 
-        if (ftsCandidates.isNotEmpty()) {
-            // Stage 2: Quantized Vector Re-ranking & Scoring on FTS candidates
-            val candidateChunks = ftsCandidates.toMutableList()
+        // Collect all unique candidate chunks from both retrieval channels
+        val candidateChunks = LinkedHashMap<Long, TextChunkEntity>()
+        for (chunk in ftsCandidates) {
+            candidateChunks[chunk.id] = chunk
+        }
+        for ((chunk, _) in vectorCandidates) {
+            candidateChunks[chunk.id] = chunk
+        }
 
-            // Supplement with top vector matches if FTS returned fewer results than limit
-            if (candidateChunks.size < limit) {
-                val existingIds = candidateChunks.map { it.id }.toSet()
-                val needed = limit - candidateChunks.size
-                val extra = scanTopKQuantizedEmbeddings(qQuery, topK = needed, excludeIds = existingIds)
-                candidateChunks.addAll(extra.map { it.first })
+        // Fallback for legacy float32 blobs if both channels returned nothing
+        if (candidateChunks.isEmpty()) {
+            val legacyCandidates = retrieveLegacyVectorCandidates(queryVector, maxOf(limit * 3, kLex))
+            if (legacyCandidates.isNotEmpty()) {
+                val chunkIds = legacyCandidates.map { it.first }
+                val fetched = knowledgeDao.findChunksByIds(chunkIds)
+                for (chunk in fetched) {
+                    candidateChunks[chunk.id] = chunk
+                }
             }
+        }
 
-            // Score candidates via quantized SIMD cosine similarity
-            val vectorScores = mutableMapOf<Long, Float>()
-            for (chunk in candidateChunks) {
+        if (candidateChunks.isEmpty()) {
+            return@withContext RetrievalResult(query = trimmed, items = emptyList(), totalCandidates = 0)
+        }
+
+        // Compute / map vector scores for all candidate chunks
+        val vectorScores = mutableMapOf<Long, Float>()
+        for ((chunk, score) in vectorCandidates) {
+            vectorScores[chunk.id] = score
+        }
+        for (chunk in candidateChunks.values) {
+            if (!vectorScores.containsKey(chunk.id)) {
                 val qEmb = chunk.quantizedEmbedding
                 if (qEmb != null) {
                     if (qEmb.size == qQuery.bytes.size) {
@@ -223,7 +237,6 @@ class HybridRetriever @Inject constructor(
                         )
                     }
                 } else {
-                    // Fallback for legacy float32 blob in embedding_vector table
                     val emb = knowledgeDao.findEmbeddingForChunk(chunk.id)
                     val blob = emb?.vectorBlob
                     if (blob != null) {
@@ -234,78 +247,42 @@ class HybridRetriever @Inject constructor(
                     }
                 }
             }
-
-            // Rank candidates by vector score descending (1-based rank)
-            val sortedByVector = candidateChunks
-                .filter { vectorScores.containsKey(it.id) }
-                .sortedByDescending { vectorScores[it.id] ?: 0f }
-            val vectorRankMap = sortedByVector.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
-
-            // Map FTS rank (1-based rank)
-            val ftsRankMap = ftsCandidates.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
-
-            for (chunk in candidateChunks) {
-                val ftsRank = ftsRankMap[chunk.id]
-                val vecRank = vectorRankMap[chunk.id]
-
-                var score = 0f
-                if (ftsRank != null) {
-                    score += 1.0f / (rrfK + ftsRank)
-                }
-                if (vecRank != null) {
-                    score += 1.0f / (rrfK + vecRank)
-                }
-
-                rawCandidates.add(
-                    IntermediateCandidate(
-                        chunk = chunk,
-                        ftsRank = ftsRank ?: -1,
-                        vectorScore = vectorScores[chunk.id] ?: 0f,
-                        rrfScore = score
-                    )
-                )
-            }
-        } else {
-            // Fallback: No lexical candidates matched -> paged cursor scan of stored quantized embeddings
-            val candidateCount = maxOf(limit * 3, kLex)
-            val scored = scanTopKQuantizedEmbeddings(qQuery, topK = candidateCount)
-            if (scored.isNotEmpty()) {
-                scored.forEachIndexed { rank, (chunk, vScore) ->
-                    rawCandidates.add(
-                        IntermediateCandidate(
-                            chunk = chunk,
-                            ftsRank = -1,
-                            vectorScore = vScore,
-                            rrfScore = 1.0f / (rrfK + (rank + 1))
-                        )
-                    )
-                }
-            } else {
-                // Secondary fallback: check legacy embedding_vector table
-                val legacyCandidates = retrieveLegacyVectorCandidates(queryVector, maxOf(limit * 3, kLex))
-                if (legacyCandidates.isNotEmpty()) {
-                    val chunkIds = legacyCandidates.map { it.first }
-                    val fetched = knowledgeDao.findChunksByIds(chunkIds).associateBy { it.id }
-
-                    legacyCandidates.forEachIndexed { rank, (chunkId, vScore) ->
-                        val entity = fetched[chunkId]
-                        if (entity != null) {
-                            rawCandidates.add(
-                                IntermediateCandidate(
-                                    chunk = entity,
-                                    ftsRank = -1,
-                                    vectorScore = vScore,
-                                    rrfScore = 1.0f / (rrfK + (rank + 1))
-                                )
-                            )
-                        }
-                    }
-                }
-            }
         }
 
-        if (rawCandidates.isEmpty()) {
-            return@withContext RetrievalResult(query = trimmed, items = emptyList(), totalCandidates = 0)
+        // Rank candidates by vector score descending (1-based rank)
+        val sortedByVector = candidateChunks.values
+            .filter { vectorScores.containsKey(it.id) }
+            .sortedByDescending { vectorScores[it.id] ?: 0f }
+        val vectorRankMap = sortedByVector.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
+
+        data class IntermediateCandidate(
+            val chunk: TextChunkEntity,
+            val ftsRank: Int,
+            val vectorScore: Float,
+            val rrfScore: Float
+        )
+
+        val rawCandidates = mutableListOf<IntermediateCandidate>()
+        for (chunk in candidateChunks.values) {
+            val ftsRank = ftsRankMap[chunk.id]
+            val vecRank = vectorRankMap[chunk.id]
+
+            var score = 0f
+            if (ftsRank != null) {
+                score += 1.0f / (rrfK + ftsRank)
+            }
+            if (vecRank != null) {
+                score += 1.0f / (rrfK + vecRank)
+            }
+
+            rawCandidates.add(
+                IntermediateCandidate(
+                    chunk = chunk,
+                    ftsRank = ftsRank ?: -1,
+                    vectorScore = vectorScores[chunk.id] ?: 0f,
+                    rrfScore = score
+                )
+            )
         }
 
         // Resolve documents and knowledge sources for candidate chunks
