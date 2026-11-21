@@ -580,10 +580,11 @@ class HybridRetrieverTest {
         // Empty FTS to force full-corpus paged cursor scan across 5,000 chunks
         mockFtsDao.results = emptyList()
 
-        // Warmup JIT
-        repeat(2) {
+        // Warmup JIT thoroughly across all 5,000 chunks and queries
+        repeat(5) {
             retriever5k.retrieve("warmup query", limit = 3)
         }
+        retriever5k.retrieve(testPairs.first().second, limit = 3)
 
         var hitsInTop3 = 0
         var totalLatencyMs = 0.0

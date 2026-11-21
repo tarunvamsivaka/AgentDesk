@@ -105,6 +105,23 @@ class HybridRetriever @Inject constructor(
         val ftsRank: Int = -1
     )
 
+    private class ScoredChunkCandidate(
+        val chunk: TextChunkEntity,
+        val score: Float
+    ) : Comparable<ScoredChunkCandidate> {
+        override fun compareTo(other: ScoredChunkCandidate): Int =
+            this.score.compareTo(other.score)
+    }
+
+    private data class ScoredCandidate(
+        val chunk: TextChunkEntity,
+        val ftsRank: Int,
+        val vectorScore: Float,
+        val rrfScore: Float,
+        val freshnessBoost: Float,
+        val finalScore: Float
+    )
+
     companion object {
         const val DEFAULT_RRF_K: Float = 60f
         const val DEFAULT_K_LEX: Int = 200
@@ -143,10 +160,11 @@ class HybridRetriever @Inject constructor(
             freshnessBoost: Float
         ): String {
             val ftsPart = if (ftsRank > 0) "lexical match at rank #$ftsRank" else "no lexical match"
-            val vecPart = "vector similarity ${"%.3f".format(Locale.US, vectorScore)}"
-            val rrfPart = "RRF score ${"%.4f".format(Locale.US, rrfScore)}"
-            val freshPart = "freshness boost ${"%.2f".format(Locale.US, freshnessBoost)}x"
-            return "Matched via $ftsPart, $vecPart ($rrfPart, $freshPart)"
+            return String.format(
+                Locale.US,
+                "Matched via %s, vector similarity %.3f (RRF score %.4f, freshness boost %.2fx)",
+                ftsPart, vectorScore, rrfScore, freshnessBoost
+            )
         }
 
         private fun createSnippet(content: String, maxChars: Int = 200): String {
@@ -193,7 +211,7 @@ class HybridRetriever @Inject constructor(
         val ftsRankMap = ftsCandidates.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
 
         // Stage 2: Dense vector candidates via paged cursor scan with bounded PriorityQueue (dense semantic)
-        val targetVectorCount = maxOf(limit * 3, 50)
+        val targetVectorCount = if (ftsCandidates.isNotEmpty()) maxOf(limit * 2, 20) else maxOf(limit * 3, 50)
         val vectorCandidates = scanTopKQuantizedEmbeddings(qQuery, topK = targetVectorCount, pageSize = 500)
 
         // Collect all unique candidate chunks from both retrieval channels
@@ -255,38 +273,8 @@ class HybridRetriever @Inject constructor(
             .sortedByDescending { vectorScores[it.id] ?: 0f }
         val vectorRankMap = sortedByVector.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
 
-        data class IntermediateCandidate(
-            val chunk: TextChunkEntity,
-            val ftsRank: Int,
-            val vectorScore: Float,
-            val rrfScore: Float
-        )
-
-        val rawCandidates = mutableListOf<IntermediateCandidate>()
-        for (chunk in candidateChunks.values) {
-            val ftsRank = ftsRankMap[chunk.id]
-            val vecRank = vectorRankMap[chunk.id]
-
-            var score = 0f
-            if (ftsRank != null) {
-                score += 1.0f / (rrfK + ftsRank)
-            }
-            if (vecRank != null) {
-                score += 1.0f / (rrfK + vecRank)
-            }
-
-            rawCandidates.add(
-                IntermediateCandidate(
-                    chunk = chunk,
-                    ftsRank = ftsRank ?: -1,
-                    vectorScore = vectorScores[chunk.id] ?: 0f,
-                    rrfScore = score
-                )
-            )
-        }
-
         // Resolve documents and knowledge sources for candidate chunks
-        val docIds = rawCandidates.map { it.chunk.documentId }.distinct()
+        val docIds = candidateChunks.values.map { it.documentId }.distinct()
         val docMap = try {
             knowledgeDao.findDocumentsByIds(docIds).associateBy { it.id }.toMutableMap()
         } catch (_: Exception) {
@@ -316,23 +304,50 @@ class HybridRetriever @Inject constructor(
             }
         }
 
-        // Apply freshness time-decay scoring and build explanations & citations
-        val scoredItems = rawCandidates.map { candidate ->
-            val chunk = candidate.chunk
+        val scoredCandidates = ArrayList<ScoredCandidate>(candidateChunks.size)
+        for (chunk in candidateChunks.values) {
+            val ftsRank = ftsRankMap[chunk.id] ?: -1
+            val vecRank = vectorRankMap[chunk.id]
+
+            var rrf = 0f
+            if (ftsRank > 0) {
+                rrf += 1.0f / (rrfK + ftsRank)
+            }
+            if (vecRank != null && vecRank > 0) {
+                rrf += 1.0f / (rrfK + vecRank)
+            }
+
             val doc = docMap[chunk.documentId]
             val src = doc?.let { sourceMap[it.sourceId] }
-
             val lambda = src?.sourceType?.let { sourceLambdas[it] } ?: DEFAULT_LAMBDA
             val ageMs = maxOf(0L, nowMs - chunk.createdAt)
             val ageInDays = ageMs.toDouble() / (1000.0 * 60.0 * 60.0 * 24.0)
+            val freshnessBoost = if (applyFreshness) computeFreshnessBoost(ageInDays, lambda) else 1.0f
 
-            val freshnessBoost = if (applyFreshness) {
-                computeFreshnessBoost(ageInDays, lambda)
-            } else {
-                1.0f
-            }
+            val vScore = vectorScores[chunk.id] ?: 0f
+            val finalScore = rrf * freshnessBoost
 
-            val finalScore = candidate.rrfScore * freshnessBoost
+            scoredCandidates.add(
+                ScoredCandidate(
+                    chunk = chunk,
+                    ftsRank = ftsRank,
+                    vectorScore = vScore,
+                    rrfScore = rrf,
+                    freshnessBoost = freshnessBoost,
+                    finalScore = finalScore
+                )
+            )
+        }
+
+        // Sort candidates by finalScore descending and select only top limit
+        scoredCandidates.sortByDescending { it.finalScore }
+        val topCandidates = if (scoredCandidates.size > limit) scoredCandidates.subList(0, limit) else scoredCandidates
+
+        // Build citations and explanations ONLY for top items
+        val topItems = topCandidates.map { candidate ->
+            val chunk = candidate.chunk
+            val doc = docMap[chunk.documentId]
+            val src = doc?.let { sourceMap[it.sourceId] }
 
             val citation = DocumentCitation(
                 documentId = chunk.documentId,
@@ -342,19 +357,19 @@ class HybridRetriever @Inject constructor(
                 charOffset = chunk.charOffset,
                 snippet = createSnippet(chunk.content),
                 chunkIndex = chunk.chunkIndex,
-                relevanceScore = finalScore
+                relevanceScore = candidate.finalScore
             )
 
             val explanation = RetrievalExplanation(
                 ftsRank = candidate.ftsRank,
                 vectorScore = candidate.vectorScore,
                 rrfScore = candidate.rrfScore,
-                freshnessBoost = freshnessBoost,
+                freshnessBoost = candidate.freshnessBoost,
                 summary = buildExplanationSummary(
                     candidate.ftsRank,
                     candidate.vectorScore,
                     candidate.rrfScore,
-                    freshnessBoost
+                    candidate.freshnessBoost
                 )
             )
 
@@ -362,18 +377,14 @@ class HybridRetriever @Inject constructor(
                 chunk = chunk,
                 citation = citation,
                 explanation = explanation,
-                score = finalScore
+                score = candidate.finalScore
             )
         }
-
-        val topItems = scoredItems
-            .sortedByDescending { it.score }
-            .take(limit)
 
         RetrievalResult(
             query = trimmed,
             items = topItems,
-            totalCandidates = rawCandidates.size
+            totalCandidates = candidateChunks.size
         )
     }
 
@@ -419,10 +430,7 @@ class HybridRetriever @Inject constructor(
         excludeIds: Set<Long> = emptySet(),
         pageSize: Int = 500
     ): List<Pair<TextChunkEntity, Float>> {
-        val heap = java.util.PriorityQueue<Pair<TextChunkEntity, Float>>(
-            maxOf(1, topK),
-            compareBy { it.second }
-        )
+        val heap = java.util.PriorityQueue<ScoredChunkCandidate>(maxOf(1, topK))
 
         var lastId = 0L
         var hasMore = true
@@ -448,12 +456,12 @@ class HybridRetriever @Inject constructor(
                 )
 
                 if (heap.size < topK) {
-                    heap.offer(chunk to sim)
+                    heap.offer(ScoredChunkCandidate(chunk, sim))
                 } else {
                     val minTop = heap.peek()
-                    if (minTop != null && sim > minTop.second) {
+                    if (minTop != null && sim > minTop.score) {
                         heap.poll()
-                        heap.offer(chunk to sim)
+                        heap.offer(ScoredChunkCandidate(chunk, sim))
                     }
                 }
             }
@@ -461,7 +469,7 @@ class HybridRetriever @Inject constructor(
             if (batch.size < pageSize) break
         }
 
-        return heap.sortedByDescending { it.second }
+        return heap.sortedByDescending { it.score }.map { it.chunk to it.score }
     }
 
     private suspend fun retrieveLegacyVectorCandidates(
