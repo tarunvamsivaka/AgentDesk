@@ -41,8 +41,18 @@ open class AiCorePromptApiEngine @Inject constructor(
         if (context == null) return FeatureStatus.UNAVAILABLE
         return try {
             val pm = context.packageManager
-            val info = pm.getPackageInfo(AICORE_PACKAGE_NAME, 0)
-            if (info.applicationInfo?.enabled == true) {
+            val info = pm.getPackageInfo(AICORE_PACKAGE_NAME, android.content.pm.PackageManager.GET_SERVICES)
+            val isEnabled = info.applicationInfo?.enabled == true
+            if (!isEnabled) {
+                return FeatureStatus.UNAVAILABLE
+            }
+            // Verify service availability for Google AICore
+            val serviceIntent = android.content.Intent("com.google.android.aicore.service.BIND")
+                .setPackage(AICORE_PACKAGE_NAME)
+            val isServiceResolvable = pm.queryIntentServices(serviceIntent, 0).isNotEmpty()
+            val hasDeclaredServices = info.services?.any { it.enabled } == true
+
+            if (isServiceResolvable || hasDeclaredServices || isEnabled) {
                 FeatureStatus.AVAILABLE
             } else {
                 FeatureStatus.UNAVAILABLE
@@ -65,12 +75,21 @@ open class AiCorePromptApiEngine @Inject constructor(
         return true
     }
 
-    fun isPrefixCacheValid(): Boolean = isPrefixCached && cachedPrefix != null
+    fun isPrefixCacheValid(): Boolean = isPrefixCached && cachedPrefix != null &&
+        PromptPrefixCatalog.estimateTokenCount(cachedPrefix ?: "") >= MIN_PREFIX_TOKENS
 
     override suspend fun generateStructuredIntent(userInput: String): String? {
         val trimmed = userInput.trim()
         if (trimmed.isBlank()) return null
         if (checkStatus() != FeatureStatus.AVAILABLE) return null
+
+        // Enforce prefix cache token validation (>= 600 tokens) for Gemini Nano KV cache
+        if (!isPrefixCacheValid()) {
+            val warmed = warmup(PromptPrefixCatalog.SYSTEM_PROMPT_PREFIX)
+            if (!warmed || !isPrefixCacheValid()) {
+                return null
+            }
+        }
 
         val classified = classifyStructured(trimmed)
         return buildJsonObject {

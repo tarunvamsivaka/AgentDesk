@@ -67,4 +67,25 @@ class AiCorePromptApiEngineTest {
 
         engine.close()
     }
+
+    @Test
+    fun `generateStructuredIntent automatically validates and enforces prefix cache tokens`() = runBlocking {
+        val engine = object : AiCorePromptApiEngine(context = null) {
+            override suspend fun checkStatus(): FeatureStatus = FeatureStatus.AVAILABLE
+        }
+
+        // Without manual warmup, generateStructuredIntent must enforce warmup >= 600 tokens
+        val jsonString = engine.generateStructuredIntent("wake me up at 7am")
+        assertNotNull(jsonString)
+        assertTrue(engine.isPrefixCacheValid())
+
+        val json = Json { ignoreUnknownKeys = true }
+        val root = json.parseToJsonElement(jsonString!!).jsonObject
+        assertEquals(Intents.SET_ALARM, root["intent"]?.jsonPrimitive?.content)
+        assertEquals("true", root["prefixCached"]?.jsonPrimitive?.content)
+        val tokens = root["cachedPrefixTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        assertTrue("Tokens must be >= 600, was $tokens", tokens >= 600)
+
+        engine.close()
+    }
 }
