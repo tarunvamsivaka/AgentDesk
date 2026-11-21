@@ -266,6 +266,48 @@ class PdfTextExtractorTest {
         assertTrue(extracted!!.contains("[Scanned / Image-based PDF Document - 2 page(s)]"))
     }
 
+    @Test
+    fun testExtractTextWithBfrangeArrayCMap() {
+        val cmapStream = """
+            /CIDInit /ProcSet findresource begin
+            12 dict begin
+            begincmap
+            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+            /CMapName /Custom-ToUnicode-Array def
+            1 begincodespacerange
+            <0001> <FFFF>
+            endcodespacerange
+            1 beginbfrange
+            <0010> <0012> [ <0058> <0059> <005A> ]
+            endbfrange
+            endcmap
+            CMapName currentdict /CMap defineresource pop
+            end
+            end
+        """.trimIndent()
+
+        val textStream = "BT /F1 12 Tf <001000110012> Tj ET"
+
+        val pdf = buildString {
+            append("%PDF-1.4\n")
+            append("1 0 obj\n<< /Type /Page /Contents 2 0 R >>\nendobj\n")
+            append("2 0 obj\n<< /Length ${textStream.length} >>\nstream\n")
+            append(textStream)
+            append("\nendstream\nendobj\n")
+            append("3 0 obj\n<< /Type /CMap /Length ${cmapStream.length} >>\nstream\n")
+            append(cmapStream)
+            append("\nendstream\nendobj\n")
+            append("trailer\n<< /Root 1 0 R >>\n%%EOF")
+        }
+
+        val extracted = PdfTextExtractor.extractText(
+            ByteArrayInputStream(pdf.toByteArray(StandardCharsets.ISO_8859_1))
+        )
+        assertNotNull(extracted)
+        // 0010 -> X (0058), 0011 -> Y (0059), 0012 -> Z (005A)
+        assertTrue("Expected 'XYZ' from CMap array range decoding, got '$extracted'", extracted!!.contains("XYZ"))
+    }
+
     private fun deflate(bytes: ByteArray): ByteArray {
         val baos = ByteArrayOutputStream()
         DeflaterOutputStream(baos).use { dos ->

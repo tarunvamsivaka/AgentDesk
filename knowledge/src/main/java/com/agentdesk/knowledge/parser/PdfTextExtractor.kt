@@ -626,6 +626,21 @@ object PdfTextExtractor {
                         dest++
                     }
                 }
+
+                // Parse array format: <src1> <src2> [ <dst1> <dst2> ... ]
+                val arrayRangeRegex = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([\s\S]*?)\]""")
+                for (entry in arrayRangeRegex.findAll(block)) {
+                    val startCode = entry.groupValues[1].toIntOrNull(16) ?: continue
+                    val endCode = entry.groupValues[2].toIntOrNull(16) ?: continue
+                    val arrayContent = entry.groupValues[3]
+                    val hexRegex = Regex("""<([0-9a-fA-F]+)>""")
+                    var curCode = startCode
+                    for (hexMatch in hexRegex.findAll(arrayContent)) {
+                        if (curCode > endCode) break
+                        charMap[curCode] = decodeUtf16OrHex(hexMatch.groupValues[1])
+                        curCode++
+                    }
+                }
             }
         }
 
