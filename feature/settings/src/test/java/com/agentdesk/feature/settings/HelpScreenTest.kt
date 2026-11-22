@@ -89,12 +89,14 @@ class HelpScreenTest {
     @Test
     fun testFaqItemsSpecification() {
         val faqs = HelpScreenDefaults.FAQ_ITEMS
-        assertEquals("Must specify exactly 3 core trust FAQ items", 3, faqs.size)
+        assertEquals("Must specify exactly 5 core trust FAQ items", 5, faqs.size)
 
         val faqIds = faqs.map { it.id }.toSet()
         assertTrue("Must include silent actions FAQ", faqIds.contains("faq_silent_actions"))
         assertTrue("Must include offline AI FAQ", faqIds.contains("faq_offline_ai"))
         assertTrue("Must include zero egress verification FAQ", faqIds.contains("faq_verify_zero_egress"))
+        assertTrue("Must include AppLock FAQ", faqIds.contains("faq_app_lock"))
+        assertTrue("Must include sideloaded models FAQ", faqIds.contains("faq_sideloaded_models"))
 
         faqs.forEach { faq ->
             assertTrue("Question resource must be valid", faq.questionRes != 0)

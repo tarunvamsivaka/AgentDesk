@@ -114,6 +114,16 @@ object HelpScreenDefaults {
             id = "faq_verify_zero_egress",
             questionRes = R.string.help_faq_q3,
             answerRes = R.string.help_faq_a3
+        ),
+        FaqItem(
+            id = "faq_app_lock",
+            questionRes = R.string.help_faq_q4,
+            answerRes = R.string.help_faq_a4
+        ),
+        FaqItem(
+            id = "faq_sideloaded_models",
+            questionRes = R.string.help_faq_q5,
+            answerRes = R.string.help_faq_a5
         )
     )
 }

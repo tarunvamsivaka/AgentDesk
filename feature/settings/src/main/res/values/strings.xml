@@ -135,4 +135,8 @@
     <string name="help_faq_a2">AgentDesk executes local Small Language Models (SLMs) and deterministic rule fallbacks directly on your device CPU, GPU, or NPU using Google ML Kit GenAI Prompt API and optimized on-device inference engines.</string>
     <string name="help_faq_q3">How can I verify that no data is leaving my device?</string>
     <string name="help_faq_a3">You can inspect the app permissions in Android Settings — AgentDesk requests no internet permissions. You can also inspect the source code, verify reproducible builds using docs/REPRODUCIBLE_BUILDS.md, and export your local audit log at any time.</string>
+    <string name="help_faq_q4">How does AppLock protect my data and exported components?</string>
+    <string name="help_faq_a4">When AppLock is enabled, every app entry point—including MainActivity, AssistantOverlayActivity, and ShareReceiverActivity—requires PIN authentication. All notes, audit logs, and settings stored in local app-private storage remain locked until you authenticate.</string>
+    <string name="help_faq_q5">Where are AI models stored and how does sideloading work?</string>
+    <string name="help_faq_a5">Large language and voice models are never bundled in the app package or downloaded from remote servers. You sideload verified model files directly using Android Storage Access Framework (SAF), and AgentDesk validates their SHA-256 cryptographic hashes locally before executing inferences entirely in offline device memory.</string>
 </resources>

@@ -245,6 +245,123 @@ class EcosystemToolsTest {
         assertTrue((preprocessResult as ToolResult.Success).data["outputUri"]!!.contains("BINARY"))
     }
 
+    @Test
+    fun testDocumentScannerTool_zeroCloudEgressAndValidation() = runBlocking {
+        // Zero cloud egress: reject http and https URLs
+        val httpRes = scannerTool.execute(
+            ToolRequest("scan_document", mapOf("uri" to "http://malicious.cloud/document.png"))
+        )
+        assertTrue(httpRes is ToolResult.Error)
+        assertTrue((httpRes as ToolResult.Error).reason.contains("Remote URLs are not permitted"))
+
+        val httpsRes = scannerTool.execute(
+            ToolRequest("scan_document", mapOf("uri" to "https://remote.server/scan.pdf"))
+        )
+        assertTrue(httpsRes is ToolResult.Error)
+        assertTrue((httpsRes as ToolResult.Error).reason.contains("Remote URLs are not permitted"))
+
+        // Reject non-content, non-file schemes (e.g. ftp)
+        val ftpRes = scannerTool.execute(
+            ToolRequest("scan_document", mapOf("uri" to "ftp://internal.nas/doc.jpg"))
+        )
+        assertTrue(ftpRes is ToolResult.Error)
+        assertTrue((ftpRes as ToolResult.Error).reason.contains("Only content:// or file:// URIs are accepted"))
+
+        // Reject blank URI
+        val blankRes = scannerTool.execute(
+            ToolRequest("scan_document", mapOf("uri" to "   "))
+        )
+        assertTrue(blankRes is ToolResult.Error)
+        assertTrue((blankRes as ToolResult.Error).reason.contains("URI must not be blank"))
+
+        // Detect document boundary
+        val detectRes = scannerTool.execute(
+            ToolRequest("detect_document", mapOf("uri" to "content://com.agentdesk/page.jpg"))
+        )
+        assertTrue(detectRes is ToolResult.Success)
+        val detectSuccess = detectRes as ToolResult.Success
+        assertEquals("0,0", detectSuccess.data["topLeft"])
+        assertEquals("0.95", detectSuccess.data["confidence"])
+
+        // Reject invalid preprocess mode
+        val invalidModeRes = scannerTool.execute(
+            ToolRequest("preprocess_image", mapOf("uri" to "content://com.agentdesk/page.jpg", "mode" to "sepia"))
+        )
+        assertTrue(invalidModeRes is ToolResult.Error)
+        assertTrue((invalidModeRes as ToolResult.Error).reason.contains("Invalid mode"))
+    }
+
+    @Test
+    fun testFileOrganizationTool_pathTraversalAndValidation() = runBlocking {
+        // Path traversal with .. rejected
+        val traversalRes = fileTool.execute(
+            ToolRequest("tag_file", mapOf("name" to "../../etc/passwd", "tags" to "confidential"))
+        )
+        assertTrue(traversalRes is ToolResult.Error)
+        assertTrue((traversalRes as ToolResult.Error).reason.contains("Path traversal"))
+
+        // Slashes rejected
+        val slashRes = fileTool.execute(
+            ToolRequest("tag_file", mapOf("name" to "folder/doc.txt", "tags" to "notes"))
+        )
+        assertTrue(slashRes is ToolResult.Error)
+        assertTrue((slashRes as ToolResult.Error).reason.contains("Slashes"))
+
+        // Backslashes rejected
+        val backslashRes = fileTool.execute(
+            ToolRequest("tag_file", mapOf("name" to "folder\\doc.txt", "tags" to "notes"))
+        )
+        assertTrue(backslashRes is ToolResult.Error)
+        assertTrue((backslashRes as ToolResult.Error).reason.contains("Backslashes"))
+
+        // Blank name rejected
+        val blankNameRes = fileTool.execute(
+            ToolRequest("tag_file", mapOf("name" to "", "tags" to "test"))
+        )
+        assertTrue(blankNameRes is ToolResult.Error)
+
+        // Search files
+        fileTool.execute(
+            ToolRequest("categorize_file", mapOf("name" to "quarterly_budget.xlsx", "category" to "Finance"))
+        )
+        val searchRes = fileTool.execute(
+            ToolRequest("search_files", mapOf("query" to "quarterly"))
+        )
+        assertTrue(searchRes is ToolResult.Success)
+        assertTrue((searchRes as ToolResult.Success).message.contains("quarterly_budget.xlsx"))
+    }
+
+    @Test
+    fun testTaskManagementTool_validation() = runBlocking {
+        // Blank title rejected
+        val blankTitleRes = taskTool.execute(
+            ToolRequest("create_task", mapOf("title" to "   "))
+        )
+        assertTrue(blankTitleRes is ToolResult.Error)
+        assertTrue((blankTitleRes as ToolResult.Error).reason.contains("Parameter 'title' is required"))
+
+        // Missing title rejected
+        val missingTitleRes = taskTool.execute(
+            ToolRequest("create_task", emptyMap())
+        )
+        assertTrue(missingTitleRes is ToolResult.Error)
+
+        // Title exceeding 200 characters rejected
+        val longTitle = "a".repeat(201)
+        val longTitleRes = taskTool.execute(
+            ToolRequest("create_task", mapOf("title" to longTitle))
+        )
+        assertTrue(longTitleRes is ToolResult.Error)
+        assertTrue((longTitleRes as ToolResult.Error).reason.contains("must be ≤ 200 characters"))
+
+        // List tasks with invalid filter rejected
+        val invalidFilterRes = taskTool.execute(
+            ToolRequest("list_tasks", mapOf("filter" to "deleted"))
+        )
+        assertTrue(invalidFilterRes is ToolResult.Error)
+        assertTrue((invalidFilterRes as ToolResult.Error).reason.contains("Invalid filter"))
+    }
+
     // =========================================================================
     // VoiceAudioTool Tests
     // =========================================================================
@@ -269,5 +386,53 @@ class EcosystemToolsTest {
         )
         assertTrue(transcribeResult is ToolResult.Success)
         assertTrue((transcribeResult as ToolResult.Success).message.contains("Simulated transcription"))
+    }
+
+    @Test
+    fun testVoiceAudioTool_validationAndControls() = runBlocking {
+        // Blank text rejected
+        val blankTextRes = voiceTool.execute(
+            ToolRequest("speak", mapOf("text" to "   "))
+        )
+        assertTrue(blankTextRes is ToolResult.Error)
+        assertTrue((blankTextRes as ToolResult.Error).reason.contains("must not be blank"))
+
+        // Text exceeding 4000 characters rejected
+        val longText = "x".repeat(4001)
+        val longTextRes = voiceTool.execute(
+            ToolRequest("speak", mapOf("text" to longText))
+        )
+        assertTrue(longTextRes is ToolResult.Error)
+        assertTrue((longTextRes as ToolResult.Error).reason.contains("maximum length"))
+
+        // Invalid locale rejected
+        val invalidLocaleRes = voiceTool.execute(
+            ToolRequest("speak", mapOf("text" to "Valid text", "locale" to "not_a_valid_locale!!!"))
+        )
+        assertTrue(invalidLocaleRes is ToolResult.Error)
+        assertTrue((invalidLocaleRes as ToolResult.Error).reason.contains("Invalid locale"))
+
+        // Pitch out of range rejected
+        val invalidPitchRes = voiceTool.execute(
+            ToolRequest("speak", mapOf("text" to "Valid text", "pitch" to "3.5"))
+        )
+        assertTrue(invalidPitchRes is ToolResult.Error)
+        assertTrue((invalidPitchRes as ToolResult.Error).reason.contains("Pitch must be in range"))
+
+        // Speed out of range rejected
+        val invalidSpeedRes = voiceTool.execute(
+            ToolRequest("speak", mapOf("text" to "Valid text", "speed" to "0.1"))
+        )
+        assertTrue(invalidSpeedRes is ToolResult.Error)
+        assertTrue((invalidSpeedRes as ToolResult.Error).reason.contains("Speed must be in range"))
+
+        // Stop speech
+        val stopRes = voiceTool.execute(ToolRequest("stop_speech", emptyMap()))
+        assertTrue(stopRes is ToolResult.Success)
+
+        // List voices
+        val listVoicesRes = voiceTool.execute(ToolRequest("list_voices", mapOf("locale" to "en-US")))
+        assertTrue(listVoicesRes is ToolResult.Success)
+        assertTrue((listVoicesRes as ToolResult.Success).message.contains("2 voice(s) available"))
     }
 }
