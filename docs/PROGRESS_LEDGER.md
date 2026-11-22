@@ -223,3 +223,26 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
   - Release APK SHA-256: `2d4b38b61a279e43e9a47ebbdcf8f69655079e4fbacaa1728f5a004f7897a307 *app/build/outputs/apk/release/app-release.apk`
   - Constitution integrity: Constitution intact (`tools/verify-constitution.ps1` exit code 0).
 
+---
+
+## 11. Constitution v2.0 Phase 4 Execution Record (Guaranteed Offline Voice, Signed Skills, Ambient Triggers & Store Packaging) — COMPLETED
+
+- **Branch**: `phase-4/ecosystem-voice-and-packaging`
+- **Target Release**: `v2.0.0`
+- **Tickets Implemented & Verified**:
+  - `QA-13` (`c191426`): Guaranteed offline voice and sideloading model management (`OfflineVoiceController`), SAF stream ingestion with path traversal prevention, 2GB size cap, strict SHA-256 validation, atomic rename to `filesDir/models/voice/`, `AudioRecordSource` PCM streaming with zero-fill buffer hygiene in `finally` blocks, and honest voice tier reporting (`Tier 2` sideloaded, `Tier 1` native on-device API 31+, `Tier 0` unavailable / cloud blocked).
+  - `QA-14` (`a02a2db`): Ed25519-signed skill registry & sandboxing (`SkillManifest`, `Ed25519Verifier`, `SkillRegistry`, `SkillSandbox`), canonical manifest JSON hashing, Android 14+ (API 34+) hardware KeyStore capability detection, tamper-evident audit logging, and strict `PolicyEngine` pre-flight evaluation.
+  - `QA-15` (`b7861bd`): Ambient trigger engine (`AmbientTriggerEngine`) operating strictly on local time, battery, and calendar heuristics without `PACKAGE_USAGE_STATS`; zero silent execution, explicit user tap required, full `PolicyEngine` evaluation & `AuditDao` logging; ecosystem tools (`TaskManagementTool`, `FileOrganizationTool`, `DocumentScannerTool`, `VoiceAudioTool`) with zero cloud egress & path traversal rejection; expanded Help & Trust Guide in `HelpScreen`.
+  - `QA-16` (`bundleRelease`): Google Play signed release AAB bundle (`14.31 MB < 25 MB` ceiling requirement without sideloaded models), 100% FOSS flavor compatibility with zero proprietary Play services or analytics, and verified monthly maintenance & target SDK upgrade workflows.
+- **Verification Results**:
+  - Full test suite: 90 test suites, 721 tests executed, 721 passed (100% PASS, 0 failures, 0 errors, 0 skipped).
+  - Ecosystem suite: `Phase4EcosystemVerificationTest` (8/8 passed), `Tier1FeatureCoverageTest` (28/28 passed).
+  - APK signature: Verified using v2 scheme (APK Signature Scheme v2, 1 signer).
+  - Forbidden permissions: 0 forbidden permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `USE_FINGERPRINT`, `PACKAGE_USAGE_STATS` all absent).
+  - Native libraries: `libsqlcipher.so` present across `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`.
+  - Packaging hygiene: `DebugProbesKt.bin` absent; `AGENTDESK_AUDIT_CHAIN_HMAC_KEY` absent from all DEX files.
+  - Signed Release APK SHA-256: `736464988884057a6534e4b2bb17f50e9c4f752e4f3ad4df64672d93d77a5877  app/build/outputs/apk/release/app-release.apk`
+  - Signed Release AAB SHA-256: `39f61fa8735b816a85e1e6d984099180c32232da2a03fa6b88a58c4e4cd8f792  app/build/outputs/bundle/release/app-release.aab` (15,003,633 bytes / ~14.31 MB)
+  - Constitution integrity: Constitution intact (`tools/verify-constitution.ps1` exit code 0).
+
+
