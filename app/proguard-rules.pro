@@ -81,9 +81,6 @@
 # --- DataStore ---
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { *; }
 
-# --- Optimization: Dead-Code Removal & Logging Strip ---
-# Allow R8 to perform aggressive member access widening for inlining
--allowaccessmodification
 
 # Strip sensitive diagnostic logging and stack traces in release artifacts
 -assumenosideeffects class android.util.Log {
