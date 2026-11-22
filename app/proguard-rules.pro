@@ -2,10 +2,19 @@
 # AgentDesk ProGuard Rules
 # ============================================================
 
+# --- SQLCipher ---
+# SQLCipher uses JNI native bindings and SQLiteOpenHelper reflection
+-keep class net.zetetic.** { *; }
+-dontwarn net.zetetic.**
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
 # --- Room ---
 -keep class com.agentdesk.core.persistence.entity.** { *; }
 -keep class com.agentdesk.core.persistence.dao.** { *; }
 -keep class com.agentdesk.core.persistence.db.** { *; }
+-keep class * extends androidx.room.RoomDatabase
 -keepclassmembers class * {
     @androidx.room.* <methods>;
 }
@@ -31,7 +40,7 @@
 }
 
 # --- Kotlinx Serialization ---
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, EnclosingMethod, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
 -keepclasseswithmembers class **.*$serializer {
@@ -41,6 +50,9 @@
     *** Companion;
     *** INSTANCE;
     kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class * {
+    @kotlinx.serialization.SerialName <fields>;
 }
 
 # --- Coroutines ---
@@ -55,6 +67,7 @@
 }
 
 # --- AgentDesk Agent/Policy Engine ---
+# Invariant: PolicyEngine and Intent rules must never be obfuscated or stripped
 -keep class com.agentdesk.agent.policy.PolicyEngine { *; }
 -keepclassmembers class com.agentdesk.agent.policy.PolicyEngine {
     public static ** FORBIDDEN_INTENTS;
@@ -68,7 +81,10 @@
 # --- DataStore ---
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { *; }
 
-# --- Release Logging & Diagnostics Strip (Phase 0) ---
+# --- Optimization: Dead-Code Removal & Logging Strip ---
+# Allow R8 to perform aggressive member access widening for inlining
+-allowaccessmodification
+
 # Strip sensitive diagnostic logging and stack traces in release artifacts
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
@@ -79,4 +95,3 @@
 -assumenosideeffects class java.lang.Throwable {
     public void printStackTrace();
 }
-
