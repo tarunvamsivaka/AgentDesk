@@ -1,5 +1,6 @@
 package com.agentdesk.feature.settings
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
@@ -46,6 +47,7 @@ typealias RulePolicyDecision = PolicyDecision
  * @param policyDecision Evaluated PolicyDecision (ALLOW, CONFIRM, REJECT).
  * @param reason Human-readable explanation of why this decision was reached.
  */
+@Immutable
 data class RuleTestResult(
     val matched: Boolean,
     val matchedIntent: String? = null,

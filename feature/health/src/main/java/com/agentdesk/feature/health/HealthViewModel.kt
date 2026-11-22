@@ -1,6 +1,7 @@
 package com.agentdesk.feature.health
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.common.model.DeviceTier
@@ -23,6 +24,7 @@ import java.io.OutputStream
 import javax.inject.Inject
 
 /** Live device metrics for the Health screen. */
+@Immutable
 data class HealthUiState(
     val freeStorageMb: Long = 0,
     val totalStorageMb: Long = 0,

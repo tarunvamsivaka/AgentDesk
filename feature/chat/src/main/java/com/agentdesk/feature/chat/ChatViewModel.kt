@@ -1,5 +1,6 @@
 package com.agentdesk.feature.chat
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.command.Command
@@ -39,12 +40,14 @@ enum class MessageSender { USER, AGENT }
  * [id] is backed directly by Room's monotonic SQLite autoincrement ID,
  * ensuring unique, collision-free Compose LazyColumn keys across app restarts.
  */
+@Immutable
 data class ChatMessage(
     val id: Long = 0L,
     val text: String,
     val sender: MessageSender
 )
 
+@Immutable
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val inputText: String = "",
@@ -53,6 +56,7 @@ data class ChatUiState(
     val activeInferenceTier: String = "Tier 0: Deterministic Rules"
 )
 
+@Immutable
 data class PendingConfirmation(
     val prompt: String,
     val command: Command,

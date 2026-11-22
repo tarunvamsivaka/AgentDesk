@@ -113,6 +113,14 @@ class HybridRetriever @Inject constructor(
             this.score.compareTo(other.score)
     }
 
+    private class LegacyScoredCandidate(
+        val chunkId: Long,
+        val score: Float
+    ) : Comparable<LegacyScoredCandidate> {
+        override fun compareTo(other: LegacyScoredCandidate): Int =
+            this.score.compareTo(other.score)
+    }
+
     private data class ScoredCandidate(
         val chunk: TextChunkEntity,
         val ftsRank: Int,
@@ -168,12 +176,23 @@ class HybridRetriever @Inject constructor(
         }
 
         private fun createSnippet(content: String, maxChars: Int = 200): String {
-            val trimmed = content.trim()
-            return if (trimmed.length <= maxChars) {
-                trimmed
-            } else {
-                trimmed.take(maxChars).trimEnd() + "..."
+            var start = 0
+            while (start < content.length && content[start].isWhitespace()) {
+                start++
             }
+            var end = content.length
+            while (end > start && content[end - 1].isWhitespace()) {
+                end--
+            }
+            val len = end - start
+            if (len <= maxChars) {
+                return if (start == 0 && end == content.length) content else content.substring(start, end)
+            }
+            var snippetEnd = start + maxChars
+            while (snippetEnd > start && content[snippetEnd - 1].isWhitespace()) {
+                snippetEnd--
+            }
+            return content.substring(start, snippetEnd) + "..."
         }
     }
 
@@ -208,26 +227,34 @@ class HybridRetriever @Inject constructor(
 
         // Stage 1: Candidate pre-filtering via FTS (sparse lexical)
         val ftsCandidates = ftsSearchDao.safeSearch(trimmed, limit = kLex)
-        val ftsRankMap = ftsCandidates.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
+        val ftsRankMap = HashMap<Long, Int>(ftsCandidates.size)
+        for (idx in ftsCandidates.indices) {
+            ftsRankMap[ftsCandidates[idx].id] = idx + 1
+        }
 
         // Stage 2: Dense vector candidates via paged cursor scan with bounded PriorityQueue (dense semantic)
         val targetVectorCount = if (ftsCandidates.isNotEmpty()) maxOf(limit * 2, 20) else maxOf(limit * 3, 50)
         val vectorCandidates = scanTopKQuantizedEmbeddings(qQuery, topK = targetVectorCount, pageSize = 500)
 
-        // Collect all unique candidate chunks from both retrieval channels
-        val candidateChunks = LinkedHashMap<Long, TextChunkEntity>()
+        // Collect all unique candidate chunks from both retrieval channels & track vector scores
+        val candidateChunks = LinkedHashMap<Long, TextChunkEntity>(ftsCandidates.size + vectorCandidates.size)
         for (chunk in ftsCandidates) {
             candidateChunks[chunk.id] = chunk
         }
-        for ((chunk, _) in vectorCandidates) {
-            candidateChunks[chunk.id] = chunk
+        val vectorScores = HashMap<Long, Float>(candidateChunks.size + vectorCandidates.size)
+        for (candidate in vectorCandidates) {
+            candidateChunks[candidate.chunk.id] = candidate.chunk
+            vectorScores[candidate.chunk.id] = candidate.score
         }
 
         // Fallback for legacy float32 blobs if both channels returned nothing
         if (candidateChunks.isEmpty()) {
             val legacyCandidates = retrieveLegacyVectorCandidates(queryVector, maxOf(limit * 3, kLex))
             if (legacyCandidates.isNotEmpty()) {
-                val chunkIds = legacyCandidates.map { it.first }
+                val chunkIds = ArrayList<Long>(legacyCandidates.size)
+                for (cand in legacyCandidates) {
+                    chunkIds.add(cand.first)
+                }
                 val fetched = knowledgeDao.findChunksByIds(chunkIds)
                 for (chunk in fetched) {
                     candidateChunks[chunk.id] = chunk
@@ -239,11 +266,7 @@ class HybridRetriever @Inject constructor(
             return@withContext RetrievalResult(query = trimmed, items = emptyList(), totalCandidates = 0)
         }
 
-        // Compute / map vector scores for all candidate chunks
-        val vectorScores = mutableMapOf<Long, Float>()
-        for ((chunk, score) in vectorCandidates) {
-            vectorScores[chunk.id] = score
-        }
+        // Compute / map vector scores for all remaining candidate chunks
         for (chunk in candidateChunks.values) {
             if (!vectorScores.containsKey(chunk.id)) {
                 val qEmb = chunk.quantizedEmbedding
@@ -267,41 +290,75 @@ class HybridRetriever @Inject constructor(
             }
         }
 
-        // Rank candidates by vector score descending (1-based rank)
-        val sortedByVector = candidateChunks.values
-            .filter { vectorScores.containsKey(it.id) }
-            .sortedByDescending { vectorScores[it.id] ?: 0f }
-        val vectorRankMap = sortedByVector.mapIndexed { idx, c -> c.id to (idx + 1) }.toMap()
-
-        // Resolve documents and knowledge sources for candidate chunks
-        val docIds = candidateChunks.values.map { it.documentId }.distinct()
-        val docMap = try {
-            knowledgeDao.findDocumentsByIds(docIds).associateBy { it.id }.toMutableMap()
-        } catch (_: Exception) {
-            mutableMapOf<Long, DocumentEntity>()
+        // Rank candidates by vector score descending (1-based rank) without intermediate Pair or collection allocations
+        val sortedByVector = ArrayList<TextChunkEntity>(candidateChunks.size)
+        for (chunk in candidateChunks.values) {
+            if (vectorScores.containsKey(chunk.id)) {
+                sortedByVector.add(chunk)
+            }
         }
-        for (docId in docIds) {
-            if (!docMap.containsKey(docId)) {
+        sortedByVector.sortByDescending { vectorScores[it.id] ?: 0f }
+        val vectorRankMap = HashMap<Long, Int>(sortedByVector.size)
+        for (idx in sortedByVector.indices) {
+            vectorRankMap[sortedByVector[idx].id] = idx + 1
+        }
+
+        // Resolve documents and knowledge sources (eagerly when freshness decay is active, or deferred to topK)
+        val docMap = mutableMapOf<Long, DocumentEntity>()
+        val sourceMap = mutableMapOf<Long, KnowledgeSourceEntity>()
+
+        suspend fun resolveDocAndSource(docIdsToFetch: Collection<Long>) {
+            val neededDocIds = docIdsToFetch.filter { !docMap.containsKey(it) }
+            if (neededDocIds.isNotEmpty()) {
                 try {
-                    val doc = knowledgeDao.findDocumentById(docId)
-                    if (doc != null) docMap[docId] = doc
+                    val docs = knowledgeDao.findDocumentsByIds(neededDocIds)
+                    for (doc in docs) {
+                        docMap[doc.id] = doc
+                    }
                 } catch (_: Exception) {}
+                for (docId in neededDocIds) {
+                    if (!docMap.containsKey(docId)) {
+                        try {
+                            val doc = knowledgeDao.findDocumentById(docId)
+                            if (doc != null) docMap[docId] = doc
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+
+            val neededSourceIds = LinkedHashSet<Long>()
+            for (docId in docIdsToFetch) {
+                docMap[docId]?.let { doc ->
+                    if (!sourceMap.containsKey(doc.sourceId)) {
+                        neededSourceIds.add(doc.sourceId)
+                    }
+                }
+            }
+            if (neededSourceIds.isNotEmpty()) {
+                val sourceIdList = neededSourceIds.toList()
+                try {
+                    val srcs = knowledgeDao.findSourcesByIds(sourceIdList)
+                    for (src in srcs) {
+                        sourceMap[src.id] = src
+                    }
+                } catch (_: Exception) {}
+                for (sourceId in sourceIdList) {
+                    if (!sourceMap.containsKey(sourceId)) {
+                        try {
+                            val src = knowledgeDao.findSourceById(sourceId)
+                            if (src != null) sourceMap[sourceId] = src
+                        } catch (_: Exception) {}
+                    }
+                }
             }
         }
 
-        val sourceIds = docMap.values.map { it.sourceId }.distinct()
-        val sourceMap = try {
-            knowledgeDao.findSourcesByIds(sourceIds).associateBy { it.id }.toMutableMap()
-        } catch (_: Exception) {
-            mutableMapOf<Long, KnowledgeSourceEntity>()
-        }
-        for (sourceId in sourceIds) {
-            if (!sourceMap.containsKey(sourceId)) {
-                try {
-                    val src = knowledgeDao.findSourceById(sourceId)
-                    if (src != null) sourceMap[sourceId] = src
-                } catch (_: Exception) {}
+        if (applyFreshness) {
+            val docIdSet = LinkedHashSet<Long>()
+            for (chunk in candidateChunks.values) {
+                docIdSet.add(chunk.documentId)
             }
+            resolveDocAndSource(docIdSet)
         }
 
         val scoredCandidates = ArrayList<ScoredCandidate>(candidateChunks.size)
@@ -317,12 +374,16 @@ class HybridRetriever @Inject constructor(
                 rrf += 1.0f / (rrfK + vecRank)
             }
 
-            val doc = docMap[chunk.documentId]
-            val src = doc?.let { sourceMap[it.sourceId] }
-            val lambda = src?.sourceType?.let { sourceLambdas[it] } ?: DEFAULT_LAMBDA
-            val ageMs = maxOf(0L, nowMs - chunk.createdAt)
-            val ageInDays = ageMs.toDouble() / (1000.0 * 60.0 * 60.0 * 24.0)
-            val freshnessBoost = if (applyFreshness) computeFreshnessBoost(ageInDays, lambda) else 1.0f
+            val freshnessBoost = if (applyFreshness) {
+                val doc = docMap[chunk.documentId]
+                val src = doc?.let { sourceMap[it.sourceId] }
+                val lambda = src?.sourceType?.let { sourceLambdas[it] } ?: DEFAULT_LAMBDA
+                val ageMs = maxOf(0L, nowMs - chunk.createdAt)
+                val ageInDays = ageMs.toDouble() / (1000.0 * 60.0 * 60.0 * 24.0)
+                computeFreshnessBoost(ageInDays, lambda)
+            } else {
+                1.0f
+            }
 
             val vScore = vectorScores[chunk.id] ?: 0f
             val finalScore = rrf * freshnessBoost
@@ -342,6 +403,15 @@ class HybridRetriever @Inject constructor(
         // Sort candidates by finalScore descending and select only top limit
         scoredCandidates.sortByDescending { it.finalScore }
         val topCandidates = if (scoredCandidates.size > limit) scoredCandidates.subList(0, limit) else scoredCandidates
+
+        // Resolve metadata for top items if not previously resolved
+        if (!applyFreshness) {
+            val topDocIdSet = LinkedHashSet<Long>()
+            for (candidate in topCandidates) {
+                topDocIdSet.add(candidate.chunk.documentId)
+            }
+            resolveDocAndSource(topDocIdSet)
+        }
 
         // Build citations and explanations ONLY for top items
         val topItems = topCandidates.map { candidate ->
@@ -429,7 +499,7 @@ class HybridRetriever @Inject constructor(
         topK: Int,
         excludeIds: Set<Long> = emptySet(),
         pageSize: Int = 500
-    ): List<Pair<TextChunkEntity, Float>> {
+    ): List<ScoredChunkCandidate> {
         val heap = java.util.PriorityQueue<ScoredChunkCandidate>(maxOf(1, topK))
 
         var lastId = 0L
@@ -469,7 +539,7 @@ class HybridRetriever @Inject constructor(
             if (batch.size < pageSize) break
         }
 
-        return heap.sortedByDescending { it.score }.map { it.chunk to it.score }
+        return heap.sortedByDescending { it.score }
     }
 
     private suspend fun retrieveLegacyVectorCandidates(
@@ -479,17 +549,23 @@ class HybridRetriever @Inject constructor(
         val allEmbeddings = knowledgeDao.getAllEmbeddingsWithBlobs()
         if (allEmbeddings.isEmpty()) return emptyList()
 
-        val scored = mutableListOf<Pair<Long, Float>>()
+        val heap = java.util.PriorityQueue<LegacyScoredCandidate>(maxOf(1, limit))
         for (emb in allEmbeddings) {
             val blob = emb.vectorBlob ?: continue
             val chunkVector = FastVectorMath.toFloatArray(blob)
             if (chunkVector.size != queryVector.size) continue
             val score = FastVectorMath.dotProduct(queryVector, chunkVector)
-            scored.add(emb.chunkId to score)
+            if (heap.size < limit) {
+                heap.offer(LegacyScoredCandidate(emb.chunkId, score))
+            } else {
+                val minTop = heap.peek()
+                if (minTop != null && score > minTop.score) {
+                    heap.poll()
+                    heap.offer(LegacyScoredCandidate(emb.chunkId, score))
+                }
+            }
         }
 
-        return scored
-            .sortedByDescending { it.second }
-            .take(limit)
+        return heap.sortedByDescending { it.score }.map { it.chunkId to it.score }
     }
 }

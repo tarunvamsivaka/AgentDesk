@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Data model representing an architectural trust pillar in AgentDesk.
  */
+@Immutable
 data class TrustPillar(
     val id: String,
     @StringRes val titleRes: Int,
@@ -43,6 +44,7 @@ data class TrustPillar(
 /**
  * Data model representing a frequently asked privacy/trust question.
  */
+@Immutable
 data class FaqItem(
     val id: String,
     @StringRes val questionRes: Int,

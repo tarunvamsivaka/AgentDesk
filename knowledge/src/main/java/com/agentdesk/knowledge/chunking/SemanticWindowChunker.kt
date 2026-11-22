@@ -118,9 +118,8 @@ class SemanticWindowChunker(
         }
 
         // Search backward for sentence terminators (". ", "? ", "! ")
-        val sentenceRegex = Regex("""[.!?]\s+""")
         val sub = text.substring(start, end)
-        val match = sentenceRegex.findAll(sub).lastOrNull()
+        val match = SENTENCE_REGEX.findAll(sub).lastOrNull()
         if (match != null) {
             val matchEnd = start + match.range.last + 1
             if (matchEnd >= start + overlapChars) {
@@ -135,5 +134,9 @@ class SemanticWindowChunker(
         }
 
         return end
+    }
+
+    companion object {
+        private val SENTENCE_REGEX = Regex("""[.!?]\s+""")
     }
 }

@@ -106,7 +106,7 @@ class LiteRtEmbeddingGenerator(
      */
     fun tokenizeWordPiece(text: String): List<String> {
         val rawTokens = text.lowercase()
-            .split(Regex("""[^a-z0-9]+"""))
+            .split(TOKEN_SPLIT_REGEX)
             .filter { it.isNotBlank() }
 
         val wordPieces = mutableListOf<String>()
@@ -151,7 +151,7 @@ class LiteRtEmbeddingGenerator(
     private fun generateRawVector(text: String): FloatArray {
         val vector = FloatArray(dimension)
         val rawTokens = text.lowercase()
-            .split(Regex("""[^a-z0-9]+"""))
+            .split(TOKEN_SPLIT_REGEX)
             .filter { it.isNotBlank() }
 
         if (rawTokens.isEmpty()) {
@@ -218,6 +218,8 @@ class LiteRtEmbeddingGenerator(
     }
 
     companion object {
+        private val TOKEN_SPLIT_REGEX = Regex("""[^a-z0-9]+""")
+
         val SEMANTIC_CLUSTERS: Map<String, Int> = mapOf(
             // Cluster 0: Medical & Healthcare
             "doctor" to 0, "physician" to 0, "medic" to 0, "medical" to 0, "clinic" to 0,

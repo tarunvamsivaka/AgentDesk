@@ -7,16 +7,34 @@ package com.agentdesk.agent.intent
  */
 object DynamicEntityExtractor {
 
+    private val TIME_REGEX = Regex(
+        """(?:(?:at|for)\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val DELIMITER_REGEX = Regex(
+        """(?:(?:send\s+(?:a\s+)?message\s+(?:to\s+)?|text\s+(?:to\s+)?|ping\s+|sms\s+(?:to\s+)?|draft\s+sms\s+(?:to\s+)?))([^:\n\r]+?)(?:\s+(?:saying|that|with\s+(?:text|message)|message|:)\s+(.+)|$)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SIMPLE_REGEX = Regex(
+        """(?:text|ping|sms|message)\s+(?:to\s+)?([A-Za-z0-9_+\s]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val DIAL_REGEX = Regex(
+        """(?:call|dial|phone|ring)\s+(?:to\s+)?([^:\n\r]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val PHONE_CHARS_REGEX = Regex("""[0-9+() -]+""")
+
     /**
      * Extracts alarm time parameters: hour, minute, and human-readable time string.
      * Defaults to 7:00 AM if no specific time pattern is matched.
      */
     fun extractAlarmEntities(prompt: String): Map<String, String> {
-        val timeRegex = Regex(
-            """(?:(?:at|for)\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""",
-            RegexOption.IGNORE_CASE
-        )
-        val match = timeRegex.findAll(prompt).firstOrNull { it.groupValues[1].isNotEmpty() }
+        val match = TIME_REGEX.findAll(prompt).firstOrNull { it.groupValues[1].isNotEmpty() }
         val rawHour = match?.groupValues?.get(1)?.ifBlank { null } ?: "7"
         val rawMinute = match?.groupValues?.get(2)?.ifBlank { null } ?: "0"
         val amPm = match?.groupValues?.get(3)?.ifBlank { null }?.lowercase()
@@ -47,11 +65,7 @@ object DynamicEntityExtractor {
      */
     fun extractSmsEntities(prompt: String): Map<String, String> {
         val entities = mutableMapOf<String, String>()
-        val delimiterRegex = Regex(
-            """(?:(?:send\s+(?:a\s+)?message\s+(?:to\s+)?|text\s+(?:to\s+)?|ping\s+|sms\s+(?:to\s+)?|draft\s+sms\s+(?:to\s+)?))([^:\n\r]+?)(?:\s+(?:saying|that|with\s+(?:text|message)|message|:)\s+(.+)|$)""",
-            RegexOption.IGNORE_CASE
-        )
-        val match = delimiterRegex.find(prompt)
+        val match = DELIMITER_REGEX.find(prompt)
         if (match != null) {
             val rawContact = match.groupValues[1].trim().removePrefix("to ").trim()
             val rawBody = match.groupValues.getOrNull(2)?.trim()?.ifBlank { null }
@@ -64,11 +78,7 @@ object DynamicEntityExtractor {
                 entities["body"] = rawBody
             }
         } else {
-            val simpleRegex = Regex(
-                """(?:text|ping|sms|message)\s+(?:to\s+)?([A-Za-z0-9_+\s]+)""",
-                RegexOption.IGNORE_CASE
-            )
-            val simpleMatch = simpleRegex.find(prompt)
+            val simpleMatch = SIMPLE_REGEX.find(prompt)
             if (simpleMatch != null) {
                 val contact = simpleMatch.groupValues[1].trim()
                 if (contact.isNotBlank()) {
@@ -89,16 +99,12 @@ object DynamicEntityExtractor {
      */
     fun extractDialEntities(prompt: String): Map<String, String> {
         val entities = mutableMapOf<String, String>()
-        val dialRegex = Regex(
-            """(?:call|dial|phone|ring)\s+(?:to\s+)?([^:\n\r]+)""",
-            RegexOption.IGNORE_CASE
-        )
-        val match = dialRegex.find(prompt)
+        val match = DIAL_REGEX.find(prompt)
         if (match != null) {
             val contact = match.groupValues[1].trim()
             if (contact.isNotBlank()) {
                 entities["contact"] = contact
-                if (contact.matches(Regex("""[0-9+() -]+"""))) {
+                if (contact.matches(PHONE_CHARS_REGEX)) {
                     entities["phone_number"] = contact
                 }
             }
