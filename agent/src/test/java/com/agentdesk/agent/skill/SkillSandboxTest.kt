@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.security.KeyPair
 
 class SkillSandboxTest {
 
@@ -84,7 +85,7 @@ class SkillSandboxTest {
     }
 
     // =========================================================================
-    // Manifest Validation & Cryptographic Signatures
+    // Manifest Validation & Cryptographic Signatures (SHA-256)
     // =========================================================================
 
     @Test
@@ -115,6 +116,221 @@ class SkillSandboxTest {
         val result = invalidVersion.validate()
         assertTrue(result is SkillManifest.ParseResult.Failure)
         assertTrue((result as SkillManifest.ParseResult.Failure).reason.contains("version"))
+    }
+
+    // =========================================================================
+    // Ed25519 Manifest Digital Signatures & Tamper Detection
+    // =========================================================================
+
+    @Test
+    fun testEd25519_validSignaturePassesValidationAndRegistration() = runBlocking {
+        val keyPair: KeyPair = Ed25519Verifier.generateKeyPair()
+        val signedManifest = SkillManifest.createSignedEd25519(
+            skillId = "com.example.ed25519skill",
+            version = "2.0.0",
+            displayName = "Ed25519 Verified Skill",
+            description = "Skill verified with asymmetric digital signature",
+            author = "Trusted Developer",
+            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS, SkillPermission.TRIGGER_ALERTS),
+            keyPair = keyPair
+        )
+
+        assertNotNull(signedManifest.publicKeyEd25519)
+        assertNotNull(signedManifest.signatureEd25519)
+        assertEquals(64, signedManifest.publicKeyEd25519!!.length) // 32 bytes raw hex = 64 hex chars
+        assertEquals(128, signedManifest.signatureEd25519!!.length) // 64 bytes raw hex = 128 hex chars
+
+        // Validate manifest cryptographic integrity
+        val validation = signedManifest.validate()
+        assertTrue("Expected valid manifest, got: $validation", validation is SkillManifest.ParseResult.Success)
+
+        // Register in SkillRegistry with required Ed25519 check
+        val registry = SkillRegistry(
+            policyEngine = policyEngine,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        val regResult = registry.register(
+            manifestJson = SkillManifest.toJson(signedManifest),
+            userGrantedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            requireEd25519 = true
+        )
+
+        assertTrue(regResult is RegistrationResult.Registered)
+        assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_SIGNATURE_VERIFIED" })
+        assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_REGISTERED" })
+    }
+
+    @Test
+    fun testEd25519_tamperedSignatureFailsValidation() {
+        val keyPair: KeyPair = Ed25519Verifier.generateKeyPair()
+        val signedManifest = SkillManifest.createSignedEd25519(
+            skillId = "com.example.ed25519skill",
+            version = "2.0.0",
+            displayName = "Ed25519 Verified Skill",
+            description = "Skill verified with asymmetric digital signature",
+            author = "Trusted Developer",
+            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            keyPair = keyPair
+        )
+
+        // Corrupt signature (flip characters)
+        val corruptedSig = "f".repeat(128)
+        val tampered = signedManifest.copy(signatureEd25519 = corruptedSig)
+
+        val validation = tampered.validate()
+        assertTrue(validation is SkillManifest.ParseResult.Failure)
+        val reason = (validation as SkillManifest.ParseResult.Failure).reason
+        assertTrue("Expected Ed25519 signature mismatch reason, got: $reason", reason.contains("Ed25519 signature mismatch"))
+    }
+
+    @Test
+    fun testEd25519_tamperedContentFailsValidation() {
+        val keyPair: KeyPair = Ed25519Verifier.generateKeyPair()
+        val signedManifest = SkillManifest.createSignedEd25519(
+            skillId = "com.example.ed25519skill",
+            version = "2.0.0",
+            displayName = "Ed25519 Verified Skill",
+            description = "Original description",
+            author = "Trusted Developer",
+            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            keyPair = keyPair
+        )
+
+        // Tamper description without re-signing
+        val tampered = signedManifest.copy(description = "Tampered description trying to inject permissions")
+        val validation = tampered.validate()
+        assertTrue(validation is SkillManifest.ParseResult.Failure)
+    }
+
+    @Test
+    fun testEd25519_tamperedPublicKeyFailsValidation() {
+        val keyPair1: KeyPair = Ed25519Verifier.generateKeyPair()
+        val keyPair2: KeyPair = Ed25519Verifier.generateKeyPair()
+        val signedManifest = SkillManifest.createSignedEd25519(
+            skillId = "com.example.ed25519skill",
+            version = "2.0.0",
+            displayName = "Ed25519 Verified Skill",
+            description = "Original description",
+            author = "Trusted Developer",
+            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            keyPair = keyPair1
+        )
+
+        // Replace public key with attacker's public key (signature won't match)
+        val attackerPubKeyHex = Ed25519Verifier.encodePublicKeyHex(keyPair2.public)
+        val tampered = signedManifest.copy(publicKeyEd25519 = attackerPubKeyHex)
+        val validation = tampered.validate()
+        assertTrue(validation is SkillManifest.ParseResult.Failure)
+    }
+
+    @Test
+    fun testEd25519_missingSignatureWhenRequiredFailsRegistration() = runBlocking {
+        val registry = SkillRegistry(
+            policyEngine = policyEngine,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // validManifest has SHA-256 only, lacks Ed25519
+        val manifestJson = SkillManifest.toJson(validManifest)
+        val regResult = registry.register(
+            manifestJson = manifestJson,
+            userGrantedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            requireEd25519 = true
+        )
+
+        assertTrue(regResult is RegistrationResult.Rejected)
+        val reason = (regResult as RegistrationResult.Rejected).reason
+        assertTrue(reason.contains("Ed25519 digital signature required"))
+        assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_REGISTER_REJECTED" })
+    }
+
+    @Test
+    fun testEd25519_sandboxRejectsTamperedManifest() = runBlocking {
+        val keyPair: KeyPair = Ed25519Verifier.generateKeyPair()
+        val signedManifest = SkillManifest.createSignedEd25519(
+            skillId = "com.example.tamperedskill",
+            version = "1.0.0",
+            displayName = "Tampered Skill",
+            description = "Original description",
+            author = "Developer",
+            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            keyPair = keyPair
+        )
+
+        // Tamper the manifest after creation
+        val tamperedManifest = signedManifest.copy(signatureEd25519 = "0".repeat(128))
+
+        val sandbox = SkillSandbox(
+            manifest = tamperedManifest,
+            grantedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS),
+            policyEngine = policyEngine,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val result = sandbox.proposeAction(
+            SkillActionRequest(
+                intentName = Intents.NOTE_CREATE,
+                parameters = mapOf("content" to "test"),
+                rationale = "test note"
+            )
+        )
+
+        assertTrue(result is SandboxResult.Denied)
+        val reason = (result as SandboxResult.Denied).reason
+        assertTrue(reason.contains("Manifest integrity verification failed"))
+        assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_MANIFEST_TAMPERED" && it.riskLevel == RiskLevel.CRITICAL })
+    }
+
+    // =========================================================================
+    // API Level Capability & Security Provider Checks
+    // =========================================================================
+
+    @Test
+    fun testEd25519_apiLevelCapabilityChecks() {
+        // API 34+ (Android 14) supports KeyStore Ed25519 hardware backing
+        assertTrue("API 34 must support Android KeyStore Ed25519", Ed25519Verifier.isAndroidKeyStoreSupported(34))
+        assertTrue("API 35 must support Android KeyStore Ed25519", Ed25519Verifier.isAndroidKeyStoreSupported(35))
+        assertTrue("API 36 must support Android KeyStore Ed25519", Ed25519Verifier.isAndroidKeyStoreSupported(36))
+
+        // API < 34 does not support Android KeyStore Ed25519 hardware backing
+        assertFalse("API 33 must NOT claim Android KeyStore Ed25519 support", Ed25519Verifier.isAndroidKeyStoreSupported(33))
+        assertFalse("API 30 must NOT claim Android KeyStore Ed25519 support", Ed25519Verifier.isAndroidKeyStoreSupported(30))
+        assertFalse("API 29 must NOT claim Android KeyStore Ed25519 support", Ed25519Verifier.isAndroidKeyStoreSupported(29))
+
+        // Provider tier classification
+        assertEquals(
+            Ed25519ProviderTier.ANDROID_KEYSTORE_API34_PLUS,
+            Ed25519Verifier.getProviderTier(34)
+        )
+        val preApi34Tier = Ed25519Verifier.getProviderTier(33)
+        assertTrue(
+            "Pre-API 34 must resolve to JVM SunEC or BouncyCastle provider, got $preApi34Tier",
+            preApi34Tier == Ed25519ProviderTier.JVM_SUN_EC || preApi34Tier == Ed25519ProviderTier.BOUNCY_CASTLE_PROVIDER
+        )
+
+        // Runtime environment must support Ed25519
+        assertTrue("Host runtime must support Ed25519", Ed25519Verifier.isEd25519Supported())
+    }
+
+    @Test
+    fun testEd25519_base64EncodingAndVerification() {
+        val keyPair = Ed25519Verifier.generateKeyPair()
+        val data = "Canonical manifest JSON test payload".toByteArray(Charsets.UTF_8)
+
+        val sigBytes = Ed25519Verifier.sign(keyPair.private, data)
+        val pubKeyBase64 = Ed25519Verifier.encodePublicKeyBase64(keyPair.public)
+        val sigBase64 = java.util.Base64.getEncoder().encodeToString(sigBytes)
+
+        assertTrue(Ed25519Verifier.verify(pubKeyBase64, sigBase64, data))
+
+        val tamperedData = "Tampered test payload".toByteArray(Charsets.UTF_8)
+        assertFalse(Ed25519Verifier.verify(pubKeyBase64, sigBase64, tamperedData))
     }
 
     // =========================================================================
@@ -166,6 +382,8 @@ class SkillSandboxTest {
 
         assertTrue("Expected Approved result for low-risk note.create, but got $result", result is SandboxResult.Approved)
         assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_ACTION_APPROVED" })
+        assertEquals(1, fakePolicyDecisionDao.decisions.size)
+        assertTrue(fakePolicyDecisionDao.decisions[0].allowed)
     }
 
     @Test
@@ -190,6 +408,8 @@ class SkillSandboxTest {
         assertTrue(result is SandboxResult.NeedsConfirmation)
         assertTrue((result as SandboxResult.NeedsConfirmation).prompt.contains("wants to perform 'message.draft_sms'"))
         assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_ACTION_NEEDS_CONFIRMATION" })
+        assertEquals(1, fakePolicyDecisionDao.decisions.size)
+        assertTrue(fakePolicyDecisionDao.decisions[0].requiresConfirmation)
     }
 
     @Test
@@ -214,6 +434,8 @@ class SkillSandboxTest {
         assertTrue(result is SandboxResult.Denied)
         assertTrue((result as SandboxResult.Denied).reason.contains("forbidden"))
         assertTrue(fakeAuditDao.events.any { it.eventType == "SKILL_ACTION_REJECTED" })
+        assertEquals(1, fakePolicyDecisionDao.decisions.size)
+        assertFalse(fakePolicyDecisionDao.decisions[0].allowed)
     }
 
     // =========================================================================

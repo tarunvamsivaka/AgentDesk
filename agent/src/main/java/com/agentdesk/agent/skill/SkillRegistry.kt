@@ -1,9 +1,13 @@
 package com.agentdesk.agent.skill
 
+import com.agentdesk.agent.command.Command
+import com.agentdesk.agent.command.CommandResult
 import com.agentdesk.agent.policy.PolicyEngine
+import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
+import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
-import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.security.Redactor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -38,11 +42,10 @@ sealed class RegistrationResult {
  * Manages the lifecycle of on-device skills.
  *
  * Responsibilities:
- * - Validating and registering new skill packages.
- * - Enforcing the allowed permission grant set (skills can only receive a subset of
- *   what they declared; the user may further restrict grants at activation time).
- * - Creating [SkillSandbox] instances for active skills.
- * - Revoking skills and auditing all lifecycle events.
+ * - Validating and registering new skill packages with Ed25519 digital signature verification.
+ * - Enforcing PolicyEngine pre-flight evaluation and permission grant constraints.
+ * - Creating [SkillSandbox] instances for active skills after integrity re-validation.
+ * - Revoking skills and auditing all lifecycle and security events.
  *
  * All state is in-memory in this reference implementation; a production version
  * would persist [RegistryEntry] in Room (behind [AuditDao] invariant).
@@ -65,32 +68,91 @@ class SkillRegistry @Inject constructor(
      * Register a skill from its raw JSON manifest.
      *
      * Flow:
-     * 1. Parse and validate the manifest (including signature check).
+     * 1. Parse and validate the manifest (including SHA-256 and Ed25519 digital signature checks).
      * 2. Confirm granted permissions are a subset of what the skill declared.
-     * 3. Record an audit event.
-     * 4. Store the [RegistryEntry] (replacing any prior version).
+     * 3. Run PolicyEngine pre-flight evaluation for skill registration.
+     * 4. Record tamper-evident audit events.
+     * 5. Store the [RegistryEntry] (replacing any prior version).
      *
      * @param manifestJson Untrusted JSON payload of the skill manifest.
      * @param userGrantedPermissions The permissions the user has explicitly approved.
      *        Must be a subset of [SkillManifest.requestedPermissions]; excess grants are dropped.
+     * @param requireEd25519 When true, manifests without a valid Ed25519 signature will be rejected.
      */
     suspend fun register(
         manifestJson: String,
-        userGrantedPermissions: Set<SkillPermission>
+        userGrantedPermissions: Set<SkillPermission>,
+        requireEd25519: Boolean = false
     ): RegistrationResult = withContext(ioDispatcher) {
-        // 1. Parse & validate (includes signature check)
+        // 1. Parse & validate (includes SHA-256 and Ed25519 signature check)
         val parseResult = SkillManifest.parse(manifestJson)
         if (parseResult is SkillManifest.ParseResult.Failure) {
-            audit("SKILL_REGISTER_REJECTED", RiskLevel.HIGH,
-                "Manifest parse/validation failed: ${parseResult.reason}")
+            audit(
+                eventType = "SKILL_REGISTER_REJECTED",
+                risk = RiskLevel.HIGH,
+                summary = "Manifest parse/validation failed: ${parseResult.reason}"
+            )
             return@withContext RegistrationResult.Rejected(parseResult.reason)
         }
         val manifest = (parseResult as SkillManifest.ParseResult.Success).manifest
 
+        // Enforce Ed25519 requirement if configured
+        if (requireEd25519 && (manifest.publicKeyEd25519.isNullOrBlank() || manifest.signatureEd25519.isNullOrBlank())) {
+            audit(
+                eventType = "SKILL_REGISTER_REJECTED",
+                risk = RiskLevel.HIGH,
+                summary = "Skill '${manifest.skillId}' rejected: Ed25519 digital signature required but not found"
+            )
+            return@withContext RegistrationResult.Rejected("Ed25519 digital signature required but not found")
+        }
+
+        // Audit verified Ed25519 digital signature
+        if (!manifest.publicKeyEd25519.isNullOrBlank() && !manifest.signatureEd25519.isNullOrBlank()) {
+            val verified = Ed25519Verifier.verifyManifest(manifest)
+            if (!verified) {
+                audit(
+                    eventType = "SKILL_REGISTER_REJECTED",
+                    risk = RiskLevel.HIGH,
+                    summary = "Skill '${manifest.skillId}' rejected: Ed25519 signature verification failed"
+                )
+                return@withContext RegistrationResult.Rejected("Manifest Ed25519 signature verification failed")
+            }
+            audit(
+                eventType = "SKILL_SIGNATURE_VERIFIED",
+                risk = RiskLevel.LOW,
+                summary = "Skill '${manifest.skillId}' Ed25519 signature verified (pubKey=${manifest.publicKeyEd25519.take(16)}...)"
+            )
+        }
+
         // 2. Intersect: only grant permissions the skill declared AND the user approved
         val effectivePermissions = userGrantedPermissions intersect manifest.requestedPermissions
 
-        // 3. Record lifecycle event
+        // 3. PolicyEngine pre-flight evaluation
+        val preflightCommand = Command(
+            rawInput = "skill:register:${manifest.skillId}",
+            normalizedInput = "skill.register",
+            intentName = "skill.register",
+            entities = mapOf(
+                "skillId" to manifest.skillId,
+                "author" to manifest.author,
+                "version" to manifest.version,
+                "permissions" to effectivePermissions.joinToString(",") { it.name }
+            ),
+            confidence = 1.0f,
+            source = CommandSource.INTERNAL_SYSTEM,
+            provenance = DataProvenance.TRUSTED_APP_DATA
+        )
+        val policyResult = policyEngine.evaluate(preflightCommand)
+        if (policyResult is CommandResult.Rejected) {
+            audit(
+                eventType = "SKILL_REGISTER_REJECTED",
+                risk = RiskLevel.HIGH,
+                summary = "Skill '${manifest.skillId}' registration rejected by policy: ${policyResult.reason}"
+            )
+            return@withContext RegistrationResult.Rejected(policyResult.reason)
+        }
+
+        // 4. Record lifecycle event
         val existing = readEntry(manifest.skillId)
         val previousVersion = existing?.manifest?.version
 
@@ -101,10 +163,12 @@ class SkillRegistry @Inject constructor(
         )
         writeEntry(manifest.skillId, entry)
 
+        val hasEd25519 = !manifest.publicKeyEd25519.isNullOrBlank() && !manifest.signatureEd25519.isNullOrBlank()
+        val sigType = if (hasEd25519) " [Ed25519 Signed]" else ""
         val eventSummary = if (previousVersion != null) {
-            "Skill '${manifest.skillId}' updated from $previousVersion to ${manifest.version}"
+            "Skill '${manifest.skillId}' updated from $previousVersion to ${manifest.version}$sigType"
         } else {
-            "Skill '${manifest.skillId}' v${manifest.version} registered by '${manifest.author}'"
+            "Skill '${manifest.skillId}' v${manifest.version}$sigType registered by '${manifest.author}'"
         }
         audit("SKILL_REGISTERED", RiskLevel.LOW, eventSummary)
 
@@ -173,10 +237,11 @@ class SkillRegistry @Inject constructor(
     }
 
     /**
-     * Creates a [SkillSandbox] for the given skill, enforcing that the skill is active.
+     * Creates a [SkillSandbox] for the given skill, enforcing that the skill is active
+     * and its manifest has not been tampered with.
      *
      * @return A fresh [SkillSandbox] bound to the skill's granted permissions, or null
-     *         if the skill is unknown or revoked.
+     *         if the skill is unknown, revoked, or integrity check fails.
      */
     fun createSandbox(
         skillId: String,
@@ -185,6 +250,12 @@ class SkillRegistry @Inject constructor(
     ): SkillSandbox? {
         val entry = readEntry(skillId) ?: return null
         if (entry.state != SkillState.ACTIVE) return null
+
+        // Integrity check: ensure in-memory manifest is still authentic
+        if (entry.manifest.validate() !is SkillManifest.ParseResult.Success) {
+            return null
+        }
+
         return SkillSandbox(
             manifest = entry.manifest,
             grantedPermissions = entry.grantedPermissions,
@@ -216,7 +287,7 @@ class SkillRegistry @Inject constructor(
                 actor = "SKILL_REGISTRY",
                 targetType = "SKILL_REGISTRY",
                 targetId = "registry",
-                summary = summary,
+                summary = redactor.redact(summary),
                 riskLevel = risk
             )
         )

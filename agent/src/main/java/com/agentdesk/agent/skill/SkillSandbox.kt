@@ -2,7 +2,6 @@ package com.agentdesk.agent.skill
 
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandResult
-import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.common.model.DataProvenance
@@ -12,8 +11,6 @@ import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.security.Redactor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Request from a skill to the sandbox to propose an action on behalf of the user.
@@ -53,6 +50,7 @@ sealed class SandboxResult {
  * 2. ALL tool execution and external effects pass through [PolicyEngine].
  * 3. EVERY sandbox interaction is recorded via [AuditDao].
  * 4. Forbidden intents are always denied — no exceptions, no bypass.
+ * 5. Manifest integrity and Ed25519 digital signatures are verified before any action.
  *
  * A sandbox instance is created per active skill invocation by [SkillRegistry].
  * It holds the skill's manifest (for permission checks) and delegates all policy
@@ -71,25 +69,41 @@ class SkillSandbox(
      * Propose an action on behalf of the skill.
      *
      * Flow:
-     * 1. Check the skill has [SkillPermission.PROPOSE_ACTIONS].
-     * 2. Stamp provenance as [DataProvenance.TRUSTED_APP_DATA] (never USER_DIRECT; skills are
+     * 1. Validate manifest integrity (cryptographic hash & Ed25519 signature if present).
+     * 2. Check the skill has [SkillPermission.PROPOSE_ACTIONS].
+     * 3. Stamp provenance as [DataProvenance.TRUSTED_APP_DATA] (never USER_DIRECT; skills are
      *    third-party even if bundled).
-     * 3. Evaluate through [PolicyEngine]. Forbidden intents are always rejected.
-     * 4. Record an audit event for every outcome.
+     * 4. Pre-flight evaluation through [PolicyEngine.evaluate]. Forbidden intents are always rejected.
+     * 5. Record a tamper-evident audit event for every outcome.
      *
      * @param request The action the skill wants to propose.
      * @return [SandboxResult] describing the policy outcome.
      */
     suspend fun proposeAction(request: SkillActionRequest): SandboxResult =
         withContext(ioDispatcher) {
-            // 1. Permission gate
+            // 1. Manifest integrity verification
+            val manifestValidation = manifest.validate()
+            if (manifestValidation !is SkillManifest.ParseResult.Success) {
+                val reason = (manifestValidation as SkillManifest.ParseResult.Failure).reason
+                audit(
+                    eventType = "SKILL_MANIFEST_TAMPERED",
+                    risk = RiskLevel.CRITICAL,
+                    summary = "Skill '${manifest.skillId}' manifest integrity check failed: $reason"
+                )
+                return@withContext SandboxResult.Denied("Manifest integrity verification failed: $reason")
+            }
+
+            // 2. Permission gate
             if (SkillPermission.PROPOSE_ACTIONS !in grantedPermissions) {
-                audit("SKILL_PERMISSION_DENIED", RiskLevel.HIGH,
-                    "Skill '${manifest.skillId}' lacks PROPOSE_ACTIONS for intent '${request.intentName}'")
+                audit(
+                    eventType = "SKILL_PERMISSION_DENIED",
+                    risk = RiskLevel.HIGH,
+                    summary = "Skill '${manifest.skillId}' lacks PROPOSE_ACTIONS for intent '${request.intentName}'"
+                )
                 return@withContext SandboxResult.PermissionDenied(SkillPermission.PROPOSE_ACTIONS)
             }
 
-            // 2. Build a command with TRUSTED_APP_DATA provenance (never USER_DIRECT)
+            // 3. Build a command with TRUSTED_APP_DATA provenance (never USER_DIRECT)
             val command = Command(
                 rawInput = "skill:${manifest.skillId}:${request.intentName}",
                 normalizedInput = request.intentName,
@@ -100,34 +114,42 @@ class SkillSandbox(
                 provenance = DataProvenance.TRUSTED_APP_DATA
             )
 
-            // 3. PolicyEngine evaluation
-            val decision = PolicyEngine.evaluateDecision(
-                intent = request.intentName,
-                entities = request.parameters,
-                provenance = DataProvenance.TRUSTED_APP_DATA
-            )
-            val risk = PolicyEngine.determineRisk(
-                intent = request.intentName,
-                entities = request.parameters,
-                provenance = DataProvenance.TRUSTED_APP_DATA
-            )
+            // 4. PolicyEngine pre-flight evaluation and decision recording
+            val policyResult = policyEngine.evaluate(command)
 
-            when (decision) {
-                PolicyDecision.REJECT -> {
-                    audit("SKILL_ACTION_REJECTED", RiskLevel.HIGH,
-                        "Skill '${manifest.skillId}' rejected: forbidden intent '${request.intentName}'")
+            return@withContext when (policyResult) {
+                is CommandResult.Rejected -> {
+                    audit(
+                        eventType = "SKILL_ACTION_REJECTED",
+                        risk = RiskLevel.HIGH,
+                        summary = "Skill '${manifest.skillId}' rejected: forbidden intent '${request.intentName}'"
+                    )
                     SandboxResult.Denied("Action '${request.intentName}' is forbidden by the AgentDesk policy engine")
                 }
-                PolicyDecision.CONFIRM -> {
-                    audit("SKILL_ACTION_NEEDS_CONFIRMATION", risk,
-                        "Skill '${manifest.skillId}' proposed '${request.intentName}' — awaiting user confirmation")
+                is CommandResult.NeedsConfirmation -> {
+                    audit(
+                        eventType = "SKILL_ACTION_NEEDS_CONFIRMATION",
+                        risk = policyResult.command.riskLevel,
+                        summary = "Skill '${manifest.skillId}' proposed '${request.intentName}' — awaiting user confirmation"
+                    )
                     val prompt = buildConfirmationPrompt(request)
                     SandboxResult.NeedsConfirmation(prompt, request.intentName)
                 }
-                PolicyDecision.ALLOW -> {
-                    audit("SKILL_ACTION_APPROVED", risk,
-                        "Skill '${manifest.skillId}' proposed '${request.intentName}' — approved")
+                is CommandResult.Accepted -> {
+                    audit(
+                        eventType = "SKILL_ACTION_APPROVED",
+                        risk = policyResult.command.riskLevel,
+                        summary = "Skill '${manifest.skillId}' proposed '${request.intentName}' — approved"
+                    )
                     SandboxResult.Approved(request.intentName, request.parameters)
+                }
+                is CommandResult.Unknown -> {
+                    audit(
+                        eventType = "SKILL_ACTION_REJECTED",
+                        risk = RiskLevel.HIGH,
+                        summary = "Skill '${manifest.skillId}' unknown action: '${request.intentName}'"
+                    )
+                    SandboxResult.Denied("Unknown action '${request.intentName}'")
                 }
             }
         }
@@ -145,14 +167,20 @@ class SkillSandbox(
     suspend fun triggerAlert(title: String, message: String): Boolean =
         withContext(ioDispatcher) {
             if (SkillPermission.TRIGGER_ALERTS !in grantedPermissions) {
-                audit("SKILL_PERMISSION_DENIED", RiskLevel.HIGH,
-                    "Skill '${manifest.skillId}' lacks TRIGGER_ALERTS")
+                audit(
+                    eventType = "SKILL_PERMISSION_DENIED",
+                    risk = RiskLevel.HIGH,
+                    summary = "Skill '${manifest.skillId}' lacks TRIGGER_ALERTS"
+                )
                 return@withContext false
             }
             val safeTitle = title.take(128)
             val safeMessage = message.take(512)
-            audit("SKILL_ALERT_TRIGGERED", RiskLevel.LOW,
-                "Skill '${manifest.skillId}' alert: ${redactor.redact(safeTitle)}")
+            audit(
+                eventType = "SKILL_ALERT_TRIGGERED",
+                risk = RiskLevel.LOW,
+                summary = "Skill '${manifest.skillId}' alert: ${redactor.redact(safeTitle)}"
+            )
             // The alert is returned to callers/UI via audit events; no silent notification is fired.
             true
         }
@@ -169,12 +197,18 @@ class SkillSandbox(
     suspend fun readDocumentSummary(documentHint: String): String? =
         withContext(ioDispatcher) {
             if (SkillPermission.READ_DOCUMENTS !in grantedPermissions) {
-                audit("SKILL_PERMISSION_DENIED", RiskLevel.HIGH,
-                    "Skill '${manifest.skillId}' lacks READ_DOCUMENTS")
+                audit(
+                    eventType = "SKILL_PERMISSION_DENIED",
+                    risk = RiskLevel.HIGH,
+                    summary = "Skill '${manifest.skillId}' lacks READ_DOCUMENTS"
+                )
                 return@withContext null
             }
-            audit("SKILL_DOCUMENT_READ", RiskLevel.LOW,
-                "Skill '${manifest.skillId}' read document summary for hint '${redactor.redact(documentHint)}'")
+            audit(
+                eventType = "SKILL_DOCUMENT_READ",
+                risk = RiskLevel.LOW,
+                summary = "Skill '${manifest.skillId}' read document summary for hint '${redactor.redact(documentHint)}'"
+            )
             // Actual document retrieval is orchestrated by the knowledge layer, which applies
             // its own redaction before returning a summary string. Here we return a marker
             // so the calling orchestration layer knows to inject the real summary.
@@ -191,12 +225,18 @@ class SkillSandbox(
     suspend fun readHealthSummary(): String? =
         withContext(ioDispatcher) {
             if (SkillPermission.ACCESS_HEALTH !in grantedPermissions) {
-                audit("SKILL_PERMISSION_DENIED", RiskLevel.HIGH,
-                    "Skill '${manifest.skillId}' lacks ACCESS_HEALTH")
+                audit(
+                    eventType = "SKILL_PERMISSION_DENIED",
+                    risk = RiskLevel.HIGH,
+                    summary = "Skill '${manifest.skillId}' lacks ACCESS_HEALTH"
+                )
                 return@withContext null
             }
-            audit("SKILL_HEALTH_READ", RiskLevel.LOW,
-                "Skill '${manifest.skillId}' read device health summary")
+            audit(
+                eventType = "SKILL_HEALTH_READ",
+                risk = RiskLevel.LOW,
+                summary = "Skill '${manifest.skillId}' read device health summary"
+            )
             // The `:core:device` layer injects the real summary; this is the injection marker.
             "[[DEVICE_HEALTH_SUMMARY]]"
         }
@@ -212,7 +252,7 @@ class SkillSandbox(
                 actor = "SKILL:${manifest.skillId}",
                 targetType = "SKILL",
                 targetId = manifest.skillId,
-                summary = summary,
+                summary = redactor.redact(summary),
                 riskLevel = risk
             )
         )
