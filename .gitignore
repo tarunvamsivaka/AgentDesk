@@ -1,37 +1,78 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-*.apk
-*.aab
-*.keystore
+# Gradle build outputs and caches
+.gradle/
+**/.gradle/
+build/
 **/build/
-.idea/
-.vscode/
-Thumbs.db
-build_output*.txt
-test_output*.txt
 .kotlin/
+**/.kotlin/
+*.gradle-task-list.tmp
+
+# Android Studio & IntelliJ IDEA
+.idea/
+**/.idea/
+*.iml
+**/*.iml
+*.ipr
+*.iws
+out/
+captures/
+.navigation/
+
+# Visual Studio Code & Editors
+.vscode/
+**/.vscode/
+*.swp
+*~
+
+# Native build and external native builds
+.externalNativeBuild/
+**/.externalNativeBuild/
+.cxx/
+**/.cxx/
+
+# Local configuration and properties
+local.properties
+**/local.properties
+
+# Secrets, signing keys, and credentials
+*.keystore
+**/*.keystore
+*.jks
+**/*.jks
+keystore.properties
+**/keystore.properties
+signing.properties
+**/signing.properties
+.env
+.env.*
+
+# Binary artifacts and package outputs
+*.apk
+**/*.apk
+*.ap_
+**/*.ap_
+*.aab
+**/*.aab
+*.dex
+*.class
+SHA256SUMS.txt
+
+# AgentDesk Scratch and Isolation
+.agentdesk-tmp/
+**/.agentdesk-tmp/
 .agents/teamwork/
 .agents/skills/android-profiler/references/perfetto/bin/trace_processor
 
-# AgentDesk Scratch and Secret Isolation
-.agentdesk-tmp/
-*.jks
-keystore.properties
-.env
-.env.*
-SHA256SUMS.txt
+# Logs, crash dumps, and OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+build_output*.txt
+test_output*.txt
+*.log
+*.hprof
+hs_err_pid*
+replay_pid*
 
 
