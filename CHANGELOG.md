@@ -1,3 +1,26 @@
+## [1.4.0] - 2026-11-24
+
+### 🚀 Features & Enhancements
+
+- *(security)* Implement deterministic `commandHash` TOCTOU protection across `CommandGateway` and `ConfirmationRecordEntity`
+- *(security)* Enforce unified sequential HMAC-SHA256 audit chaining across `PolicyEngine`, `CommandGateway`, and `ChatViewModel`
+- *(security)* Implement bounded stream quarantine (`IngestSecurityValidator.MAX_INGEST_BYTES`) in `ShareReceiverActivity`
+- *(database)* Schema v14 with complete Room migration bridges `MIGRATION_8_14` through `MIGRATION_13_14`
+- *(architecture)* Clean decoupled Hilt DI injection in `CommandGateway` with `@VisibleForTesting` constructors
+
+### 🐛 Bug Fixes
+
+- *(ui)* Resolve Jetpack Compose nested scroll measurement crash by applying bounded height to `AuditScreen` inside `SettingsScreen`
+- *(ui)* Replace per-row `SimpleDateFormat` with static immutable `DateTimeFormatter` in `AuditScreen`
+- *(agent)* Resolve intent regex shadowing by prioritizing `EMAIL_DRAFT`/`SMS_DRAFT` and anchoring `WEB_SEARCH` to allow `"open google maps"` to resolve cleanly to `APP_OPEN`
+- *(tools)* Fix `SET_ALARM` parameter extraction and add fallback parsing in `AlarmTimerTool`
+
+### 🧪 Testing & CI
+
+- *(testing)* 100% pass rate across 1,133 automated unit, integration, and stress tests (0 failures)
+- *(ci)* Enforce strict CI job dependency gating in `.github/workflows/ci.yml`
+- *(release)* Add base64 keystore decoding and `apksigner` verification in `.github/workflows/release.yml`
+
 ## [1.3.0] - 2026-11-14
 
 ### 🚀 Features
