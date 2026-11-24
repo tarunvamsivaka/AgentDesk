@@ -38,6 +38,9 @@ private class RedactedFakeCommandDao : CommandDao {
     }
     override suspend fun updateResult(id: Long, intentName: String, status: String, latencyMs: Long) {}
     override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+    override suspend fun deleteAll() {
+        inserted.clear()
+    }
 }
 
 private class RedactedFakeAuditDao : AuditDao {
@@ -58,6 +61,7 @@ private class RedactedFakePolicyDecisionDao : PolicyDecisionDao {
     override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
     override suspend fun deleteOlderThan(beforeMs: Long) {}
     override suspend fun count(): Int = 0
+    override suspend fun deleteAll() {}
 }
 
 private class RedactedFakeToolRunner : ToolRunner {

@@ -37,6 +37,14 @@ Establish minimum performance baselines for AgentDesk across device tiers before
 | `auditDao.insert()` | < 10 ms |
 | `ftsSearchDao.searchChunks()` (1,000 docs) | < 100 ms |
 
+### Knowledge Retrieval (Hybrid Search & Vector Scoring)
+
+| Scenario | Target (P95) | Fail Threshold |
+|----------|--------------|----------------|
+| Hybrid retrieval (2,000 stored chunks) | < 40 ms | > 100 ms |
+| Quantized vector re-ranking (200 candidates) | < 5 ms | > 15 ms |
+| Zero-lexical fallback quantized scan (2,000 chunks) | < 35 ms | > 75 ms |
+
 ### Memory
 
 | Scenario | Target Heap |
@@ -50,6 +58,7 @@ Establish minimum performance baselines for AgentDesk across device tiers before
 - **Cold start**: Android Studio Profiler → App Startup
 - **Command latency**: `System.currentTimeMillis()` timestamps in `CommandGateway`
 - **DB operations**: Room `RoomDatabase.QueryCallback` + Profiler
+- **Knowledge retrieval latency**: `System.nanoTime()` benchmark in `RetrievalBenchmarkTest` (`connectedAndroidTest`) measuring P95 across 100 queries
 - **Memory**: Android Profiler → Memory → Heap Dump
 
 ## Benchmark Protocol Steps
@@ -61,7 +70,8 @@ Establish minimum performance baselines for AgentDesk across device tiers before
 5. Run 20 commands in Chat screen
 6. Record memory heap after commands
 7. Record command processing latency for each intent type
-8. Compare against thresholds above — FAIL if any threshold exceeded
+8. Run `RetrievalBenchmarkTest` against 2,000 stored chunks and assert P95 retrieval latency < 40 ms
+9. Compare against thresholds above — FAIL if any threshold exceeded
 
 ## Reporting
 

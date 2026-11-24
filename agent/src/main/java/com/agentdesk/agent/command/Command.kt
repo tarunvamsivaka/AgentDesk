@@ -2,6 +2,7 @@ package com.agentdesk.agent.command
 
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.common.model.RiskLevel
+import java.security.MessageDigest
 
 /**
  * A parsed, validated command ready for execution.
@@ -16,6 +17,7 @@ import com.agentdesk.core.common.model.RiskLevel
  * @param requiresConfirmation Whether the user must confirm before execution.
  * @param taskId Optional parent TaskExecutionEntity ID for multi-step DAG workflows.
  * @param stepIndex Index of this step within the multi-step DAG workflow.
+ * @param commandHash Cryptographic SHA-256 digest of intent and sorted entities for TOCTOU integrity verification.
  */
 data class Command(
     val rawInput: String,
@@ -27,8 +29,20 @@ data class Command(
     val riskLevel: RiskLevel = RiskLevel.LOW,
     val requiresConfirmation: Boolean = false,
     val taskId: Long? = null,
-    val stepIndex: Int = 0
-)
+    val stepIndex: Int = 0,
+    val commandHash: String = computeCommandHash(intentName, entities)
+) {
+    companion object {
+        fun computeCommandHash(intentName: String, entities: Map<String, String>): String {
+            val serializedEntities = entities.entries
+                .sortedBy { it.key }
+                .joinToString("|") { "${it.key}=${it.value}" }
+            val payload = "$intentName|$serializedEntities"
+            val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+    }
+}
 
 /**
  * Result of processing a command through the gateway.

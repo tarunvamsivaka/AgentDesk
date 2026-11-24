@@ -45,7 +45,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.workmanager)
     implementation(libs.hilt.work)
-    ksp(libs.hilt.compiler)
+    ksp(libs.hilt.work.compiler)
     implementation(libs.sqlcipher)
     implementation(libs.sqlite)
     testImplementation(libs.junit)

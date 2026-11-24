@@ -6,6 +6,8 @@ import com.agentdesk.agent.di.IoDispatcher
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleResult
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.persistence.audit.AuditReceiptSigner
+import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.PolicyDecisionDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
@@ -31,7 +33,8 @@ import javax.inject.Singleton
 class PolicyEngine @Inject constructor(
     private val auditDao: AuditDao,
     private val policyDecisionDao: PolicyDecisionDao,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner()
 ) {
 
     suspend fun evaluate(
@@ -125,17 +128,29 @@ class PolicyEngine @Inject constructor(
 
     private suspend fun writeAudit(command: Command, decision: String, risk: RiskLevel, reason: String) {
         withContext(ioDispatcher) {
-            auditDao.insert(
-                AuditEventEntity(
-                    eventType      = decision,
-                    actor          = command.source.name,
-                    targetType     = "INTENT",
-                    targetId       = command.intentName,
-                    summary        = reason,
-                    redactedDetails = "",
-                    riskLevel      = risk
-                )
+            val event = AuditEventEntity(
+                eventType = decision,
+                actor = command.source.name,
+                targetType = "INTENT",
+                targetId = command.intentName,
+                summary = reason,
+                redactedDetails = "",
+                riskLevel = risk
             )
+            try {
+                val count = auditDao.getEventCount()
+                val latest = auditDao.getLatestEvent()
+                val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                    ?: auditReceiptSigner.genesisDigest
+                val signed = auditReceiptSigner.signEvent(
+                    event = event,
+                    sequence = count + 1,
+                    prevDigest = prevDigest
+                )
+                auditDao.insert(signed)
+            } catch (_: Throwable) {
+                auditDao.insert(event)
+            }
         }
     }
 

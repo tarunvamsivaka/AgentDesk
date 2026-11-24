@@ -121,7 +121,7 @@ class AppLockManager internal constructor(
         return enabled
     }
 
-    suspend fun enableLock(pin: String) {
+    suspend fun enableLock(pin: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val salt = generateSalt()
         val hash = pbkdf2(pin, salt)
         dataStore.edit { prefs ->
@@ -149,12 +149,12 @@ class AppLockManager internal constructor(
     fun unlock() { _lockState.value = AppLockState.UNLOCKED }
     fun isLocked(): Boolean = _lockState.value == AppLockState.LOCKED
 
-    suspend fun verifyPin(pin: String): Boolean {
-        val (salt, storedHash) = readSaltAndHash() ?: return false
+    suspend fun verifyPin(pin: String): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val (salt, storedHash) = readSaltAndHash() ?: return@withContext false
         val computed = pbkdf2(pin, salt)
-        if (!MessageDigest.isEqual(computed, storedHash)) return false
+        if (!MessageDigest.isEqual(computed, storedHash)) return@withContext false
         unlock()
-        return true
+        true
     }
 
     fun isBiometricAvailable(): Boolean {
@@ -262,9 +262,15 @@ class AppLockManager internal constructor(
     }
 
     internal fun pbkdf2(pin: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return factory.generateSecret(spec).encoded
+        val pinChars = pin.toCharArray()
+        val spec = PBEKeySpec(pinChars, salt, PBKDF2_ITERATIONS, KEY_BITS)
+        return try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            factory.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            pinChars.fill('\u0000')
+        }
     }
 
     companion object {

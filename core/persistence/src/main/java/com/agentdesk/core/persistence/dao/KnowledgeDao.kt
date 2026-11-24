@@ -70,8 +70,8 @@ interface KnowledgeDao {
     @Query("SELECT * FROM text_chunk WHERE id IN (:chunkIds)")
     suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity>
 
-    @Query("SELECT * FROM text_chunk WHERE quantized_embedding IS NOT NULL")
-    suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity>
+    @Query("SELECT * FROM text_chunk WHERE quantized_embedding IS NOT NULL LIMIT :limit")
+    suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int = FALLBACK_SCAN_LIMIT): List<TextChunkEntity>
 
 
     // ─── Share Bridge ──────────────────────────────────────────────────────────
@@ -110,4 +110,8 @@ interface KnowledgeDao {
                 "(expires_at IS NOT NULL AND expires_at < :nowMs) OR created_at < :cutoffMs"
     )
     suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long)
+
+    companion object {
+        const val FALLBACK_SCAN_LIMIT = 2000
+    }
 }

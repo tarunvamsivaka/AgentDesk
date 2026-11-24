@@ -52,6 +52,7 @@ class ChallengerM2StressTest {
         override suspend fun insert(record: CommandRecordEntity): Long = 1L
         override suspend fun updateResult(id: Long, intentName: String, status: String, latencyMs: Long) {}
         override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+        override suspend fun deleteAll() {}
     }
 
     private class ChallengerFakeAuditDao : AuditDao {
@@ -77,6 +78,7 @@ class ChallengerM2StressTest {
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun count(): Int = 0
+        override suspend fun deleteAll() {}
     }
 
     private class ChallengerFakeToolRunner : ToolRunner {
@@ -109,6 +111,7 @@ class ChallengerM2StressTest {
 
         override fun observeRecent(limit: Int): Flow<List<ConfirmationRecordEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
+        override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
 
         override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
             val index = records.indexOfFirst { it.id == id }
@@ -118,6 +121,10 @@ class ChallengerM2StressTest {
                     respondedAt = respondedAt
                 )
             }
+        }
+
+        override suspend fun deleteAll() {
+            records.clear()
         }
     }
 
@@ -189,6 +196,12 @@ class ChallengerM2StressTest {
 
         override suspend fun countMessages(threadId: Long): Int =
             messages.count { it.threadId == threadId }
+
+        override suspend fun deleteAll() {
+            threads.clear()
+            messages.clear()
+            messagesFlow.value = emptyList()
+        }
     }
 
     // ─── Environment Setup ────────────────────────────────────────────────────

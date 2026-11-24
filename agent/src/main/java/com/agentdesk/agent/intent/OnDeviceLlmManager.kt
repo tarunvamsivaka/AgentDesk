@@ -59,7 +59,7 @@ class CascadingOnDeviceLlmManager @Inject constructor(
     private val mlKitProvider: MlKitPromptApiProvider,
     private val onnxProvider: OnnxLocalSlmProvider,
     private val ruleFallback: DeterministicRuleFallback,
-    private val resourceGovernor: ResourceGovernor? = null,
+    private val resourceGovernor: ResourceGovernor,
     private val profiler: DeviceProfiler? = null
 ) : OnDeviceLlmManager {
 
@@ -97,7 +97,7 @@ class CascadingOnDeviceLlmManager @Inject constructor(
         }
 
         // Governor check: if thermal/battery/RAM constrained, skip heavy inference and use fallback
-        val canRunLlm = resourceGovernor == null || resourceGovernor.canRunLlm()
+        val canRunLlm = resourceGovernor.canRunLlm()
         if (!canRunLlm) {
             return ruleFallback.classifyIntent(normalized)
         }

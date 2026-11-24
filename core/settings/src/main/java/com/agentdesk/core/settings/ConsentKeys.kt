@@ -14,4 +14,6 @@ object ConsentKeys {
     const val NOTIFICATIONS = "consent.notifications"
     const val CALENDAR_ACCESS = "consent.calendar_access"
     const val CONTACTS_ACCESS = "consent.contacts_access"
+    const val PACKAGE_USAGE_STATS = "consent.package_usage_stats"
+    const val USAGE_STATS = PACKAGE_USAGE_STATS
 }

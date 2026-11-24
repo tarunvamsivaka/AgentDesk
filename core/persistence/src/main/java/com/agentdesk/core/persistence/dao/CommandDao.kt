@@ -24,4 +24,7 @@ interface CommandDao {
 
     @Query("DELETE FROM command_record WHERE issued_at < :beforeEpoch")
     suspend fun deleteOlderThan(beforeEpoch: Long)
+
+    @Query("DELETE FROM command_record")
+    suspend fun deleteAll()
 }

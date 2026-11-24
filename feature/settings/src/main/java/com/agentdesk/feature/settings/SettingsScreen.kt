@@ -332,7 +332,11 @@ fun SettingsScreen(
             }
         }
         if (auditExpanded) {
-            AuditScreen()
+            AuditScreen(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 450.dp)
+            )
         }
 
         // Delete all local data — destructive, confirmation REQUIRED

@@ -1,5 +1,6 @@
 package com.agentdesk.agent.command
 
+import androidx.annotation.VisibleForTesting
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
@@ -9,6 +10,7 @@ import com.agentdesk.core.common.model.StepStatus
 import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.common.tools.ToolRunner
+import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
@@ -23,6 +25,8 @@ import com.agentdesk.core.persistence.entity.TaskExecutionEntity
 import com.agentdesk.core.persistence.entity.TaskStepEntity
 import com.agentdesk.core.security.Redactor
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -47,17 +51,53 @@ class CommandGateway @Inject constructor(
     private val auditDao: AuditDao,
     private val redactor: Redactor,
     private val dispatcher: CoroutineDispatcher,
-    private val llmManager: com.agentdesk.agent.intent.OnDeviceLlmManager = com.agentdesk.agent.intent.DefaultOnDeviceLlmManager(),
-    private val resourceGovernor: ResourceGovernor? = null,
-    private val habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine? = null,
-    private val taskDao: TaskDao? = null,
-    private val confirmationDao: ConfirmationDao? = null,
-    private val auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner()
+    private val llmManager: com.agentdesk.agent.intent.OnDeviceLlmManager,
+    private val resourceGovernor: ResourceGovernor,
+    private val habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine,
+    private val taskDao: TaskDao,
+    private val confirmationDao: ConfirmationDao,
+    private val auditReceiptSigner: AuditReceiptSigner
 ) {
+
+    /**
+     * Test-only secondary constructor providing sensible mock/fake defaults for test scenarios.
+     */
+    @VisibleForTesting
+    constructor(
+        ruleEngine: RuleEngine,
+        policyEngine: PolicyEngine,
+        toolRunner: ToolRunner,
+        commandDao: CommandDao,
+        auditDao: AuditDao,
+        redactor: Redactor,
+        dispatcher: CoroutineDispatcher,
+        llmManager: com.agentdesk.agent.intent.OnDeviceLlmManager = com.agentdesk.agent.intent.DefaultOnDeviceLlmManager(),
+        resourceGovernor: ResourceGovernor? = null,
+        habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine? = null,
+        taskDao: TaskDao? = null,
+        confirmationDao: ConfirmationDao? = null,
+        auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner(),
+        _testMarker: Unit = Unit
+    ) : this(
+        ruleEngine = ruleEngine,
+        policyEngine = policyEngine,
+        toolRunner = toolRunner,
+        commandDao = commandDao,
+        auditDao = auditDao,
+        redactor = redactor,
+        dispatcher = dispatcher,
+        llmManager = llmManager,
+        resourceGovernor = resourceGovernor ?: ResourceGovernor(NoOpDeviceProfiler()),
+        habitPredictionEngine = habitPredictionEngine ?: FakeHabitPredictionEngine(),
+        taskDao = taskDao ?: NoOpTaskDao(),
+        confirmationDao = confirmationDao ?: NoOpConfirmationDao(),
+        auditReceiptSigner = auditReceiptSigner
+    )
 
     companion object {
         private const val CONFIDENCE_THRESHOLD = 0.5f
-        const val MAX_STEPS_PER_TASK = 5
+        const val MAX_CLAUSES = 5
+        const val MAX_STEPS_PER_TASK = MAX_CLAUSES
         const val STEP_TIMEOUT_MS = 15_000L
 
         /** CommandRecord status vocabulary. */
@@ -141,7 +181,20 @@ class CommandGateway @Inject constructor(
             }
             is CommandResult.NeedsConfirmation -> {
                 finish(commandId, resolution.intentName, STATUS_NEEDS_CONFIRMATION, startedAt)
-                CommandOutcome.NeedsUserConfirmation(policy.command, policy.prompt)
+                confirmationDao.insert(
+                    ConfirmationRecordEntity(
+                        taskId = commandId,
+                        promptShown = policy.prompt,
+                        userConfirmed = null,
+                        promptedAt = System.currentTimeMillis(),
+                        commandHash = policy.command.commandHash
+                    )
+                )
+                CommandOutcome.NeedsUserConfirmation(
+                    command = policy.command.copy(taskId = commandId),
+                    prompt = policy.prompt,
+                    taskId = commandId
+                )
             }
             is CommandResult.Accepted ->
                 executeCommand(policy.command, commandId, startedAt)
@@ -152,22 +205,28 @@ class CommandGateway @Inject constructor(
 
     /**
      * Executes a policy-approved command after the user confirms it.
-     * If the command is part of a multi-step task, resumes remaining DAG steps.
+     * Enforces TOCTOU integrity validation against the persisted confirmation record.
      */
     suspend fun executeConfirmed(
+        command: Command,
+        threadId: Long? = null
+    ): CommandOutcome = executeConfirmedCommand(command, threadId)
+
+    /**
+     * Executes a policy-approved command after the user confirms it.
+     * If the command is part of a multi-step task, resumes remaining DAG steps.
+     * Enforces TOCTOU integrity: computes the hash from the stored command and asserts it matches
+     * confirmationRecord.commandHash. If mismatched, rejects with CommandOutcome.SecurityViolation.
+     */
+    suspend fun executeConfirmedCommand(
         command: Command,
         threadId: Long? = null
     ): CommandOutcome = withContext(dispatcher) {
         val startedAt = System.currentTimeMillis()
 
-        // Case 1: Multi-step task continuation
-        if (command.taskId != null && taskDao != null) {
-            return@withContext resumeMultiStepTaskAfterConfirmation(command, startedAt, threadId)
-        }
-
-        // Case 2: Standard single-command confirmation
+        // 0. Policy Engine gate (PolicyEngine always wins)
         // Evaluate PolicyEngine: forbidden or rejected intents strictly throw SecurityException
-        val policy = policyEngine.evaluate(command)
+        val policy = policyEngine.evaluate(command, command.taskId ?: 0L)
         if (policy is CommandResult.Rejected || command.intentName in PolicyEngine.FORBIDDEN_INTENTS || command.intentName.isBlank()) {
             val reason = if (policy is CommandResult.Rejected) {
                 policy.reason
@@ -175,6 +234,22 @@ class CommandGateway @Inject constructor(
                 "Intent name cannot be blank"
             } else {
                 "Forbidden intent: ${command.intentName}"
+            }
+
+            command.taskId?.let { taskId ->
+                val allSteps = taskDao.stepsForTask(taskId)
+                val currentStep = allSteps.getOrNull(command.stepIndex)
+                currentStep?.let {
+                    taskDao.updateStep(
+                        it.copy(
+                            status = StepStatus.FAILED,
+                            outputSummary = reason,
+                            completedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+                markRemainingStepsSkipped(taskId, command.stepIndex + 1)
+                updateTaskStatus(taskId, TaskStatus.FAILED, reason)
             }
 
             insertAuditEvent(
@@ -191,6 +266,52 @@ class CommandGateway @Inject constructor(
             throw SecurityException(reason)
         }
 
+        // 1. TOCTOU Guard: Cryptographic integrity verification against confirmation record
+        val taskId = command.taskId
+        if (taskId != null) {
+            val confirmationRecord = confirmationDao.getForTask(taskId)
+            if (confirmationRecord != null && confirmationRecord.commandHash != null) {
+                val computedHash = Command.computeCommandHash(command.intentName, command.entities)
+                if (computedHash != confirmationRecord.commandHash) {
+                    val reason = "TOCTOU security violation: Command hash mismatch. Expected ${confirmationRecord.commandHash}, got $computedHash"
+
+                    val allSteps = taskDao.stepsForTask(taskId)
+                    val currentStep = allSteps.getOrNull(command.stepIndex)
+                    currentStep?.let {
+                        taskDao.updateStep(
+                            it.copy(
+                                status = StepStatus.FAILED,
+                                outputSummary = reason,
+                                completedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    markRemainingStepsSkipped(taskId, command.stepIndex + 1)
+                    updateTaskStatus(taskId, TaskStatus.FAILED, reason)
+
+                    insertAuditEvent(
+                        AuditEventEntity(
+                            eventType = "SECURITY_VIOLATION",
+                            actor = command.source.name,
+                            targetType = "COMMAND",
+                            targetId = command.intentName,
+                            summary = reason,
+                            riskLevel = RiskLevel.CRITICAL
+                        )
+                    )
+
+                    return@withContext CommandOutcome.SecurityViolation(reason)
+                }
+            }
+        }
+
+        // Case 1: Multi-step task continuation
+        val isMultiStep = command.taskId != null && taskDao.stepsForTask(command.taskId).isNotEmpty()
+        if (isMultiStep) {
+            return@withContext resumeMultiStepTaskAfterConfirmation(command, startedAt, threadId)
+        }
+
+        // Case 2: Standard single-command confirmation
         val commandId = commandDao.insert(
             CommandRecordEntity(
                 rawInput = redactor.redact(command.rawInput),
@@ -208,7 +329,6 @@ class CommandGateway @Inject constructor(
      * Cancels an incomplete or awaiting task DAG and records an audit event.
      */
     suspend fun cancelTask(taskId: Long, reason: String = "User cancelled"): Boolean = withContext(dispatcher) {
-        if (taskDao == null) return@withContext false
         val task = taskDao.findById(taskId) ?: return@withContext false
 
         val steps = taskDao.stepsForTask(taskId)
@@ -236,28 +356,36 @@ class CommandGateway @Inject constructor(
      * Process-death recovery: returns all paused or incomplete tasks.
      */
     suspend fun getPausedTasks(): List<TaskExecutionEntity> = withContext(dispatcher) {
-        taskDao?.getIncompleteTasks() ?: emptyList()
+        taskDao.getIncompleteTasks()
     }
 
     // ---------------------------------------------------------------------------
     // Multi-Step Task DAG Implementation
     // ---------------------------------------------------------------------------
 
-    private fun decomposeIntoClauses(rawInput: String): List<String> {
+    private val SEARCH_PATTERN_PREFIX = Regex(
+        """(?i)^(?:(?:search\s+(?:the\s+)?(?:web|online|internet)(?:\s+for)?|google)|(?:search|find)\s+notes?(?:\s+for)?|(?:find|search|look\s+for|where\s+is))\b"""
+    )
+
+    @VisibleForTesting
+    internal fun decomposeIntoClauses(rawInput: String): List<String> {
         val splitRegex = Regex(
-            """(?i)(?:\s+(?:and\s+then|then|&\s+then)\s+|;\s*)(?=(?:set|create|add|send|call|dial|email|open|launch|note|search|find|turn|toggle|remind|schedule|draft)\b)"""
+            """(?i)(?:\s+(?:and\s+then|then|&\s+then|and|&)\s+|;\s*)(?=(?:set|create|add|send|call|dial|email|open|launch|note|search|find|turn|toggle|remind|schedule|draft|check)\b)"""
         )
 
-        // Track whether each character position is enclosed within single or double quotes
+        // Track whether each character position is enclosed within single/double or unicode curly quotes (P2-1)
         val inQuote = BooleanArray(rawInput.length)
         var inDouble = false
         var inSingle = false
         for (i in rawInput.indices) {
             val c = rawInput[i]
-            if (c == '"' && !inSingle) {
+            val isDoubleQuote = c == '"' || c == '\u201C' || c == '\u201D'
+            val isSingleQuote = c == '\'' || c == '\u2018' || c == '\u2019'
+            val isApostrophe = isSingleQuote && i > 0 && i < rawInput.length - 1 && rawInput[i - 1].isLetter() && rawInput[i + 1].isLetter()
+            if (isDoubleQuote && !inSingle) {
                 inDouble = !inDouble
                 inQuote[i] = true
-            } else if (c == '\'' && !inDouble) {
+            } else if (isSingleQuote && !inDouble && !isApostrophe) {
                 inSingle = !inSingle
                 inQuote[i] = true
             } else {
@@ -265,18 +393,39 @@ class CommandGateway @Inject constructor(
             }
         }
 
-        val splitMatches = splitRegex.findAll(rawInput).filter { match ->
-            val range = match.range
-            range.none { idx -> idx in inQuote.indices && inQuote[idx] }
-        }.toList()
+        val allMatches = splitRegex.findAll(rawInput).toList()
+        val validMatches = mutableListOf<MatchResult>()
+        var currentClauseStart = 0
 
-        if (splitMatches.isEmpty()) {
+        for (match in allMatches) {
+            val range = match.range
+            // Rule 1: Do not split inside quoted strings
+            val insideQuote = range.any { idx -> idx in inQuote.indices && inQuote[idx] }
+            if (insideQuote) {
+                continue
+            }
+
+            // Rule 2: Do not split on 'and' / '&' inside known search patterns
+            val delim = match.value.trim().lowercase()
+            val isAndOnly = delim == "and" || delim == "&"
+            if (isAndOnly) {
+                val prefix = rawInput.substring(currentClauseStart, range.first).trim()
+                if (SEARCH_PATTERN_PREFIX.containsMatchIn(prefix)) {
+                    continue
+                }
+            }
+
+            validMatches.add(match)
+            currentClauseStart = match.range.last + 1
+        }
+
+        if (validMatches.isEmpty()) {
             return listOf(rawInput.trim()).filter { it.isNotBlank() }
         }
 
         val clauses = mutableListOf<String>()
         var lastEnd = 0
-        for (match in splitMatches) {
+        for (match in validMatches) {
             val clause = rawInput.substring(lastEnd, match.range.first).trim()
             if (clause.isNotBlank()) {
                 clauses.add(clause)
@@ -288,7 +437,7 @@ class CommandGateway @Inject constructor(
             clauses.add(tail)
         }
 
-        return clauses.take(MAX_STEPS_PER_TASK)
+        return clauses.take(MAX_CLAUSES)
     }
 
     private data class ParsedClause(
@@ -319,14 +468,14 @@ class CommandGateway @Inject constructor(
         if (parsedSteps.size < 2) return null
 
         // Persist parent task execution
-        val taskId = taskDao?.insertTask(
+        val taskId = taskDao.insertTask(
             TaskExecutionEntity(
                 commandId = commandId,
                 intentName = "multi_step_workflow",
                 status = TaskStatus.RUNNING,
                 startedAt = startedAt
             )
-        ) ?: 0L
+        )
 
         // Persist child steps
         val stepEntitiesList = mutableListOf<TaskStepEntity>()
@@ -339,7 +488,7 @@ class CommandGateway @Inject constructor(
                 inputSummary = redactor.redact(parsed.clause),
                 startedAt = System.currentTimeMillis()
             )
-            val stepId = taskDao?.insertStep(stepEntity) ?: 0L
+            val stepId = taskDao.insertStep(stepEntity)
             stepEntitiesList.add(stepEntity.copy(id = stepId))
         }
 
@@ -377,7 +526,7 @@ class CommandGateway @Inject constructor(
             when (val policy = policyEngine.evaluate(stepCommand, commandId)) {
                 is CommandResult.Rejected -> {
                     stepRecord?.let {
-                        taskDao?.updateStep(it.copy(status = StepStatus.FAILED, outputSummary = policy.reason, completedAt = System.currentTimeMillis()))
+                        taskDao.updateStep(it.copy(status = StepStatus.FAILED, outputSummary = policy.reason, completedAt = System.currentTimeMillis()))
                     }
                     markRemainingStepsSkipped(taskId, idx + 1)
                     updateTaskStatus(taskId, TaskStatus.FAILED, policy.reason)
@@ -387,16 +536,17 @@ class CommandGateway @Inject constructor(
 
                 is CommandResult.NeedsConfirmation -> {
                     stepRecord?.let {
-                        taskDao?.updateStep(it.copy(status = StepStatus.AWAITING_CONFIRMATION))
+                        taskDao.updateStep(it.copy(status = StepStatus.AWAITING_CONFIRMATION))
                     }
                     updateTaskStatus(taskId, TaskStatus.PAUSED)
-                    if (confirmationDao != null && taskId > 0L) {
+                    if (taskId > 0L) {
                         confirmationDao.insert(
                             ConfirmationRecordEntity(
                                 taskId = taskId,
                                 promptShown = policy.prompt,
                                 userConfirmed = null,
-                                promptedAt = System.currentTimeMillis()
+                                promptedAt = System.currentTimeMillis(),
+                                commandHash = stepCommand.commandHash
                             )
                         )
                     }
@@ -411,7 +561,7 @@ class CommandGateway @Inject constructor(
 
                 is CommandResult.Accepted -> {
                     stepRecord?.let {
-                        taskDao?.updateStep(it.copy(status = StepStatus.RUNNING))
+                        taskDao.updateStep(it.copy(status = StepStatus.RUNNING))
                     }
                     val toolId = intentToToolId(parsed.intentName)
                     val result = withTimeoutOrNull(STEP_TIMEOUT_MS) {
@@ -431,7 +581,7 @@ class CommandGateway @Inject constructor(
 
                     if (!result.success) {
                         stepRecord?.let {
-                            taskDao?.updateStep(it.copy(status = StepStatus.FAILED, outputSummary = result.message, completedAt = System.currentTimeMillis()))
+                            taskDao.updateStep(it.copy(status = StepStatus.FAILED, outputSummary = result.message, completedAt = System.currentTimeMillis()))
                         }
                         markRemainingStepsSkipped(taskId, idx + 1)
                         updateTaskStatus(taskId, TaskStatus.FAILED, result.message)
@@ -440,7 +590,7 @@ class CommandGateway @Inject constructor(
                     }
 
                     stepRecord?.let {
-                        taskDao?.updateStep(it.copy(status = StepStatus.COMPLETED, outputSummary = result.message, completedAt = System.currentTimeMillis()))
+                        taskDao.updateStep(it.copy(status = StepStatus.COMPLETED, outputSummary = result.message, completedAt = System.currentTimeMillis()))
                     }
                     previousOutput = result.message
                     stepMessages.add(result.message)
@@ -468,7 +618,7 @@ class CommandGateway @Inject constructor(
         threadId: Long?
     ): CommandOutcome {
         val taskId = approvedCommand.taskId ?: return executeCommand(approvedCommand, 0L, startedAt)
-        val allSteps = taskDao?.stepsForTask(taskId) ?: emptyList()
+        val allSteps = taskDao.stepsForTask(taskId)
         val currentStep = allSteps.getOrNull(approvedCommand.stepIndex)
 
         // 0. Policy check on confirmed step before tool execution
@@ -483,7 +633,7 @@ class CommandGateway @Inject constructor(
             }
 
             currentStep?.let {
-                taskDao?.updateStep(
+                taskDao.updateStep(
                     it.copy(
                         status = StepStatus.FAILED,
                         outputSummary = reason,
@@ -526,7 +676,7 @@ class CommandGateway @Inject constructor(
         )
 
         currentStep?.let {
-            taskDao?.updateStep(
+            taskDao.updateStep(
                 it.copy(
                     status = if (result.success) StepStatus.COMPLETED else StepStatus.FAILED,
                     outputSummary = result.message,
@@ -573,7 +723,7 @@ class CommandGateway @Inject constructor(
 
             when (val policy = policyEngine.evaluate(stepCommand, taskId)) {
                 is CommandResult.Rejected -> {
-                    taskDao?.updateStep(step.copy(status = StepStatus.FAILED, outputSummary = policy.reason, completedAt = System.currentTimeMillis()))
+                    taskDao.updateStep(step.copy(status = StepStatus.FAILED, outputSummary = policy.reason, completedAt = System.currentTimeMillis()))
                     markRemainingStepsSkipped(taskId, idx + 1)
                     updateTaskStatus(taskId, TaskStatus.FAILED, policy.reason)
                     insertAuditEvent(
@@ -590,18 +740,17 @@ class CommandGateway @Inject constructor(
                 }
 
                 is CommandResult.NeedsConfirmation -> {
-                    taskDao?.updateStep(step.copy(status = StepStatus.AWAITING_CONFIRMATION))
+                    taskDao.updateStep(step.copy(status = StepStatus.AWAITING_CONFIRMATION))
                     updateTaskStatus(taskId, TaskStatus.PAUSED)
-                    if (confirmationDao != null) {
-                        confirmationDao.insert(
-                            ConfirmationRecordEntity(
-                                taskId = taskId,
-                                promptShown = policy.prompt,
-                                userConfirmed = null,
-                                promptedAt = System.currentTimeMillis()
-                            )
+                    confirmationDao.insert(
+                        ConfirmationRecordEntity(
+                            taskId = taskId,
+                            promptShown = policy.prompt,
+                            userConfirmed = null,
+                            promptedAt = System.currentTimeMillis(),
+                            commandHash = stepCommand.commandHash
                         )
-                    }
+                    )
                     return CommandOutcome.NeedsUserConfirmation(
                         command = stepCommand,
                         prompt = policy.prompt,
@@ -611,7 +760,7 @@ class CommandGateway @Inject constructor(
                 }
 
                 is CommandResult.Accepted -> {
-                    taskDao?.updateStep(step.copy(status = StepStatus.RUNNING))
+                    taskDao.updateStep(step.copy(status = StepStatus.RUNNING))
                     val stepToolId = intentToToolId(res.intentName)
                     val stepResult = withTimeoutOrNull(STEP_TIMEOUT_MS) {
                         toolRunner.execute(stepToolId, entities, taskId)
@@ -629,13 +778,13 @@ class CommandGateway @Inject constructor(
                     )
 
                     if (!stepResult.success) {
-                        taskDao?.updateStep(step.copy(status = StepStatus.FAILED, outputSummary = stepResult.message, completedAt = System.currentTimeMillis()))
+                        taskDao.updateStep(step.copy(status = StepStatus.FAILED, outputSummary = stepResult.message, completedAt = System.currentTimeMillis()))
                         markRemainingStepsSkipped(taskId, idx + 1)
                         updateTaskStatus(taskId, TaskStatus.FAILED, stepResult.message)
                         return CommandOutcome.Executed("Step ${idx + 1} failed: ${stepResult.message}", res.intentName)
                     }
 
-                    taskDao?.updateStep(step.copy(status = StepStatus.COMPLETED, outputSummary = stepResult.message, completedAt = System.currentTimeMillis()))
+                    taskDao.updateStep(step.copy(status = StepStatus.COMPLETED, outputSummary = stepResult.message, completedAt = System.currentTimeMillis()))
                     previousOutput = stepResult.message
                     stepMessages.add(stepResult.message)
                     stepResults.add(res.intentName to stepResult.message)
@@ -654,7 +803,7 @@ class CommandGateway @Inject constructor(
     }
 
     private suspend fun markRemainingStepsSkipped(taskId: Long, startIdx: Int) {
-        if (taskDao == null || taskId <= 0L) return
+        if (taskId <= 0L) return
         val steps = taskDao.stepsForTask(taskId)
         for (i in startIdx until steps.size) {
             val step = steps[i]
@@ -665,7 +814,7 @@ class CommandGateway @Inject constructor(
     }
 
     private suspend fun updateTaskStatus(taskId: Long, status: TaskStatus, errorMessage: String? = null) {
-        if (taskDao == null || taskId <= 0L) return
+        if (taskId <= 0L) return
         val task = taskDao.findById(taskId) ?: return
         taskDao.updateTask(
             task.copy(
@@ -696,13 +845,13 @@ class CommandGateway @Inject constructor(
         }
 
         // Habit prediction boost
-        val boosted = habitPredictionEngine?.boostIntentIfHabitual(normalized)
+        val boosted = habitPredictionEngine.boostIntentIfHabitual(normalized)
         if (boosted != null && boosted.confidence >= CONFIDENCE_THRESHOLD) {
             return IntentResolution(boosted.intentName, boosted.entities, boosted.confidence)
         }
 
         // Tier 1 & 2: On-device SLM
-        val throttled = thermalThrottled || (resourceGovernor != null && !resourceGovernor.canRunLlm())
+        val throttled = thermalThrottled || !resourceGovernor.canRunLlm()
         val slmResult = llmManager.classifyIntent(normalized, thermalThrottled = throttled)
 
         if (slmResult.intentName == "clarification") {
@@ -797,4 +946,56 @@ class CommandGateway @Inject constructor(
         Intents.DEVICE_HEALTH   -> "device_health"
         else                    -> intentName
     }
+}
+
+private class NoOpTaskDao : TaskDao {
+    override suspend fun findByCommandId(commandId: Long): TaskExecutionEntity? = null
+    override suspend fun findById(taskId: Long): TaskExecutionEntity? = null
+    override fun observeByStatus(status: TaskStatus): Flow<List<TaskExecutionEntity>> = emptyFlow()
+    override suspend fun getTasksByStatus(status: TaskStatus): List<TaskExecutionEntity> = emptyList()
+    override suspend fun getIncompleteTasks(): List<TaskExecutionEntity> = emptyList()
+    override suspend fun insertTask(task: TaskExecutionEntity): Long = 0L
+    override suspend fun updateTask(task: TaskExecutionEntity) {}
+    override suspend fun insertStep(step: TaskStepEntity): Long = 0L
+    override suspend fun updateStep(step: TaskStepEntity) {}
+    override suspend fun stepsForTask(taskId: Long): List<TaskStepEntity> = emptyList()
+    override suspend fun findStepById(stepId: Long): TaskStepEntity? = null
+    override suspend fun stepsForTaskWithStatus(taskId: Long, status: StepStatus): List<TaskStepEntity> = emptyList()
+    override suspend fun deleteAll() {}
+}
+
+private class NoOpConfirmationDao : ConfirmationDao {
+    override suspend fun insert(confirmation: ConfirmationRecordEntity): Long = 0L
+    override suspend fun getForTask(taskId: Long): ConfirmationRecordEntity? = null
+    override fun observeRecent(limit: Int): Flow<List<ConfirmationRecordEntity>> = emptyFlow()
+    override suspend fun deleteOlderThan(beforeMs: Long) {}
+    override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
+    override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {}
+    override suspend fun deleteAll() {}
+}
+
+private class FakeHabitPredictionEngine : com.agentdesk.agent.habit.HabitPredictionEngine(
+    object : com.agentdesk.core.persistence.dao.UserHabitDao {
+        override fun observeTopHabitsForHour(hourOfDay: Int, limit: Int) = kotlinx.coroutines.flow.emptyFlow<List<com.agentdesk.core.persistence.entity.UserHabitEntity>>()
+        override suspend fun getTopHabitsForHour(hourOfDay: Int, limit: Int) = emptyList<com.agentdesk.core.persistence.entity.UserHabitEntity>()
+        override suspend fun getHabit(packageName: String, hourOfDay: Int) = null
+        override suspend fun getHabitForIntent(intent: String, hourOfDay: Int) = null
+        override suspend fun insertOrUpdate(habit: com.agentdesk.core.persistence.entity.UserHabitEntity) = 0L
+        override suspend fun insertAll(habits: List<com.agentdesk.core.persistence.entity.UserHabitEntity>) {}
+        override suspend fun deleteAll() {}
+    },
+    hourProvider = { 12 }
+)
+
+private class NoOpDeviceProfiler : DeviceProfiler() {
+    override fun classifyTier(): com.agentdesk.core.common.model.DeviceTier = com.agentdesk.core.common.model.DeviceTier.FULL
+    override fun getTotalRamMb(): Long = 8192L
+    override fun getAvailableRamMb(): Long = 4096L
+    override fun getAvailableStorageMb(): Long = 10000L
+    override fun getTotalStorageMb(): Long = 64000L
+    override fun isLowMemory(): Boolean = false
+    override fun getThermalStatus(): Int = 0
+    override fun getBatteryPercent(): Int = 100
+    override fun isCharging(): Boolean = true
+    override fun isBatteryLow(): Boolean = false
 }

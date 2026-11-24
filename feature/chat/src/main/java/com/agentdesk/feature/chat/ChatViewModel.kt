@@ -5,7 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
+import com.agentdesk.agent.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.persistence.audit.AuditReceiptSigner
+import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
@@ -16,7 +19,6 @@ import com.agentdesk.core.persistence.entity.ConversationThreadEntity
 import com.agentdesk.core.security.Redactor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,30 +65,15 @@ data class PendingConfirmation(
 // ---------------------------------------------------------------------------
 
 @HiltViewModel
-class ChatViewModel(
+class ChatViewModel @Inject constructor(
     private val commandGateway: CommandGateway,
     private val confirmationDao: ConfirmationDao,
     private val conversationDao: ConversationDao,
     private val auditDao: AuditDao,
     private val redactor: Redactor,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner()
 ) : ViewModel() {
-
-    @Inject
-    constructor(
-        commandGateway: CommandGateway,
-        confirmationDao: ConfirmationDao,
-        conversationDao: ConversationDao,
-        auditDao: AuditDao,
-        redactor: Redactor
-    ) : this(
-        commandGateway = commandGateway,
-        confirmationDao = confirmationDao,
-        conversationDao = conversationDao,
-        auditDao = auditDao,
-        redactor = redactor,
-        ioDispatcher = Dispatchers.IO
-    )
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -162,8 +149,12 @@ class ChatViewModel(
             // Persist the user's approval (user_confirmed = true)
             confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
             val outcome = commandGateway.executeConfirmed(pending.command, threadId = threadId)
-            val message = (outcome as? CommandOutcome.Executed)?.message
-                ?: "Action could not be completed."
+            val message = when (outcome) {
+                is CommandOutcome.Executed -> outcome.message
+                is CommandOutcome.SecurityViolation -> "⚠️ Security violation: ${outcome.reason}"
+                is CommandOutcome.Rejected -> "🚫 ${outcome.reason}"
+                else -> "Action could not be completed."
+            }
 
             conversationDao.insertMessage(
                 ConversationMessageEntity(
@@ -190,17 +181,29 @@ class ChatViewModel(
                 if (taskId != null && taskId > 0L) {
                     commandGateway.cancelTask(taskId, "User dismissed confirmation")
                 }
-                // Mandatory audit logging for user dismissal
-                auditDao.insert(
-                    AuditEventEntity(
-                        eventType = "USER_CANCELLED",
-                        actor = "USER",
-                        targetType = "INTENT",
-                        targetId = it.command.intentName,
-                        summary = "User dismissed confirmation for ${it.command.intentName}",
-                        riskLevel = it.command.riskLevel
-                    )
+                // Mandatory audit logging for user dismissal with cryptographic chaining
+                val cancelEvent = AuditEventEntity(
+                    eventType = "USER_CANCELLED",
+                    actor = "USER",
+                    targetType = "INTENT",
+                    targetId = it.command.intentName,
+                    summary = "User dismissed confirmation for ${it.command.intentName}",
+                    riskLevel = it.command.riskLevel
                 )
+                try {
+                    val count = auditDao.getEventCount()
+                    val latest = auditDao.getLatestEvent()
+                    val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                        ?: auditReceiptSigner.genesisDigest
+                    val signedCancel = auditReceiptSigner.signEvent(
+                        event = cancelEvent,
+                        sequence = count + 1,
+                        prevDigest = prevDigest
+                    )
+                    auditDao.insert(signedCancel)
+                } catch (_: Throwable) {
+                    auditDao.insert(cancelEvent)
+                }
             }
             conversationDao.insertMessage(
                 ConversationMessageEntity(
@@ -272,6 +275,16 @@ class ChatViewModel(
                         threadId = threadId,
                         role = "assistant",
                         content = "🚫 ${outcome.reason}"
+                    )
+                )
+                conversationDao.touchThread(threadId)
+            }
+            is CommandOutcome.SecurityViolation -> {
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = "⚠️ Security violation: ${outcome.reason}"
                     )
                 )
                 conversationDao.touchThread(threadId)

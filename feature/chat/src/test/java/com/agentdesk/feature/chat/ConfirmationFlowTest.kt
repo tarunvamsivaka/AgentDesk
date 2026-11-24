@@ -53,6 +53,7 @@ class ConfirmationFlowTest {
         override suspend fun insert(record: CommandRecordEntity): Long = 1L
         override suspend fun updateResult(id: Long, intentName: String, status: String, latencyMs: Long) {}
         override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+        override suspend fun deleteAll() {}
     }
 
     private class FakeAuditDao : AuditDao {
@@ -78,6 +79,7 @@ class ConfirmationFlowTest {
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun count(): Int = 0
+        override suspend fun deleteAll() {}
     }
 
     private class FakeToolRunner : ToolRunner {
@@ -106,6 +108,12 @@ class ConfirmationFlowTest {
 
         override suspend fun deleteOlderThan(beforeMs: Long) {}
 
+        override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int {
+            val initial = records.size
+            records.removeAll { it.userConfirmed == null && it.promptedAt < cutoffMs }
+            return initial - records.size
+        }
+
         override suspend fun recordResponse(
             id: Long,
             confirmed: Boolean,
@@ -118,6 +126,10 @@ class ConfirmationFlowTest {
                     respondedAt = respondedAt
                 )
             }
+        }
+
+        override suspend fun deleteAll() {
+            records.clear()
         }
     }
 
@@ -186,6 +198,12 @@ class ConfirmationFlowTest {
 
         override suspend fun countMessages(threadId: Long): Int =
             messages.count { it.threadId == threadId }
+
+        override suspend fun deleteAll() {
+            threads.clear()
+            messages.clear()
+            messagesFlow.value = emptyList()
+        }
     }
 
     // ─── Harness ──────────────────────────────────────────────────────────────

@@ -43,7 +43,7 @@ object DatabaseMigrationHelper {
      * In production on Android, this is permanently false and native SQLCipher must fail closed without writing corrupt blobs.
      */
     @VisibleForTesting
-    var enableFallbackCipherForTesting: Boolean = true
+    var enableFallbackCipherForTesting: Boolean = false
 
     /**
      * Checks if the given file exists and begins with the canonical plaintext SQLite v3 header.

@@ -19,6 +19,12 @@ interface ConfirmationDao {
     @Query("DELETE FROM confirmation_record WHERE prompted_at < :beforeMs")
     suspend fun deleteOlderThan(beforeMs: Long)
 
+    @Query("DELETE FROM confirmation_record WHERE user_confirmed IS NULL AND prompted_at < :cutoffMs")
+    suspend fun deleteStalePendingBefore(cutoffMs: Long): Int
+
+    /** Alias for [deleteStalePendingBefore] satisfying S-05 specifications. */
+    suspend fun deletePendingConfirmationsOlderThan(cutoffMs: Long): Int = deleteStalePendingBefore(cutoffMs)
+
     @Query(
         "UPDATE confirmation_record SET user_confirmed = :confirmed, " +
         "responded_at = :respondedAt WHERE id = :id"
@@ -28,4 +34,7 @@ interface ConfirmationDao {
         confirmed: Boolean,
         respondedAt: Long = System.currentTimeMillis()
     )
+
+    @Query("DELETE FROM confirmation_record")
+    suspend fun deleteAll()
 }

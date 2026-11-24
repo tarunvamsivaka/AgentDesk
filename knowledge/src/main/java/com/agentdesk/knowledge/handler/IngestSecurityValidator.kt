@@ -19,14 +19,16 @@ object IngestSecurityValidator {
     const val MAX_INGEST_BYTES = 25L * 1024L * 1024L // 25 MB
     val DOCX_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
     val PDF_MAGIC = "%PDF-".toByteArray(StandardCharsets.US_ASCII)
+    val ELF_MAGIC = byteArrayOf(0x7F, 0x45, 0x4C, 0x46) // \x7fELF
 
     /**
      * Checks if a URI is safe to ingest.
-     * Rejects file:// URIs and any URI pointing to private app storage.
+     * Rejects file:// URIs, null bytes, and any URI pointing to private app storage.
      */
     fun isUriSafe(context: Context? = null, uri: Uri?): Boolean {
         if (uri == null) return false
         val uriStr = uri.toString()
+        if (uriStr.contains("\u0000") || uriStr.contains("%00")) return false
         val scheme = uri.scheme?.lowercase() ?: uriStr.substringBefore(":", "").lowercase()
         val path = uri.path.orEmpty().ifEmpty { uriStr.substringAfter("://", "") }
         return isUriSafeInternal(context, scheme, path)
@@ -36,10 +38,13 @@ object IngestSecurityValidator {
 
     fun isUriStringSafe(context: Context? = null, uriString: String?): Boolean {
         if (uriString.isNullOrBlank()) return false
+        if (uriString.contains("\u0000") || uriString.contains("%00")) return false
         val scheme = uriString.substringBefore(":", "").lowercase()
         val path = uriString.substringAfter("://", "")
         return isUriSafeInternal(context, scheme, path)
     }
+
+    fun isUriStringSafe(uriString: String?): Boolean = isUriStringSafe(null, uriString)
 
     private fun isUriSafeInternal(context: Context?, scheme: String, path: String): Boolean {
         // 1. Hard reject file:// schemes
@@ -47,30 +52,38 @@ object IngestSecurityValidator {
             return false
         }
 
-        // 2. Reject path traversal
-        if (path.contains("..")) {
+        // 2. Reject path traversal and null bytes
+        if (path.contains("..") || path.contains("\u0000") || path.contains("%00")) {
             return false
         }
 
         // 3. Reject access to app's private data directories
         val privateDataDir = context?.let { ctx ->
             try {
-                File(ctx.applicationInfo?.dataDir ?: "").canonicalPath
+                ctx.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }
+                    ?: ctx.filesDir?.parentFile?.path.orEmpty()
             } catch (_: Exception) {
-                ctx.filesDir?.parentFile?.canonicalPath.orEmpty()
+                ""
             }
-        }.orEmpty()
+        }.orEmpty().replace('\\', '/').trimEnd('/')
 
-        val lowerPath = path.lowercase()
+        val lowerPath = path.lowercase().replace('\\', '/')
         if (privateDataDir.isNotEmpty()) {
-            val lowerDataDir = privateDataDir.lowercase()
-            if (lowerPath.startsWith(lowerDataDir)) {
+            val lowerDataDir = privateDataDir.lowercase().trimEnd('/')
+            val cleanDataDir = if (lowerDataDir.length >= 2 && lowerDataDir[1] == ':') lowerDataDir.substring(2) else lowerDataDir
+            if (lowerPath.contains(cleanDataDir) || lowerPath.contains(lowerDataDir)) {
                 return false
             }
         }
 
-        if (lowerPath.contains("/databases") ||
+        if (lowerPath.contains("/data/data/") ||
+            lowerPath.contains("/data/user/") ||
+            lowerPath.contains("/databases") ||
+            lowerPath.startsWith("databases/") ||
+            lowerPath == "databases" ||
             lowerPath.contains("/shared_prefs") ||
+            lowerPath.startsWith("shared_prefs/") ||
+            lowerPath == "shared_prefs" ||
             lowerPath.contains("/app_webview") ||
             lowerPath.contains("/no_backup")
         ) {
@@ -133,10 +146,17 @@ object IngestSecurityValidator {
      */
     fun verifyMagicBytes(file: File, mimeType: String? = null): Boolean {
         if (!file.exists() || file.length() == 0L) return false
+        if (file.length() > MAX_INGEST_BYTES) return false
 
         val header = ByteArray(8)
         val readBytes = file.inputStream().use { it.read(header) }
         if (readBytes < 4) return false
+
+        // Reject binary executable blobs (e.g., ELF \x7fELF)
+        if (header[0] == ELF_MAGIC[0] && header[1] == ELF_MAGIC[1] &&
+            header[2] == ELF_MAGIC[2] && header[3] == ELF_MAGIC[3]) {
+            return false
+        }
 
         // Check DOCX magic (PK\x03\x04)
         if (header[0] == DOCX_MAGIC[0] && header[1] == DOCX_MAGIC[1] &&
@@ -152,6 +172,13 @@ object IngestSecurityValidator {
         // Check UTF-8 validity for text / markdown
         return isValidUtf8(file)
     }
+
+    /**
+     * Checks if a file size is within the allowed ingestion limit (up to 25 MB).
+     */
+    fun isFileSizeSafe(file: File): Boolean = file.exists() && file.length() in 1..MAX_INGEST_BYTES
+
+    fun isFileSizeSafe(byteCount: Long): Boolean = byteCount in 1..MAX_INGEST_BYTES
 
     private fun isValidUtf8(file: File): Boolean {
         return try {

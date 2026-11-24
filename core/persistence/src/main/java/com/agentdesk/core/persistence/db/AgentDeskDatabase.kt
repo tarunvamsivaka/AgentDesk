@@ -38,7 +38,7 @@ import com.agentdesk.core.persistence.entity.*
         NoteEntity::class,
         UserHabitEntity::class,
     ],
-    version = 7,
+    version = 14,
     exportSchema = true
 )
 @TypeConverters(AppConverters::class)
@@ -58,7 +58,7 @@ abstract class AgentDeskDatabase : RoomDatabase() {
     abstract fun userHabitDao(): UserHabitDao
 
     /**
-     * Atomically clears all local user data across knowledge, notes, and audit tables.
+     * Atomically clears all local user data across all 15 tables in a single transaction.
      */
     open suspend fun clearAllUserData() {
         withTransaction {
@@ -68,6 +68,15 @@ abstract class AgentDeskDatabase : RoomDatabase() {
             knowledgeDao().deleteAllSharedItems()
             noteDao().deleteAll()
             auditDao().deleteAll()
+            conversationDao().deleteAll()
+            commandDao().deleteAll()
+            userHabitDao().deleteAll()
+            confirmationDao().deleteAll()
+            consentDao().deleteAll()
+            permissionDao().deleteAll()
+            deviceDao().deleteAll()
+            policyDecisionDao().deleteAll()
+            taskDao().deleteAll()
         }
     }
 }

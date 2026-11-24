@@ -31,6 +31,7 @@ class AuditViewModelTest {
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = flowOf(rejectedList)
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun count(): Int = rejectedList.size
+        override suspend fun deleteAll() {}
     }
 
     @Test

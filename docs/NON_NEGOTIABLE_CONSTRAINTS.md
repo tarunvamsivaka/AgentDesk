@@ -27,6 +27,13 @@ The following intent identifiers are permanently blocked in `PolicyEngine.kt`:
 4. **No data in network logs.** `Redactor` must be used before logging any user data.
 5. **Confirmation before communication.** All `MEDIUM`-risk intents (SMS draft, dialer) open system UI. The user controls the final action.
 6. **No Accessibility in MVP.** The `ACCESS_ACCESSIBILITY_SERVICES` permission is not declared and must not be added without explicit approval.
+7. **24-Hour TTL for Pending HITL Confirmations.** Unconfirmed pending confirmation prompts (`ConfirmationRecordEntity` with `user_confirmed IS NULL`) expire after 24 hours (86,400,000 ms) and are automatically pruned by `RetentionCleanupWorker` via `ConfirmationDao.deleteStalePendingBefore()` (`deletePendingConfirmationsOlderThan`). Stale pending requests cannot be answered or executed indefinitely. Answered confirmations are retained for audit purposes.
+
+## Human-in-the-Loop (HITL) Confirmation 24-Hour TTL Policy
+
+To prevent stale, obsolete, or forgotten high-risk action prompts from lingering indefinitely and being inadvertently confirmed hours or days later:
+- **Pending Confirmation Expiration**: Any confirmation record where `user_confirmed IS NULL` and `prompted_at < (now - 24 hours)` is considered stale and automatically deleted during daily maintenance by `RetentionCleanupWorker`.
+- **Preservation of Answered Audits**: Confirmations with explicit user decisions (`user_confirmed = true` or `user_confirmed = false`) are preserved within the standard 30-day retention window for auditing and provenance.
 
 ## Consequences of Violation
 

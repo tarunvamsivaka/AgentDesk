@@ -36,6 +36,7 @@ class SqlCipherEncryptionE2ETest {
     @Before
     fun setUp() {
         DefaultDatabasePassphraseProvider.resetFallbackKeyForTesting()
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = true
         tempDir = Files.createTempDirectory("agentdesk_sqlcipher_test").toFile()
         provider = DefaultDatabasePassphraseProvider(tempDir)
     }
@@ -43,6 +44,7 @@ class SqlCipherEncryptionE2ETest {
     @After
     fun tearDown() {
         DefaultDatabasePassphraseProvider.resetFallbackKeyForTesting()
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = false
         tempDir.deleteRecursively()
     }
 

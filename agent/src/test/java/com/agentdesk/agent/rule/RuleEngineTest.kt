@@ -265,4 +265,105 @@ class RuleEngineTest {
         engine.removeCustomRule("test-rule-1")
         assertEquals(0, engine.getCustomRules().size)
     }
+
+    // ─── Long Note Body Extraction (Q-02) ────────────────────────────────────
+
+    @Test
+    fun `long note body extraction - NOTE_CREATE preserves body beyond 1000 chars`() {
+        val longBody = "A".repeat(1500)
+        val result = engine.evaluate("note down $longBody")
+        assertNotNull(result)
+        assertEquals(Intents.NOTE_CREATE, result!!.intentName)
+        assertEquals(longBody, result.entities["text"])
+        assertEquals(1500, result.entities["text"]?.length)
+    }
+
+    @Test
+    fun `long note body extraction - NOTE_APPEND preserves body beyond 1000 chars`() {
+        val longBody = "B".repeat(1600)
+        val result = engine.evaluate("append to note $longBody")
+        assertNotNull(result)
+        assertEquals(Intents.NOTE_APPEND, result!!.intentName)
+        assertEquals(longBody, result.entities["text"])
+        assertEquals(1600, result.entities["text"]?.length)
+    }
+
+    @Test
+    fun `long note body extraction - multi-line note preserves entire content`() {
+        val multiline = "Line 1: important item\nLine 2: secondary detail\n" + "Extra detail line. ".repeat(100)
+        val result = engine.evaluate("create a note $multiline")
+        assertNotNull(result)
+        assertEquals(Intents.NOTE_CREATE, result!!.intentName)
+        assertEquals(multiline.trim(), result.entities["text"])
+    }
+
+    // ─── Rule Order Shadowing Tests (Q-01) ───────────────────────────────────
+
+    @Test
+    fun `rule order shadowing - DIAL_NUMBER precedes LIBRARY_SEARCH for contact phone queries`() {
+        val resultPhone = engine.evaluate("find phone for Alice")
+        assertNotNull(resultPhone)
+        assertEquals(Intents.DIAL_NUMBER, resultPhone!!.intentName)
+        assertEquals("Alice", resultPhone.entities["contact"])
+
+        val resultNumber = engine.evaluate("find John's number")
+        assertNotNull(resultNumber)
+        assertEquals(Intents.DIAL_NUMBER, resultNumber!!.intentName)
+        assertEquals("John", resultNumber.entities["contact"])
+    }
+
+    @Test
+    fun `rule order shadowing - LIBRARY_SEARCH excludes phone and contact queries`() {
+        val doc1 = engine.evaluate("find tax return 2025")
+        assertNotNull(doc1)
+        assertEquals(Intents.LIBRARY_SEARCH, doc1!!.intentName)
+        assertEquals("tax return 2025", doc1.entities["query"])
+
+        val doc2 = engine.evaluate("find passport photo")
+        assertNotNull(doc2)
+        assertEquals(Intents.LIBRARY_SEARCH, doc2!!.intentName)
+        assertEquals("passport photo", doc2.entities["query"])
+
+        val res1 = engine.evaluate("find phone for Alice")
+        assertNotEquals(Intents.LIBRARY_SEARCH, res1?.intentName)
+
+        val res2 = engine.evaluate("find John's number")
+        assertNotEquals(Intents.LIBRARY_SEARCH, res2?.intentName)
+    }
+}
+
+class RuleOrderShadowingTest {
+    private val engine = RuleEngine()
+
+    @Test
+    fun `dial number precedes library search for contact queries`() {
+        val res1 = engine.evaluate("find phone for Alice")
+        assertNotNull(res1)
+        assertEquals(Intents.DIAL_NUMBER, res1!!.intentName)
+        assertEquals("Alice", res1.entities["contact"])
+
+        val res2 = engine.evaluate("find John's number")
+        assertNotNull(res2)
+        assertEquals(Intents.DIAL_NUMBER, res2!!.intentName)
+        assertEquals("John", res2.entities["contact"])
+
+        val res3 = engine.evaluate("call Alice")
+        assertNotNull(res3)
+        assertEquals(Intents.DIAL_NUMBER, res3!!.intentName)
+        assertEquals("Alice", res3.entities["contact"])
+    }
+
+    @Test
+    fun `library search excludes phone and contact phrasing`() {
+        val doc = engine.evaluate("find annual financial report")
+        assertNotNull(doc)
+        assertEquals(Intents.LIBRARY_SEARCH, doc!!.intentName)
+        assertEquals("annual financial report", doc.entities["query"])
+
+        val phone = engine.evaluate("find phone for Alice")
+        assertNotEquals(Intents.LIBRARY_SEARCH, phone?.intentName)
+
+        val number = engine.evaluate("find John's number")
+        assertNotEquals(Intents.LIBRARY_SEARCH, number?.intentName)
+    }
 }

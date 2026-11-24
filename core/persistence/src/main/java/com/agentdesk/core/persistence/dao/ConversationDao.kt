@@ -49,4 +49,7 @@ interface ConversationDao {
 
     @Query("SELECT COUNT(*) FROM conversation_message WHERE thread_id = :threadId")
     suspend fun countMessages(threadId: Long): Int
+
+    @Query("DELETE FROM conversation_thread")
+    suspend fun deleteAll()
 }

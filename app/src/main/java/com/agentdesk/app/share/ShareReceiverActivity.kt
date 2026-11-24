@@ -63,14 +63,24 @@ class ShareReceiverActivity : FragmentActivity() {
                             try {
                                 val quarantineDir = File(cacheDir, "quarantine").apply { mkdirs() }
                                 val tempFile = File(quarantineDir, "share_${System.currentTimeMillis()}.bin")
+                                val maxBytes = IngestSecurityValidator.MAX_INGEST_BYTES
+                                var totalBytes = 0L
+                                val buffer = ByteArray(8192)
                                 contentResolver.openInputStream(streamUri)?.use { input ->
                                     tempFile.outputStream().use { output ->
-                                        input.copyTo(output)
+                                        var read: Int
+                                        while (input.read(buffer).also { read = it } >= 0) {
+                                            totalBytes += read
+                                            if (totalBytes > maxBytes) {
+                                                throw SecurityException("Shared stream exceeds 25MB cap")
+                                            }
+                                            output.write(buffer, 0, read)
+                                        }
                                     }
                                 }
                                 safeIntent.putExtra("EXTRA_QUARANTINE_PATH", tempFile.absolutePath)
                             } catch (_: Exception) {
-                                // Fallback to direct stream uri if temp copy fails
+                                // Fallback or reject if oversized/unreadable
                             }
                         }
                         sharedItemHandler.handle(safeIntent)

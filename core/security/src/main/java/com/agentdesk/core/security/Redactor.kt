@@ -76,7 +76,14 @@ class Redactor @Inject constructor() {
             result = EMAIL_PATTERN.replace(result, "[EMAIL]")
         }
         if (hasDigit) {
-            result = PHONE_PATTERN.replace(result, "[PHONE]")
+            result = PHONE_PATTERN.replace(result) { match ->
+                val digitCount = match.value.count { it.isDigit() }
+                if (digitCount in 10..15) {
+                    "[PHONE]"
+                } else {
+                    match.value
+                }
+            }
         }
         return result
     }
@@ -87,10 +94,10 @@ class Redactor @Inject constructor() {
     fun redactForLog(input: String): String = "<redacted:${input.length}chars>"
 
     companion object {
-        private val PHONE_PATTERN = Regex("""(\+?\d[\d\s\-\.]{8,14}\d)""")
+        private val PHONE_PATTERN = Regex("""(?<!\w)(?:(?:\+\s?)?\(?\d[\d\s\-().]{8,22}\d)(?!\w)""")
         private val EMAIL_PATTERN = Regex("""[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}""")
         private val URL_WITH_CREDS = Regex("""https?://[^@\s]+:[^@\s]+@[^\s]+""")
-        private val CARD_PATTERN = Regex("""\b(?:\d[ -]?){13,19}\b""")
+        private val CARD_PATTERN = Regex("""(?<!\+)(?<!\+\s)\b(?:\d[ -]?){13,19}\b""")
         private val TOKEN_PATTERN = Regex("""(?i)(token|secret|key|password|bearer|api_key)\s*[:=]\s*\S+""")
     }
 }

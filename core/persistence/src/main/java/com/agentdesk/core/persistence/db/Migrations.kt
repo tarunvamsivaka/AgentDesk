@@ -74,12 +74,61 @@ object Migrations {
         }
     }
 
+    val MIGRATION_7_14 = object : Migration(7, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_8_14 = object : Migration(8, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_9_14 = object : Migration(9, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_10_14 = object : Migration(10, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_11_14 = object : Migration(11, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_12_14 = object : Migration(12, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
         MIGRATION_3_4,
         MIGRATION_4_5,
         MIGRATION_5_6,
-        MIGRATION_6_7
+        MIGRATION_6_7,
+        MIGRATION_7_14,
+        MIGRATION_8_14,
+        MIGRATION_9_14,
+        MIGRATION_10_14,
+        MIGRATION_11_14,
+        MIGRATION_12_14,
+        MIGRATION_13_14
     )
 }

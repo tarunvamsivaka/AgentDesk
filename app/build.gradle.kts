@@ -8,6 +8,9 @@ plugins {
 
 android {
     namespace = "com.agentdesk.app"
+    // Architecture decision: compileSdk is intentionally set to 36 (one ahead of targetSdk = 35)
+    // to allow compilation against Android 16 preview / early-access APIs while targetSdk = 35
+    // strictly preserves Android 15 runtime behavior, permissions, and sandbox guarantees.
     compileSdk = 36
 
     defaultConfig {

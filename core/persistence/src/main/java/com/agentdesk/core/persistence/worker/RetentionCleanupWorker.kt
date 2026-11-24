@@ -21,10 +21,11 @@ import java.util.concurrent.TimeUnit
  * 1. Prune AuditEventEntity records older than 30 days.
  * 2. Prune PolicyDecisionEntity records older than 30 days.
  * 3. Prune ConfirmationRecord records older than 30 days.
- * 4. Prune SharedItemEntity records older than 7 days.
- * 5. Prune ExtractedEntityEntity rows where expires_at < now OR created_at
+ * 4. Prune unconfirmed pending ConfirmationRecord records older than 24 hours (24h TTL).
+ * 5. Prune SharedItemEntity records older than 7 days.
+ * 6. Prune ExtractedEntityEntity rows where expires_at < now OR created_at
  *    is older than 7 days.
- * 6. Log current FTS index chunk count (index budget summary).
+ * 7. Log current FTS index chunk count (index budget summary).
  *
  * Privacy: no data leaves the device during cleanup.
  */
@@ -46,10 +47,12 @@ class RetentionCleanupWorker @AssistedInject constructor(
             val now = System.currentTimeMillis()
             val thirtyDaysAgoMs = now - RETENTION_MS
             val sevenDaysAgoMs = now - SHORT_RETENTION_MS
+            val twentyFourHoursAgoMs = now - PENDING_CONFIRMATION_TTL_MS
             agentDeskDatabase.withTransaction {
                 auditDao.deleteOlderThan(thirtyDaysAgoMs)
                 policyDecisionDao.deleteOlderThan(thirtyDaysAgoMs)
                 confirmationDao.deleteOlderThan(thirtyDaysAgoMs)
+                confirmationDao.deleteStalePendingBefore(twentyFourHoursAgoMs)
                 conversationDao.deleteArchivedOlderThan(thirtyDaysAgoMs)
                 knowledgeDao.deleteSharedItemsOlderThan(sevenDaysAgoMs)
                 knowledgeDao.deleteExpiredEntities(nowMs = now, cutoffMs = sevenDaysAgoMs)
@@ -68,6 +71,7 @@ class RetentionCleanupWorker @AssistedInject constructor(
         const val WORK_NAME = "agentdesk_retention_cleanup"
         private const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000L
         private const val SHORT_RETENTION_MS = 7L * 24 * 60 * 60 * 1000L
+        const val PENDING_CONFIRMATION_TTL_MS = 24L * 60 * 60 * 1000L // 86_400_000L (24 hours)
         private const val MAX_RETRIES = 3
 
         fun buildPeriodicRequest(): PeriodicWorkRequest =

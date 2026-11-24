@@ -7,4 +7,12 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
+    id("org.jlleitschuh.gradle.ktlint") version "12.1.1"
+    id("org.cyclonedx.bom") version "1.10.0"
+    id("org.owasp.dependencycheck") version "10.0.4" apply false
+}
+
+ktlint {
+    android.set(true)
+    ignoreFailures.set(false)
 }

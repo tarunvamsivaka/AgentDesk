@@ -1,0 +1,80 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate configuration for AgentDesk Android repository with Gradle version catalog support.",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "before 5am on the first day of the month"
+  ],
+  "dependencyDashboard": true,
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "rebaseWhen": "behind-base-branch",
+  "labels": [
+    "dependencies",
+    "android"
+  ],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": [
+      "at any time"
+    ],
+    "labels": [
+      "security",
+      "dependencies"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Security update grouping: prioritize security vulnerabilities immediately outside monthly schedule",
+      "matchUpdateTypes": [
+        "security"
+      ],
+      "groupName": "Security Updates",
+      "schedule": [
+        "at any time"
+      ],
+      "labels": [
+        "security",
+        "dependencies",
+        "priority:high"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Group AndroidX and Jetpack Compose updates",
+      "matchPackagePatterns": [
+        "^androidx\\.",
+        "^com\\.google\\.android\\.material"
+      ],
+      "groupName": "AndroidX & Jetpack"
+    },
+    {
+      "description": "Group Kotlin and Android Gradle Plugin updates to ensure toolchain compatibility",
+      "matchPackagePatterns": [
+        "^org\\.jetbrains\\.kotlin",
+        "^com\\.android\\."
+      ],
+      "groupName": "Kotlin & Android Gradle Plugin"
+    },
+    {
+      "description": "Group Hilt and Dagger dependencies",
+      "matchPackagePatterns": [
+        "^com\\.google\\.dagger"
+      ],
+      "groupName": "Hilt & Dagger"
+    },
+    {
+      "description": "Group WorkManager and related worker extensions",
+      "matchPackagePatterns": [
+        "^androidx\\.work",
+        "^androidx\\.hilt:hilt-work"
+      ],
+      "groupName": "WorkManager"
+    }
+  ]
+}

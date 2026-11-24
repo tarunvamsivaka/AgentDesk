@@ -54,8 +54,27 @@ class AlarmTimerTool private constructor(
     }
 
     private fun setAlarm(params: Map<String, String>): ToolResult {
-        val hourStr = params["hour"]
-        val minuteStr = params["minute"] ?: "0"
+        var hourStr = params["hour"]
+        var minuteStr = params["minute"] ?: "0"
+
+        // Fallback: parse from 'time' parameter if 'hour' is omitted
+        if (hourStr.isNullOrBlank() && !params["time"].isNullOrBlank()) {
+            val timeRaw = params["time"]!!.trim().lowercase()
+            val timeMatch = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""").find(timeRaw)
+            if (timeMatch != null) {
+                val rawH = timeMatch.groupValues[1].toIntOrNull() ?: 7
+                val rawM = timeMatch.groupValues[2].ifBlank { "0" }
+                val amPm = timeMatch.groupValues[3]
+                val h24 = when {
+                    amPm == "pm" && rawH in 1..11 -> rawH + 12
+                    amPm == "am" && rawH == 12 -> 0
+                    else -> rawH
+                }
+                hourStr = h24.toString()
+                minuteStr = rawM
+            }
+        }
+
         val message = params["message"] ?: params["label"] ?: "Alarm"
         val skipUi = params["skip_ui"] == "true" || params["skipUi"] == "true"
 

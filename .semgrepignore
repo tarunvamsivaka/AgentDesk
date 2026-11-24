@@ -1,0 +1,30 @@
+# Build outputs and generated files
+build/
+**/build/**
+**/build/
+intermediates/
+**/intermediates/**
+
+# Gradle cache and wrappers
+.gradle/
+**/.gradle/**
+gradle/wrapper/gradle-wrapper.jar
+
+# IDE configurations
+.idea/
+**/.idea/**
+*.iml
+.vscode/
+
+# Synthetic test vectors, test harnesses, and unit/instrumented tests
+**/src/test/**
+**/src/androidTest/**
+**/test-results/**
+**/androidTest-results/**
+**/*Test*.kt
+**/*Test*.java
+**/*StressTest*.kt
+**/*FuzzTest*.kt
+**/*Mock*.kt
+**/*Fixture*.kt
+**/e2e/harnesses/**

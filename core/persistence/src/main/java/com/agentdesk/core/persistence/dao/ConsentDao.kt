@@ -25,4 +25,7 @@ interface ConsentDao {
 
     @Query("DELETE FROM consent_record WHERE consent_key = :key")
     suspend fun deleteByKey(key: String)
+
+    @Query("DELETE FROM consent_record")
+    suspend fun deleteAll()
 }

@@ -54,6 +54,7 @@ class SettingsViewModelTest {
             if (existing != null) records[key] = existing.copy(state = state, updatedAt = updatedAt)
         }
         override suspend fun deleteByKey(key: String) { records.remove(key) }
+        override suspend fun deleteAll() { records.clear() }
     }
 
     private class FakeNoteDao : NoteDao {
@@ -86,7 +87,7 @@ class SettingsViewModelTest {
         override suspend fun findEmbeddingForChunk(chunkId: Long): EmbeddingVectorEntity? = null
         override suspend fun getAllEmbeddingsWithBlobs(): List<EmbeddingVectorEntity> = emptyList()
         override suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity> = emptyList()
-        override suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity> = emptyList()
+        override suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int): List<TextChunkEntity> = emptyList()
         override suspend fun insertSharedItem(item: SharedItemEntity): Long = 1L
         override suspend fun insertExtractedEntity(entity: ExtractedEntityEntity): Long = 1L
         override fun observeSharedItems(limit: Int): Flow<List<SharedItemEntity>> = flowOf(emptyList())

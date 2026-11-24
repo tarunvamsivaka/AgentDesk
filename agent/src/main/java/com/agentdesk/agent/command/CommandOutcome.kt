@@ -28,4 +28,7 @@ sealed class CommandOutcome {
 
     /** Tier 3 fallback: ambiguous, out-of-domain, or throttled query offering guided chips. */
     data class Clarification(val rawInput: String, val chips: List<String>) : CommandOutcome()
+
+    /** Security policy or cryptographic integrity violation — execution aborted. */
+    data class SecurityViolation(val reason: String) : CommandOutcome()
 }

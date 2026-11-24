@@ -85,6 +85,12 @@ class ConversationDaoTest {
 
         override suspend fun countMessages(threadId: Long): Int =
             messages.count { it.threadId == threadId }
+
+        override suspend fun deleteAll() {
+            threads.clear()
+            messages.clear()
+            messagesFlow.value = emptyList()
+        }
     }
 
     @Test
@@ -155,5 +161,20 @@ class ConversationDaoTest {
         assertNotNull(dao.getThread(activeOld))
         assertNull(dao.getThread(archivedOld))
         assertNotNull(dao.getThread(archivedRecent))
+    }
+
+    @Test
+    fun `deleteAll removes all threads and messages`() = runBlocking {
+        val dao = FakeConversationDao()
+        val threadId = dao.insertThread(ConversationThreadEntity())
+        dao.insertMessage(ConversationMessageEntity(threadId = threadId, role = "user", content = "hello"))
+
+        assertNotNull(dao.getThread(threadId))
+        assertEquals(1, dao.countMessages(threadId))
+
+        dao.deleteAll()
+
+        assertNull(dao.getThread(threadId))
+        assertEquals(0, dao.countMessages(threadId))
     }
 }

@@ -9,7 +9,7 @@ class MigrationUnitTest {
     @Test
     fun testAllMigrationsDefinedInSequence() {
         val migrations = Migrations.ALL_MIGRATIONS
-        assertEquals(6, migrations.size)
+        assertEquals(13, migrations.size)
 
         assertEquals(1, migrations[0].startVersion)
         assertEquals(2, migrations[0].endVersion)
@@ -28,6 +28,27 @@ class MigrationUnitTest {
 
         assertEquals(6, migrations[5].startVersion)
         assertEquals(7, migrations[5].endVersion)
+
+        assertEquals(7, migrations[6].startVersion)
+        assertEquals(14, migrations[6].endVersion)
+
+        assertEquals(8, migrations[7].startVersion)
+        assertEquals(14, migrations[7].endVersion)
+
+        assertEquals(9, migrations[8].startVersion)
+        assertEquals(14, migrations[8].endVersion)
+
+        assertEquals(10, migrations[9].startVersion)
+        assertEquals(14, migrations[9].endVersion)
+
+        assertEquals(11, migrations[10].startVersion)
+        assertEquals(14, migrations[10].endVersion)
+
+        assertEquals(12, migrations[11].startVersion)
+        assertEquals(14, migrations[11].endVersion)
+
+        assertEquals(13, migrations[12].startVersion)
+        assertEquals(14, migrations[12].endVersion)
     }
 
     @Test
@@ -38,5 +59,12 @@ class MigrationUnitTest {
         assertNotNull(Migrations.MIGRATION_4_5)
         assertNotNull(Migrations.MIGRATION_5_6)
         assertNotNull(Migrations.MIGRATION_6_7)
+        assertNotNull(Migrations.MIGRATION_7_14)
+        assertNotNull(Migrations.MIGRATION_8_14)
+        assertNotNull(Migrations.MIGRATION_9_14)
+        assertNotNull(Migrations.MIGRATION_10_14)
+        assertNotNull(Migrations.MIGRATION_11_14)
+        assertNotNull(Migrations.MIGRATION_12_14)
+        assertNotNull(Migrations.MIGRATION_13_14)
     }
 }

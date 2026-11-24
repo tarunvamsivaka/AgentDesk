@@ -61,6 +61,10 @@ private class FakeCommandDao : CommandDao {
         statusUpdates.add(StatusUpdate(id, intentName, status, latencyMs))
     }
     override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+    override suspend fun deleteAll() {
+        inserted.clear()
+        statusUpdates.clear()
+    }
 }
 
 private class FakeAuditDao : AuditDao {
@@ -94,6 +98,9 @@ private class FakePolicyDecisionDao : PolicyDecisionDao {
     override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
     override suspend fun deleteOlderThan(beforeMs: Long) {}
     override suspend fun count(): Int = decisions.size
+    override suspend fun deleteAll() {
+        decisions.clear()
+    }
 }
 
 private class FakeToolRunner : ToolRunner {
@@ -163,6 +170,11 @@ private class FakeTaskDao : TaskDao {
 
     override suspend fun stepsForTaskWithStatus(taskId: Long, status: StepStatus): List<TaskStepEntity> =
         steps.filter { it.taskId == taskId && it.status == status }.sortedBy { it.stepIndex }
+
+    override suspend fun deleteAll() {
+        tasks.clear()
+        steps.clear()
+    }
 }
 
 private class FakeConfirmationDaoForGateway : ConfirmationDao {
@@ -181,11 +193,16 @@ private class FakeConfirmationDaoForGateway : ConfirmationDao {
 
     override fun observeRecent(limit: Int): Flow<List<ConfirmationRecordEntity>> = emptyFlow()
     override suspend fun deleteOlderThan(beforeMs: Long) {}
+    override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
     override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
         val idx = records.indexOfFirst { it.id == id }
         if (idx >= 0) {
             records[idx] = records[idx].copy(userConfirmed = confirmed, respondedAt = respondedAt)
         }
+    }
+
+    override suspend fun deleteAll() {
+        records.clear()
     }
 }
 
@@ -616,5 +633,227 @@ class CommandGatewayTest {
         assertTrue(outcome is CommandOutcome.Executed)
         assertEquals(1, commandDao.inserted.size)
         assertEquals(null, commandDao.inserted.single().threadId)
+    }
+
+    @Test
+    fun `command computes deterministic SHA-256 commandHash`() {
+        val cmd1 = Command(
+            rawInput = "draft sms",
+            normalizedInput = "draft sms",
+            intentName = "message.draft_sms",
+            entities = mapOf("to" to "Alice", "message" to "Hi")
+        )
+        val cmd2 = Command(
+            rawInput = "draft sms",
+            normalizedInput = "draft sms",
+            intentName = "message.draft_sms",
+            entities = mapOf("message" to "Hi", "to" to "Alice")
+        )
+        assertEquals(cmd1.commandHash, cmd2.commandHash)
+        assertTrue(cmd1.commandHash.isNotEmpty())
+        assertEquals(64, cmd1.commandHash.length)
+    }
+
+    @Test
+    fun `executeConfirmedCommand rejects tampered entity with SecurityViolation and writes audit event`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("create_note", true, "Note saved.")
+
+        val outcome = gateway.submitText("create note eggs and then draft sms to Alice saying hello")
+        assertTrue(outcome is CommandOutcome.NeedsUserConfirmation)
+        val pending = outcome as CommandOutcome.NeedsUserConfirmation
+
+        // Verify confirmation record stored the commandHash
+        val record = confirmationDao.getForTask(pending.taskId!!)
+        org.junit.Assert.assertNotNull(record)
+        assertEquals(pending.command.commandHash, record!!.commandHash)
+
+        // Adversary tampers with the message body (entities) while keeping the same intent
+        val tamperedCommand = pending.command.copy(
+            entities = mapOf("message" to "tampered payload", "to" to "Mallory")
+        )
+
+        val result = gateway.executeConfirmedCommand(tamperedCommand)
+        assertTrue("Expected SecurityViolation on hash mismatch", result is CommandOutcome.SecurityViolation)
+        val violation = result as CommandOutcome.SecurityViolation
+        assertTrue(violation.reason.contains("TOCTOU"))
+
+        // Audit log must record SECURITY_VIOLATION
+        val lastAudit = auditDao.events.last()
+        assertEquals("SECURITY_VIOLATION", lastAudit.eventType)
+        assertEquals(RiskLevel.CRITICAL, lastAudit.riskLevel)
+        assertEquals("COMMAND", lastAudit.targetType)
+
+        // Task must be marked FAILED and no draft_sms executed
+        val task = taskDao.tasks.single()
+        assertEquals(TaskStatus.FAILED, task.status)
+        assertEquals(listOf("create_note"), toolRunner.invoked.map { it.first })
+    }
+
+    @Test
+    fun `executeConfirmedCommand executes successfully when command hash matches confirmation record`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("create_note", true, "Note saved.")
+
+        val outcome = gateway.submitText("create note eggs and then draft sms to Alice saying hello")
+        assertTrue(outcome is CommandOutcome.NeedsUserConfirmation)
+        val pending = outcome as CommandOutcome.NeedsUserConfirmation
+
+        toolRunner.nextResult = ToolRunResult("draft_sms", true, "SMS drafted.")
+        val result = gateway.executeConfirmedCommand(pending.command)
+        assertTrue("Expected Executed outcome when hash matches", result is CommandOutcome.Executed)
+        assertEquals(TaskStatus.COMPLETED, taskDao.tasks.single().status)
+    }
+
+    // ─── Decompose Clauses Tests (P-02) ──────────────────────────────────────
+
+    @Test
+    fun `decomposeIntoClauses - basic multi-step command splits into clauses`() {
+        val clauses = gateway.decomposeIntoClauses("note down buy groceries and then set alarm at 7am")
+        assertEquals(2, clauses.size)
+        assertEquals("note down buy groceries", clauses[0])
+        assertEquals("set alarm at 7am", clauses[1])
+    }
+
+    @Test
+    fun `decomposeIntoClauses - splits on and with command verb`() {
+        val clauses = gateway.decomposeIntoClauses("set alarm at 7am and call Alice")
+        assertEquals(2, clauses.size)
+        assertEquals("set alarm at 7am", clauses[0])
+        assertEquals("call Alice", clauses[1])
+    }
+
+    @Test
+    fun `decomposeIntoClauses - does not split on and inside quotes`() {
+        val doubleQuotes = gateway.decomposeIntoClauses("note down \"buy groceries and call Alice\"")
+        assertEquals(1, doubleQuotes.size)
+        assertEquals("note down \"buy groceries and call Alice\"", doubleQuotes[0])
+
+        val singleQuotes = gateway.decomposeIntoClauses("create note 'buy milk and call Mom'")
+        assertEquals(1, singleQuotes.size)
+        assertEquals("create note 'buy milk and call Mom'", singleQuotes[0])
+    }
+
+    @Test
+    fun `decomposeIntoClauses - does not split on and inside known search patterns`() {
+        val web = gateway.decomposeIntoClauses("search the web for lost and found")
+        assertEquals(1, web.size)
+
+        val google = gateway.decomposeIntoClauses("google search and find")
+        assertEquals(1, google.size)
+
+        val notes = gateway.decomposeIntoClauses("search notes for peace and security")
+        assertEquals(1, notes.size)
+
+        val lib = gateway.decomposeIntoClauses("find my keys and wallet")
+        assertEquals(1, lib.size)
+    }
+
+    @Test
+    fun `decomposeIntoClauses - splits on and then even for search patterns`() {
+        val clauses = gateway.decomposeIntoClauses("google kotlin coroutines and then set alarm at 7am")
+        assertEquals(2, clauses.size)
+        assertEquals("google kotlin coroutines", clauses[0])
+        assertEquals("set alarm at 7am", clauses[1])
+    }
+
+    @Test
+    fun `decomposeIntoClauses - caps at MAX_CLAUSES (5)`() {
+        val input = "set alarm at 7am and then call Alice and then draft sms to Bob and then open maps and then turn on wifi and then note down done and then set timer for 5 minutes"
+        val clauses = gateway.decomposeIntoClauses(input)
+        assertEquals(5, clauses.size)
+        assertEquals(CommandGateway.MAX_CLAUSES, clauses.size)
+    }
+
+    @Test
+    fun `decomposeIntoClauses - contractions and possessives do not corrupt quote matching`() {
+        val clauses = gateway.decomposeIntoClauses("find John's number and then call Alice")
+        assertEquals(2, clauses.size)
+        assertEquals("find John's number", clauses[0])
+        assertEquals("call Alice", clauses[1])
+    }
+}
+
+class DecomposeClausesTest {
+    private lateinit var gateway: CommandGateway
+
+    @Before
+    fun setUp() {
+        gateway = CommandGateway(
+            ruleEngine = RuleEngine(),
+            policyEngine = PolicyEngine(FakeAuditDao(), FakePolicyDecisionDao(), ioDispatcher = Dispatchers.Unconfined),
+            toolRunner = FakeToolRunner(),
+            commandDao = FakeCommandDao(),
+            auditDao = FakeAuditDao(),
+            redactor = Redactor(),
+            dispatcher = Dispatchers.Unconfined,
+            taskDao = FakeTaskDao(),
+            confirmationDao = FakeConfirmationDaoForGateway()
+        )
+    }
+
+    @Test
+    fun `decomposeIntoClauses caps at MAX_CLAUSES 5`() {
+        val input = "set alarm at 7am and then call Alice and then draft sms to Bob and then open maps and then check battery and then note down done and then turn on wifi"
+        val clauses = gateway.decomposeIntoClauses(input)
+        assertEquals(5, clauses.size)
+        assertEquals(CommandGateway.MAX_CLAUSES, clauses.size)
+    }
+
+    @Test
+    fun `decomposeIntoClauses does not split on and inside quoted strings`() {
+        val inputDouble = "note down \"buy groceries and call Alice\""
+        val clausesDouble = gateway.decomposeIntoClauses(inputDouble)
+        assertEquals(1, clausesDouble.size)
+        assertEquals("note down \"buy groceries and call Alice\"", clausesDouble[0])
+
+        val inputSingle = "create note 'buy milk and call Mom'"
+        val clausesSingle = gateway.decomposeIntoClauses(inputSingle)
+        assertEquals(1, clausesSingle.size)
+        assertEquals("create note 'buy milk and call Mom'", clausesSingle[0])
+    }
+
+    @Test
+    fun `decomposeIntoClauses does not split on and inside known search patterns`() {
+        val inputWeb = "search the web for lost and found"
+        val clausesWeb = gateway.decomposeIntoClauses(inputWeb)
+        assertEquals(1, clausesWeb.size)
+
+        val inputGoogle = "google search and find"
+        val clausesGoogle = gateway.decomposeIntoClauses(inputGoogle)
+        assertEquals(1, clausesGoogle.size)
+
+        val inputNotes = "search notes for peace and security"
+        val clausesNotes = gateway.decomposeIntoClauses(inputNotes)
+        assertEquals(1, clausesNotes.size)
+
+        val inputLib = "find my keys and wallet"
+        val clausesLib = gateway.decomposeIntoClauses(inputLib)
+        assertEquals(1, clausesLib.size)
+    }
+
+    @Test
+    fun `decomposeIntoClauses splits on and with command verb`() {
+        val input = "set alarm at 7am and call Alice"
+        val clauses = gateway.decomposeIntoClauses(input)
+        assertEquals(2, clauses.size)
+        assertEquals("set alarm at 7am", clauses[0])
+        assertEquals("call Alice", clauses[1])
+    }
+
+    @Test
+    fun `decomposeIntoClauses splits on and then even after search`() {
+        val input = "google kotlin coroutines and then set alarm at 7am"
+        val clauses = gateway.decomposeIntoClauses(input)
+        assertEquals(2, clauses.size)
+        assertEquals("google kotlin coroutines", clauses[0])
+        assertEquals("set alarm at 7am", clauses[1])
+    }
+
+    @Test
+    fun `decomposeIntoClauses handles possessives and contractions without breaking quoting`() {
+        val input = "find John's number and then call Alice"
+        val clauses = gateway.decomposeIntoClauses(input)
+        assertEquals(2, clauses.size)
+        assertEquals("find John's number", clauses[0])
+        assertEquals("call Alice", clauses[1])
     }
 }

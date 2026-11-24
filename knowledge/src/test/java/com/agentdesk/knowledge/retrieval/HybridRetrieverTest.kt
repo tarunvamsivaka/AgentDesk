@@ -137,6 +137,30 @@ class HybridRetrieverTest {
         assertTrue("Retrieval of 2000 chunks took ${durationMs}ms, exceeding 40ms SLA", durationMs < 40.0)
     }
 
+    @Test
+    fun retrieve_fallbackWhenFtsEmpty_respectsQuantizedScanLimit() = runBlocking {
+        // No FTS candidates
+        mockFtsDao.results = emptyList()
+
+        val q = FastVectorMath.quantizeToInt8(floatArrayOf(0.8f, 0.6f))
+        for (i in 1..2500) {
+            val chunk = TextChunkEntity(
+                id = i.toLong(),
+                documentId = 1L,
+                chunkIndex = i,
+                content = "Fallback chunk $i",
+                quantizedEmbedding = q.bytes,
+                quantizationScale = q.scale,
+                vectorNorm = q.norm
+            )
+            mockKnowledgeDao.storedChunks[chunk.id] = chunk
+        }
+
+        val results = retriever.retrieve("query", limit = 5)
+        assertEquals(5, results.size)
+        assertTrue(results.all { it.ftsRank == -1 })
+    }
+
     // --- Mock Implementations ---
 
     class MockFtsSearchDao : FtsSearchDao {
@@ -161,8 +185,8 @@ class HybridRetrieverTest {
             return chunkIds.mapNotNull { storedChunks[it] }
         }
 
-        override suspend fun getAllChunksWithQuantizedEmbeddings(): List<TextChunkEntity> {
-            return storedChunks.values.filter { it.quantizedEmbedding != null }
+        override suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int): List<TextChunkEntity> {
+            return storedChunks.values.filter { it.quantizedEmbedding != null }.take(limit)
         }
 
         override fun observeSources(): Flow<List<KnowledgeSourceEntity>> = emptyFlow()

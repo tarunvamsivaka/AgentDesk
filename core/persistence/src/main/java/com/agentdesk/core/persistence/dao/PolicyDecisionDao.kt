@@ -24,4 +24,7 @@ interface PolicyDecisionDao {
 
     @Query("SELECT COUNT(*) FROM policy_decision")
     suspend fun count(): Int
+
+    @Query("DELETE FROM policy_decision")
+    suspend fun deleteAll()
 }

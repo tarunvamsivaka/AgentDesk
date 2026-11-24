@@ -590,6 +590,7 @@ fun AssistantOverlayContent(
                                                 is CommandOutcome.Executed -> outcome.message
                                                 is CommandOutcome.Rejected -> "Blocked by policy: ${outcome.reason}"
                                                 is CommandOutcome.NeedsUserConfirmation -> "Action requires confirmation: ${outcome.prompt}"
+                                                is CommandOutcome.SecurityViolation -> "Security violation: ${outcome.reason}"
                                                 is CommandOutcome.Unknown -> "I didn't recognize that command."
                                                 is CommandOutcome.Clarification -> "Please clarify your request."
                                             }

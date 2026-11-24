@@ -41,13 +41,21 @@ open class DeviceProfiler @Inject constructor(
     constructor() : this(android.content.ContextWrapper(null))
 
     private val activityManager by lazy {
-        context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        try {
+            context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun memoryInfo(): ActivityManager.MemoryInfo =
-        ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
+        ActivityManager.MemoryInfo().also { activityManager?.getMemoryInfo(it) }
 
-    private fun statFs(): StatFs = StatFs(Environment.getDataDirectory().path)
+    private fun statFs(): StatFs? = try {
+        StatFs(Environment.getDataDirectory().path)
+    } catch (_: Exception) {
+        null
+    }
 
     open fun getTotalRamMb(): Long = memoryInfo().totalMem / (1024 * 1024)
 
@@ -57,9 +65,9 @@ open class DeviceProfiler @Inject constructor(
 
     open fun getCpuCores(): Int = Runtime.getRuntime().availableProcessors()
 
-    open fun getTotalStorageMb(): Long = statFs().let { (it.blockCountLong * it.blockSizeLong) / (1024 * 1024) }
+    open fun getTotalStorageMb(): Long = statFs()?.let { (it.blockCountLong * it.blockSizeLong) / (1024 * 1024) } ?: 4096L
 
-    open fun getAvailableStorageMb(): Long = statFs().let { (it.availableBlocksLong * it.blockSizeLong) / (1024 * 1024) }
+    open fun getAvailableStorageMb(): Long = statFs()?.let { (it.availableBlocksLong * it.blockSizeLong) / (1024 * 1024) } ?: 2048L
 
     open fun getBatteryPercent(): Int {
         val intent = try {

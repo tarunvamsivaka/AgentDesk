@@ -117,7 +117,9 @@ private fun RejectedRow(decision: PolicyDecisionEntity) {
     }
 }
 
-// Per-call Locale: SimpleDateFormat is created inside formatDate() so runtime
-// locale changes are reflected (ConstantLocale lint fix)
+// Thread-safe, pre-allocated date formatter for audit log rows (P2-2 / CQ-12)
+private val auditDateFormatter: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm:ss")
+
 private fun formatDate(epochMs: Long): String =
-    SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(epochMs))
+    auditDateFormatter.format(java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneId.systemDefault()))

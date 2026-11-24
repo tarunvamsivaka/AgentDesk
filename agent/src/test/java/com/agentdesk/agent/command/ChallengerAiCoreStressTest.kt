@@ -83,6 +83,12 @@ class ChallengerAiCoreStressTest {
             }
         }
         override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+        override suspend fun deleteAll() {
+            synchronized(lock) {
+                inserted.clear()
+                statusUpdates.clear()
+            }
+        }
     }
 
     private class StressAuditDao : AuditDao {
@@ -118,6 +124,11 @@ class ChallengerAiCoreStressTest {
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun count(): Int = decisions.size
+        override suspend fun deleteAll() {
+            synchronized(lock) {
+                decisions.clear()
+            }
+        }
     }
 
     private class StressToolRunner : ToolRunner {
@@ -227,7 +238,7 @@ class ChallengerAiCoreStressTest {
             redactor = redactor,
             dispatcher = Dispatchers.Unconfined,
             llmManager = llmManager,
-            resourceGovernor = customGovernor
+            resourceGovernor = customGovernor ?: governor
         )
     }
 

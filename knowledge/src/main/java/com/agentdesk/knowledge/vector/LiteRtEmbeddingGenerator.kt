@@ -1,6 +1,7 @@
 package com.agentdesk.knowledge.vector
 
 import android.content.Context
+import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,11 +15,16 @@ import kotlinx.coroutines.withContext
  */
 class LiteRtEmbeddingGenerator(
     private val context: Context,
-    private val resourceGovernor: ResourceGovernor? = null,
+    private val resourceGovernor: ResourceGovernor,
     private val fallbackGenerator: EmbeddingGenerator = HashEmbeddingGenerator(),
     override val modelVersion: String = "bge-small-en-v1.5-int8",
     override val dimension: Int = 384
 ) : EmbeddingGenerator {
+
+    constructor(context: Context) : this(
+        context = context,
+        resourceGovernor = ResourceGovernor(DeviceProfiler(context))
+    )
 
     override suspend fun generateEmbedding(text: String): FloatArray = withContext(Dispatchers.Default) {
         generateEmbeddings(listOf(text)).first()
@@ -40,7 +46,6 @@ class LiteRtEmbeddingGenerator(
     }
 
     fun calculateOptimalBatchSize(): Int {
-        if (resourceGovernor == null) return 16
         return if (resourceGovernor.canIndex()) {
             resourceGovernor.resolveOptimalBatchSize()
         } else {

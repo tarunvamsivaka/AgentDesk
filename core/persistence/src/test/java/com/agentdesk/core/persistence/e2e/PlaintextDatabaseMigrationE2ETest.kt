@@ -33,11 +33,13 @@ class PlaintextDatabaseMigrationE2ETest {
     fun setUp() {
         tempDir = Files.createTempDirectory("agentdesk_migration_test").toFile()
         DatabaseMigrationHelper.exportHook = null
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = true
     }
 
     @After
     fun tearDown() {
         DatabaseMigrationHelper.exportHook = null
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = false
         tempDir.deleteRecursively()
     }
 

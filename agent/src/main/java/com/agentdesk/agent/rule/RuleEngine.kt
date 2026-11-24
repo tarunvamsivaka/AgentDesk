@@ -57,8 +57,27 @@ class RuleEngine @Inject constructor() {
         // 2. Evaluate precompiled pattern rules
         for ((intentName, pattern, extractor) in RULES) {
             val match = pattern.find(searchTarget) ?: continue
-            val entities = extractor(match)
-            val confidence = if (match.value.length.toFloat() / normalizedText.length > 0.6f) 1.0f else 0.7f
+            val entities = if ((intentName == Intents.NOTE_CREATE || intentName == Intents.NOTE_APPEND) &&
+                normalizedText.length > searchTarget.length
+            ) {
+                val group1 = match.groups[1]
+                if (group1 != null) {
+                    val fullBody = normalizedText.substring(group1.range.first).trim()
+                    mapOf("text" to fullBody)
+                } else {
+                    extractor(match)
+                }
+            } else {
+                extractor(match)
+            }
+            val matchLength = if ((intentName == Intents.NOTE_CREATE || intentName == Intents.NOTE_APPEND) &&
+                normalizedText.length > searchTarget.length
+            ) {
+                normalizedText.length - match.range.first
+            } else {
+                match.value.length
+            }
+            val confidence = if (matchLength.toFloat() / normalizedText.length > 0.6f) 1.0f else 0.7f
             return RuleResult(intentName, entities, confidence)
         }
         // 3. Keyword fallback (partial match at 0.7)
@@ -89,33 +108,30 @@ class RuleEngine @Inject constructor() {
         private val RULES = listOf(
             Rule(
                 intentName = Intents.SET_ALARM,
-                pattern = Regex("""(?:set|wake me|alarm)\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)"""),
-                extractor = { m -> mapOf("time" to m.groupValues[1].trim()) }
+                pattern = Regex("""(?:set|wake me|alarm)\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)""", RegexOption.IGNORE_CASE),
+                extractor = { m ->
+                    val rawTime = m.groupValues[1].trim()
+                    val entities = mutableMapOf("time" to rawTime)
+                    val timeMatch = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(rawTime)
+                    if (timeMatch != null) {
+                        val rawHour = timeMatch.groupValues[1].toIntOrNull() ?: 7
+                        val rawMin = timeMatch.groupValues[2].ifBlank { "0" }
+                        val amPm = timeMatch.groupValues[3].lowercase()
+                        val hour24 = when {
+                            amPm == "pm" && rawHour in 1..11 -> rawHour + 12
+                            amPm == "am" && rawHour == 12 -> 0
+                            else -> rawHour
+                        }
+                        entities["hour"] = hour24.toString()
+                        entities["minute"] = rawMin
+                    }
+                    entities
+                }
             ),
             Rule(
                 intentName = Intents.SET_TIMER,
                 pattern = Regex("""(?:set\s+a?\s*)?timer\s+(?:for\s+)?(\d+)\s*(minute|second|hour)s?"""),
                 extractor = { m -> mapOf("duration" to m.groupValues[1], "unit" to m.groupValues[2]) }
-            ),
-            Rule(
-                intentName = Intents.NOTE_APPEND,
-                pattern = Regex("""(?:append|add)\s+(?:to\s+note|to\s+notes)\s+(.+)"""),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.NOTE_SEARCH,
-                pattern = Regex("""(?:search|find)\s+notes?\s+(?:for\s+)?(.+)"""),
-                extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.NOTE_CREATE,
-                pattern = Regex("""(?:create\s+(?:a\s+)?note|take\s+(?:a\s+)?note|note|write|jot|remember)\s+(?:down\s+)?(.+)"""),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.CALENDAR_CREATE,
-                pattern = Regex("""(?:add|create|schedule)\s+(?:a\s+)?(?:meeting|event|appointment)(?:\s+(?:called|titled|with\s+title)?\s*(.+))?"""),
-                extractor = { m -> mapOf("title" to m.groupValues[1].trim().ifBlank { "New Event" }) }
             ),
             Rule(
                 intentName = Intents.EMAIL_DRAFT,
@@ -133,8 +149,28 @@ class RuleEngine @Inject constructor() {
                 extractor = { m -> mapOf("contact" to m.groupValues[1].trim()) }
             ),
             Rule(
+                intentName = Intents.NOTE_APPEND,
+                pattern = Regex("""(?:append|add)\s+(?:to\s+note|to\s+notes)\s+(.+)"""),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.NOTE_SEARCH,
+                pattern = Regex("""(?:search|find)\s+notes?\s+(?:for\s+)?(.+)"""),
+                extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.NOTE_CREATE,
+                pattern = Regex("""(?:create\s+(?:a\s+)?note|take\s+(?:a\s+)?note|note(?!\s+(?:to\s+call|to\s+email))\b|jot(?:\s+down)?|remember\s+to\s+note|remember(?:\s+that)?|write)\s+(?:down\s+)?(?!(?:an?\s+)?(?:email|mail|message|sms|text)\b)(.+)"""),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.CALENDAR_CREATE,
+                pattern = Regex("""(?:add|create|schedule)\s+(?:a\s+)?(?:meeting|event|appointment)(?:\s+(?:called|titled|with\s+title)?\s*(.+))?"""),
+                extractor = { m -> mapOf("title" to m.groupValues[1].trim().ifBlank { "New Event" }) }
+            ),
+            Rule(
                 intentName = Intents.WEB_SEARCH,
-                pattern = Regex("""^(?:search\s+(?:the\s+)?(?:web|online|internet)\s+(?:for\s+)?|google\s+)(.+)"""),
+                pattern = Regex("""(?:^google\s+|\bsearch\s+(?:the\s+)?(?:web|online|internet)\s+(?:for\s+)?)(.+)"""),
                 extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
             ),
             Rule(
@@ -143,14 +179,26 @@ class RuleEngine @Inject constructor() {
                 extractor = { emptyMap() }
             ),
             Rule(
-                intentName = Intents.LIBRARY_SEARCH,
-                pattern = Regex("""(?:find|search|look for|where is)\s+(.+)"""),
-                extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
+                intentName = Intents.DIAL_NUMBER,
+                pattern = Regex("""(?:find|search\s+for|look\s+for|look\s+up|lookup|get)\s+(?:phone(?:\s+number)?|number|contact)(?:\s+(?:for|of)\s+|\s+)(.+)"""),
+                extractor = { m -> mapOf("contact" to m.groupValues[1].trim().removePrefix("for ").removePrefix("of ").trim()) }
             ),
             Rule(
                 intentName = Intents.DIAL_NUMBER,
-                pattern = Regex("""(?:call|dial|ring)\s+(.+)"""),
+                pattern = Regex("""(?:find|search\s+for|look\s+for|look\s+up|lookup|get)\s+(.+?)['’]s\s+(?:phone(?:\s+number)?|number|contact)"""),
                 extractor = { m -> mapOf("contact" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.DIAL_NUMBER,
+                pattern = Regex("""(?:^|\b)(?:call|dial|ring|phone)\s+(.+)"""),
+                extractor = { m -> mapOf("contact" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.LIBRARY_SEARCH,
+                pattern = Regex(
+                    """(?:find|search|look for|where is)\s+(?!(?:phone|number|contact)\b|.*['’]s\s+(?:phone|number|contact)\b|.*\b(?:phone|number)\s+for\b)(.+)"""
+                ),
+                extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
             ),
             Rule(
                 intentName = Intents.NAVIGATE_MAP,

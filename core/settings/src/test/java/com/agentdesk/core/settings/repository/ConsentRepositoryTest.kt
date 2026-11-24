@@ -47,6 +47,10 @@ class ConsentRepositoryTest {
         override suspend fun deleteByKey(key: String) {
             records.remove(key)
         }
+
+        override suspend fun deleteAll() {
+            records.clear()
+        }
     }
 
     private lateinit var fakeDao: FakeConsentDao

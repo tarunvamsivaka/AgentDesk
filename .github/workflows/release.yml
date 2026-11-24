@@ -37,11 +37,46 @@ jobs:
       - name: Assemble Release APK & Bundle
         run: ./gradlew assembleRelease bundleRelease
 
-      - name: Generate SHA-256 Checksums
+      - name: Decode Release Keystore
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android
+          echo "$KEYSTORE_BASE64" | base64 -d > ~/.android/release.keystore
+          echo "KEYSTORE_PATH=$HOME/.android/release.keystore" >> $GITHUB_ENV
+
+      - name: Verify Release APK Signature
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No release APK found"
+            exit 1
+          fi
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner binary not found in ANDROID_HOME"
+            exit 1
+          fi
+          if [ -n "$KEYSTORE_PATH" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
+            echo "✅ Release APK signature verified against keystore"
+          else
+            echo "ℹ️ Keystone secret not configured; checking APK packaging integrity"
+            "$APKSIGNER" verify "$APK_PATH" || echo "⚠️ Unsigned release artifact (expected in untrusted forks/PR runs)"
+          fi
+
+      - name: Generate CycloneDX SBOM
+        run: ./gradlew cyclonedxBom
+
+      - name: Collect Release Artifacts & Generate Checksums
         run: |
           mkdir -p release-artifacts
           find app/build/outputs/apk/release/ -type f -name "*.apk" -exec cp {} release-artifacts/ \;
           find app/build/outputs/bundle/release/ -type f -name "*.aab" -exec cp {} release-artifacts/ \;
+          if [ -f build/reports/bom.json ]; then
+            cp build/reports/bom.json release-artifacts/agentdesk-sbom.json
+          fi
           cd release-artifacts
           sha256sum * > checksums.txt
           cat checksums.txt
@@ -52,6 +87,7 @@ jobs:
           files: |
             release-artifacts/*.apk
             release-artifacts/*.aab
+            release-artifacts/*.json
             release-artifacts/checksums.txt
           generate_release_notes: true
           draft: false

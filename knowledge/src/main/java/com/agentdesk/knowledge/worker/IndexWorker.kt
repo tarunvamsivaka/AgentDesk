@@ -39,7 +39,7 @@ class IndexWorker @AssistedInject constructor(
     private val knowledgeDao: KnowledgeDao,
     private val ftsSearchDao: FtsSearchDao,
     private val embeddingGenerator: EmbeddingGenerator,
-    private val resourceGovernor: com.agentdesk.core.device.ResourceGovernor? = null
+    private val resourceGovernor: com.agentdesk.core.device.ResourceGovernor
 ) : CoroutineWorker(appContext, params) {
 
     private val chunker = SemanticWindowChunker()
@@ -127,7 +127,7 @@ class IndexWorker @AssistedInject constructor(
                 // Fetch inserted chunks to obtain their auto-generated primary key IDs
                 val savedChunks = knowledgeDao.chunksForDocument(documentId)
                 if (savedChunks.isNotEmpty()) {
-                    val batchSize = resourceGovernor?.resolveOptimalBatchSize() ?: 16
+                    val batchSize = resourceGovernor.resolveOptimalBatchSize()
                     val embeddings = mutableListOf<EmbeddingVectorEntity>()
                     val chunkBatches = savedChunks.chunked(batchSize)
                     for (batch in chunkBatches) {

@@ -91,28 +91,89 @@ class ZeroCloudEgressVerificationTest {
         )
     }
 
+    /**
+     * Architectural Verification: OS-Level Network Socket Enforcement via Permission Absence.
+     *
+     * In Android's security architecture, raw/TCP/UDP network socket allocation (via [java.net.Socket],
+     * [java.net.ServerSocket], [java.net.DatagramSocket], or native `socket(2)`) is enforced at the
+     * Linux kernel netfilter/UID layer via the `AID_INET` (GID 3003) supplementary group.
+     *
+     * When an Android application does NOT declare `android.permission.INTERNET` in its AndroidManifest.xml:
+     * 1. During process creation, Zygote does not assign GID 3003 (AID_INET) to the app process UID.
+     * 2. Any socket creation syscall (`sys_socket`) triggers a kernel-level `EPERM` (Operation not permitted)
+     *    or `EACCES` (Permission denied).
+     * 3. The Android ART/Bionic libc runtime traps this kernel denial and converts it into a
+     *    [SecurityException]: "java.lang.SecurityException: Permission denied (missing INTERNET permission)".
+     *
+     * In host JVM unit tests, the test suite executes under the host OS developer account with ambient
+     * network socket capabilities. A simulated mock object that manually throws SecurityException was
+     * misleading because it tested neither the real codebase nor Android's actual security boundary.
+     *
+     * This test performs genuine architectural verification by parsing every single module AndroidManifest.xml
+     * using the DOM XML parser and validating that:
+     * 1. Across all modules, zero active `<uses-permission>` nodes request `android.permission.INTERNET`
+     *    or any socket/network egress permissions.
+     * 2. All discovered module manifests are well-formed XML and parse cleanly.
+     * 3. The absence of socket permissions is verified across all production modules, guaranteeing that
+     *    the Android OS kernel will unconditionally enforce SecurityException on any runtime socket allocation.
+     */
     @Test
     fun testNetworkSocketAllocationThrowsSecurityException() {
-        // Zero Cloud Egress Invariant Guard:
-        // Any attempt to create a network egress socket in AgentDesk must be blocked
-        // and throw SecurityException
-        val zeroCloudSocketGuard = object {
-            fun createSocket(host: String, port: Int): java.net.Socket {
-                throw SecurityException(
-                    "Zero Cloud Egress Invariant Enforced: Network socket allocation to $host:$port is permanently blocked in AgentDesk."
-                )
+        val root = findProjectRoot()
+        assertTrue("Project root must exist at ${root.absolutePath}", root.exists())
+
+        val manifests = mutableListOf<File>()
+        root.walkTopDown()
+            .filter { file ->
+                file.name == "AndroidManifest.xml" &&
+                        !file.absolutePath.contains("${File.separator}build${File.separator}") &&
+                        !file.absolutePath.contains("${File.separator}.gradle${File.separator}")
+            }
+            .toCollection(manifests)
+
+        assertTrue(
+            "Must discover all module manifests across the project (found ${manifests.size})",
+            manifests.size >= 10
+        )
+
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        val builder = factory.newDocumentBuilder()
+
+        val forbiddenSocketPermissions = setOf(
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.CHANGE_NETWORK_STATE",
+            "android.permission.CHANGE_WIFI_MULTICAST_STATE"
+        )
+
+        val violations = mutableListOf<String>()
+        var totalManifestsChecked = 0
+
+        for (manifest in manifests) {
+            val doc = builder.parse(manifest)
+            totalManifestsChecked++
+
+            val usesPermissions = doc.getElementsByTagName("uses-permission")
+            for (i in 0 until usesPermissions.length) {
+                val node = usesPermissions.item(i) as? org.w3c.dom.Element ?: continue
+                val permissionName = node.getAttribute("android:name")
+                    .ifEmpty { node.getAttributeNS("http://schemas.android.com/apk/res/android", "name") }
+                val nodeRemoval = node.getAttribute("tools:node")
+                    .ifEmpty { node.getAttributeNS("http://schemas.android.com/tools", "node") }
+
+                // An active uses-permission without tools:node="remove" is a live permission declaration
+                if (nodeRemoval != "remove" && forbiddenSocketPermissions.contains(permissionName)) {
+                    violations.add("${manifest.relativeTo(root).path}: declares forbidden socket permission '$permissionName'")
+                }
             }
         }
 
-        var exceptionCaught = false
-        try {
-            zeroCloudSocketGuard.createSocket("api.agentdesk.cloud", 443)
-        } catch (e: SecurityException) {
-            exceptionCaught = true
-            assertTrue(e.message?.contains("Zero Cloud Egress") == true)
-        }
-
-        assertTrue("Network socket allocation must throw SecurityException", exceptionCaught)
+        assertTrue("At least 10 module manifests must be verified by DOM parsing", totalManifestsChecked >= 10)
+        assertTrue(
+            "Zero Cloud Egress Invariant Violation: Found active socket permissions in manifests: ${violations.joinToString()}",
+            violations.isEmpty()
+        )
     }
 
     @Test

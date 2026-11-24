@@ -1,5 +1,6 @@
 package com.agentdesk.feature.onboarding
 
+import android.provider.Settings
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.common.model.DeviceTier
 import com.agentdesk.core.device.DeviceProfiler
@@ -17,7 +18,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -36,6 +39,7 @@ class OnboardingViewModelTest {
             if (existing != null) records[key] = existing.copy(state = state, updatedAt = updatedAt)
         }
         override suspend fun deleteByKey(key: String) { records.remove(key) }
+        override suspend fun deleteAll() { records.clear() }
     }
 
     private class FakeDeviceDao : DeviceDao {
@@ -51,6 +55,7 @@ class OnboardingViewModelTest {
         override suspend fun insertResourceEvent(event: ResourceEventEntity): Long = 1L
         override fun observeResourceEvents(limit: Int): Flow<List<ResourceEventEntity>> = flowOf(emptyList())
         override suspend fun pruneHealthSnapshots(beforeEpoch: Long) {}
+        override suspend fun deleteAll() { snapshots.clear() }
     }
 
     private class FakeDeviceProfiler(
@@ -98,6 +103,8 @@ class OnboardingViewModelTest {
         assertEquals(0f, state.scanProgress, 0.001f)
         assertEquals(null, state.deviceTier)
         assertEquals(null, state.error)
+        assertNull(state.deepLinkAction)
+        assertFalse(state.isUsageAccessRequested)
     }
 
     @Test
@@ -131,7 +138,7 @@ class OnboardingViewModelTest {
     }
 
     @Test
-    fun testConfirmTierAndProceedAdvancesToDone() {
+    fun testConfirmTierAdvancesToUsageAccessConsentStep() {
         val viewModel = OnboardingViewModel(
             consentDao = consentDao,
             deviceDao = deviceDao,
@@ -142,6 +149,145 @@ class OnboardingViewModelTest {
         )
 
         viewModel.confirmTierAndProceed()
+        assertEquals(OnboardingStep.USAGE_ACCESS_CONSENT, viewModel.uiState.value.step)
+        assertEquals(OnboardingStep.USAGE_ACCESS, viewModel.uiState.value.step)
+    }
+
+    @Test
+    fun testOpenUsageAccessSettingsTriggersDeepLinkAndPersistsConsent() = runBlocking {
+        val viewModel = OnboardingViewModel(
+            consentDao = consentDao,
+            deviceDao = deviceDao,
+            deviceProfiler = deviceProfiler,
+            ioDispatcher = Dispatchers.Unconfined,
+            coroutineScope = this,
+            scanDelayMs = 0L
+        )
+
+        // Advance to Usage Access Consent step
+        viewModel.confirmTierAndProceed()
+        assertEquals(OnboardingStep.USAGE_ACCESS_CONSENT, viewModel.uiState.value.step)
+
+        // Trigger deep-link action to system settings
+        val job = viewModel.openUsageAccessSettings()
+        job.join()
+
+        // Verify deep-link action is set to Settings.ACTION_USAGE_ACCESS_SETTINGS
+        val stateAfterTrigger = viewModel.uiState.value
+        assertEquals(Settings.ACTION_USAGE_ACCESS_SETTINGS, stateAfterTrigger.deepLinkAction)
+        assertEquals("android.settings.USAGE_ACCESS_SETTINGS", stateAfterTrigger.deepLinkAction)
+        assertTrue(stateAfterTrigger.isUsageAccessRequested)
+
+        // Verify PACKAGE_USAGE_STATS consent record is persisted as GRANTED
+        val record = consentDao.findByKey(ConsentKeys.PACKAGE_USAGE_STATS)
+        assertNotNull(record)
+        assertEquals(ConsentState.GRANTED, record?.state)
+
+        // Verify onDeepLinkHandled resets deepLinkAction while retaining requested state
+        viewModel.onDeepLinkHandled()
+        assertNull(viewModel.uiState.value.deepLinkAction)
+        assertTrue(viewModel.uiState.value.isUsageAccessRequested)
+    }
+
+    @Test
+    fun testRequestUsageAccessAliases() = runBlocking {
+        val viewModel = OnboardingViewModel(
+            consentDao = consentDao,
+            deviceDao = deviceDao,
+            deviceProfiler = deviceProfiler,
+            ioDispatcher = Dispatchers.Unconfined,
+            coroutineScope = this,
+            scanDelayMs = 0L
+        )
+
+        val job1 = viewModel.requestUsageAccess()
+        job1.join()
+        assertEquals(Settings.ACTION_USAGE_ACCESS_SETTINGS, viewModel.uiState.value.deepLinkAction)
+        viewModel.onDeepLinkHandled()
+
+        val job2 = viewModel.triggerUsageAccessDeepLink()
+        job2.join()
+        assertEquals(Settings.ACTION_USAGE_ACCESS_SETTINGS, viewModel.uiState.value.deepLinkAction)
+    }
+
+    @Test
+    fun testSkipUsageAccessRecordsDeniedAndAdvancesToDone() = runBlocking {
+        val viewModel = OnboardingViewModel(
+            consentDao = consentDao,
+            deviceDao = deviceDao,
+            deviceProfiler = deviceProfiler,
+            ioDispatcher = Dispatchers.Unconfined,
+            coroutineScope = this,
+            scanDelayMs = 0L
+        )
+
+        viewModel.confirmTierAndProceed()
+        assertEquals(OnboardingStep.USAGE_ACCESS_CONSENT, viewModel.uiState.value.step)
+
+        val job = viewModel.skipUsageAccess()
+        job.join()
+
+        // Denied consent should be recorded for PACKAGE_USAGE_STATS
+        val record = consentDao.findByKey(ConsentKeys.PACKAGE_USAGE_STATS)
+        assertNotNull(record)
+        assertEquals(ConsentState.DENIED, record?.state)
+
+        // Step should transition to DONE
+        assertEquals(OnboardingStep.DONE, viewModel.uiState.value.step)
+    }
+
+    @Test
+    fun testCompleteOnboardingAdvancesToDone() {
+        val viewModel = OnboardingViewModel(
+            consentDao = consentDao,
+            deviceDao = deviceDao,
+            deviceProfiler = deviceProfiler,
+            ioDispatcher = Dispatchers.Unconfined,
+            coroutineScope = CoroutineScope(Dispatchers.Unconfined),
+            scanDelayMs = 0L
+        )
+
+        viewModel.confirmTierAndProceed()
+        assertEquals(OnboardingStep.USAGE_ACCESS_CONSENT, viewModel.uiState.value.step)
+
+        viewModel.completeOnboarding()
+        assertEquals(OnboardingStep.DONE, viewModel.uiState.value.step)
+    }
+
+    @Test
+    fun testEndToEndOnboardingFlow() = runBlocking {
+        val viewModel = OnboardingViewModel(
+            consentDao = consentDao,
+            deviceDao = deviceDao,
+            deviceProfiler = deviceProfiler,
+            ioDispatcher = Dispatchers.Unconfined,
+            coroutineScope = this,
+            scanDelayMs = 0L
+        )
+
+        // 1. Initial Step: PRIVACY_CONSENT
+        assertEquals(OnboardingStep.PRIVACY_CONSENT, viewModel.uiState.value.step)
+
+        // 2. Accept Privacy Consent -> Scans device -> TIER_DISPLAY
+        val consentJob = viewModel.acceptConsent()
+        consentJob.join()
+        assertEquals(OnboardingStep.TIER_DISPLAY, viewModel.uiState.value.step)
+        assertEquals(ConsentState.GRANTED, consentDao.getState(ConsentKeys.AUDIT_LOG))
+
+        // 3. Confirm Tier -> USAGE_ACCESS_CONSENT
+        viewModel.confirmTierAndProceed()
+        assertEquals(OnboardingStep.USAGE_ACCESS_CONSENT, viewModel.uiState.value.step)
+
+        // 4. Open Usage Access Settings (deep link trigger)
+        val usageJob = viewModel.openUsageAccessSettings()
+        usageJob.join()
+        assertEquals(Settings.ACTION_USAGE_ACCESS_SETTINGS, viewModel.uiState.value.deepLinkAction)
+        assertEquals(ConsentState.GRANTED, consentDao.getState(ConsentKeys.PACKAGE_USAGE_STATS))
+        viewModel.onDeepLinkHandled()
+        assertNull(viewModel.uiState.value.deepLinkAction)
+
+        // 5. Complete Onboarding -> DONE
+        viewModel.completeOnboarding()
         assertEquals(OnboardingStep.DONE, viewModel.uiState.value.step)
     }
 

@@ -95,6 +95,7 @@ class Challenger2ConfirmationAuditTest {
         override suspend fun insert(record: CommandRecordEntity): Long = 1L
         override suspend fun updateResult(id: Long, intentName: String, status: String, latencyMs: Long) {}
         override suspend fun deleteOlderThan(beforeEpoch: Long) {}
+        override suspend fun deleteAll() {}
     }
 
     private class StubPolicyDecisionDao : PolicyDecisionDao {
@@ -104,6 +105,7 @@ class Challenger2ConfirmationAuditTest {
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun count(): Int = 0
+        override suspend fun deleteAll() {}
     }
 
     private class StubConfirmationDao : ConfirmationDao {
@@ -119,11 +121,15 @@ class Challenger2ConfirmationAuditTest {
         override suspend fun getForTask(taskId: Long): ConfirmationRecordEntity? = records.lastOrNull()
         override fun observeRecent(limit: Int): Flow<List<ConfirmationRecordEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
+        override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
         override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
             val idx = records.indexOfFirst { it.id == id }
             if (idx >= 0) {
                 records[idx] = records[idx].copy(userConfirmed = confirmed, respondedAt = respondedAt)
             }
+        }
+        override suspend fun deleteAll() {
+            records.clear()
         }
     }
 
@@ -153,6 +159,11 @@ class Challenger2ConfirmationAuditTest {
         override suspend fun deleteArchivedOlderThan(cutoffMs: Long) {}
         override suspend fun deleteThreadsOlderThan(cutoffMs: Long) {}
         override suspend fun countMessages(threadId: Long): Int = messages.size
+        override suspend fun deleteAll() {
+            threads.clear()
+            messages.clear()
+            flow.value = emptyList()
+        }
     }
 
     private class RecordingToolRunner : ToolRunner {

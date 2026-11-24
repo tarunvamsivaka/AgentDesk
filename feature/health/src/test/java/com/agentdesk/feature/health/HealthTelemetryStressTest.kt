@@ -57,6 +57,9 @@ class HealthTelemetryStressTest {
         override suspend fun insertResourceEvent(event: ResourceEventEntity): Long = 1L
         override fun observeResourceEvents(limit: Int): Flow<List<ResourceEventEntity>> = emptyFlow()
         override suspend fun pruneHealthSnapshots(beforeEpoch: Long) {}
+        override suspend fun deleteAll() {
+            snapshot = null
+        }
     }
 
     @Test

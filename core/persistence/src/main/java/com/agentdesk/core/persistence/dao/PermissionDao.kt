@@ -18,4 +18,7 @@ interface PermissionDao {
 
     @Query("UPDATE permission_state SET is_granted = :granted, last_checked_at = :checkedAt WHERE permission_key = :key")
     suspend fun updateGrant(key: String, granted: Boolean, checkedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM permission_state")
+    suspend fun deleteAll()
 }

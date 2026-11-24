@@ -2,6 +2,7 @@ package com.agentdesk.agent.intent
 
 import android.content.Context
 import com.agentdesk.agent.rule.Intents
+import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -21,12 +22,12 @@ import javax.inject.Singleton
 @Singleton
 class OnnxLocalSlmProvider @Inject constructor(
     private val context: Context?,
-    private val resourceGovernor: ResourceGovernor? = null,
+    private val resourceGovernor: ResourceGovernor,
     private val customModelsDir: File? = null
 ) : OnDeviceInferenceProvider {
 
-    constructor() : this(null, null, null)
-    constructor(context: Context?) : this(context, null, null)
+    constructor() : this(null, ResourceGovernor(DeviceProfiler()), null)
+    constructor(context: Context?) : this(context, if (context != null) ResourceGovernor(DeviceProfiler(context)) else ResourceGovernor(DeviceProfiler()), null)
 
     override val providerId: String = "onnx_local_slm"
 
@@ -83,7 +84,7 @@ class OnnxLocalSlmProvider @Inject constructor(
 
     override suspend fun isAvailable(): Boolean {
         // Governor check: ensure memory and thermal state allow inference
-        if (resourceGovernor != null && !resourceGovernor.canRunLlm()) {
+        if (!resourceGovernor.canRunLlm()) {
             return false
         }
         val model = findLocalModelBundle() ?: return false
@@ -92,7 +93,7 @@ class OnnxLocalSlmProvider @Inject constructor(
 
     override suspend fun classifyIntent(prompt: String, prefixKey: String): ClassifiedIntent? {
         // Enforce resource governor constraints
-        if (resourceGovernor != null && !resourceGovernor.canRunLlm()) {
+        if (!resourceGovernor.canRunLlm()) {
             releaseResources()
             return null
         }

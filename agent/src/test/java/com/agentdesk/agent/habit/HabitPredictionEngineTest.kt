@@ -56,7 +56,7 @@ class HabitPredictionEngineTest {
 
     @Test
     fun `morning calendar queries are boosted to CALENDAR_CREATE between 7 and 9 AM`() {
-        val engine = HabitPredictionEngine(FakeUserHabitDao())
+        val engine = HabitPredictionEngine(FakeUserHabitDao(), HourOfDayProvider { 8 })
 
         for (hour in 7..9) {
             val boostNext = engine.boostIntentIfHabitual("what's next", currentHour = hour)
@@ -77,7 +77,7 @@ class HabitPredictionEngineTest {
 
     @Test
     fun `morning calendar query returns null outside 7 to 9 AM window`() {
-        val engine = HabitPredictionEngine(FakeUserHabitDao())
+        val engine = HabitPredictionEngine(FakeUserHabitDao(), HourOfDayProvider { 12 })
 
         assertNull(engine.boostIntentIfHabitual("what's next", currentHour = 6))
         assertNull(engine.boostIntentIfHabitual("what's next", currentHour = 10))
@@ -87,7 +87,7 @@ class HabitPredictionEngineTest {
 
     @Test
     fun `evening alarm queries are boosted to SET_ALARM between 21 and 23 PM`() {
-        val engine = HabitPredictionEngine(FakeUserHabitDao())
+        val engine = HabitPredictionEngine(FakeUserHabitDao(), HourOfDayProvider { 22 })
 
         for (hour in 21..23) {
             val boostTomorrow = engine.boostIntentIfHabitual("tomorrow", currentHour = hour)
@@ -109,7 +109,7 @@ class HabitPredictionEngineTest {
 
     @Test
     fun `evening alarm query returns null outside 21 to 23 PM window`() {
-        val engine = HabitPredictionEngine(FakeUserHabitDao())
+        val engine = HabitPredictionEngine(FakeUserHabitDao(), HourOfDayProvider { 12 })
 
         assertNull(engine.boostIntentIfHabitual("tomorrow", currentHour = 12))
         assertNull(engine.boostIntentIfHabitual("wake me up", currentHour = 18))
@@ -118,7 +118,7 @@ class HabitPredictionEngineTest {
 
     @Test
     fun `unrelated or non-habitual query returns null`() {
-        val engine = HabitPredictionEngine(FakeUserHabitDao())
+        val engine = HabitPredictionEngine(FakeUserHabitDao(), HourOfDayProvider { 8 })
 
         assertNull(engine.boostIntentIfHabitual("play rock music", currentHour = 8))
         assertNull(engine.boostIntentIfHabitual("open settings", currentHour = 22))
@@ -149,7 +149,7 @@ class HabitPredictionEngineTest {
             )
         )
 
-        val engine = HabitPredictionEngine(dao)
+        val engine = HabitPredictionEngine(dao, HourOfDayProvider { 8 })
         val suggestions = engine.observeActiveSuggestions(hourOfDay = 8).first()
 
         assertEquals(2, suggestions.size)
@@ -171,7 +171,7 @@ class HabitPredictionEngineTest {
             )
         )
 
-        val engine = HabitPredictionEngine(dao)
+        val engine = HabitPredictionEngine(dao, HourOfDayProvider { 22 })
         val suggestions = engine.getActiveSuggestions(hourOfDay = 22)
         assertEquals(1, suggestions.size)
         assertEquals("system.set_alarm", suggestions[0])

@@ -261,7 +261,8 @@ data class ConfirmationRecordEntity(
     @ColumnInfo(name = "prompt_shown") val promptShown: String = "",
     @ColumnInfo(name = "user_confirmed") val userConfirmed: Boolean? = null,
     @ColumnInfo(name = "prompted_at") val promptedAt: Long = System.currentTimeMillis(),
-    @ColumnInfo(name = "responded_at") val respondedAt: Long? = null
+    @ColumnInfo(name = "responded_at") val respondedAt: Long? = null,
+    @ColumnInfo(name = "commandHash") val commandHash: String? = null
 )
 
 // ────────────────────────────────────────────────────────────────────────────

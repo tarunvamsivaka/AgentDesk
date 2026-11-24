@@ -70,7 +70,7 @@ class HybridRetriever @Inject constructor(
             // If FTS returned fewer results than limit, supplement with top vector matches if available
             if (candidateChunks.size < limit) {
                 val existingIds = candidateChunks.map { it.id }.toSet()
-                val extraChunks = knowledgeDao.getAllChunksWithQuantizedEmbeddings()
+                val extraChunks = knowledgeDao.getAllChunksWithQuantizedEmbeddings(KnowledgeDao.FALLBACK_SCAN_LIMIT)
                     .filter { !existingIds.contains(it.id) }
                 if (extraChunks.isNotEmpty()) {
                     candidateChunks.addAll(extraChunks)
@@ -144,7 +144,7 @@ class HybridRetriever @Inject constructor(
             }
         } else {
             // Fallback: No lexical candidates matched -> scan all stored quantized embeddings
-            val allQuantized = knowledgeDao.getAllChunksWithQuantizedEmbeddings()
+            val allQuantized = knowledgeDao.getAllChunksWithQuantizedEmbeddings(KnowledgeDao.FALLBACK_SCAN_LIMIT)
             if (allQuantized.isNotEmpty()) {
                 val scored = allQuantized.mapNotNull { chunk ->
                     val qEmb = chunk.quantizedEmbedding ?: return@mapNotNull null

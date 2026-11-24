@@ -45,4 +45,7 @@ interface TaskDao {
 
     @Query("SELECT * FROM task_step WHERE task_id = :taskId AND status = :status ORDER BY step_index ASC")
     suspend fun stepsForTaskWithStatus(taskId: Long, status: StepStatus): List<TaskStepEntity>
+
+    @Query("DELETE FROM task_execution")
+    suspend fun deleteAll()
 }

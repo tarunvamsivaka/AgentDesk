@@ -36,4 +36,7 @@ interface DeviceDao {
 
     @Query("DELETE FROM device_health_snapshot WHERE captured_at < :beforeEpoch")
     suspend fun pruneHealthSnapshots(beforeEpoch: Long)
+
+    @Query("DELETE FROM device_health_snapshot")
+    suspend fun deleteAll()
 }
