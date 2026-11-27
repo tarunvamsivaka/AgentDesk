@@ -10,11 +10,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -147,6 +150,7 @@ private fun InferenceTierChip(
 @Composable
 private fun ChatBubble(message: ChatMessage) {
     val isUser = message.sender == MessageSender.USER
+    val speakerLabel = if (isUser) "You said" else "Agent said"
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -161,7 +165,11 @@ private fun ChatBubble(message: ChatMessage) {
                 MaterialTheme.colorScheme.primary
             else
                 MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.widthIn(max = 300.dp)
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$speakerLabel: ${message.text}"
+                }
         ) {
             Text(
                 text = message.text,
@@ -179,7 +187,11 @@ private fun ChatBubble(message: ChatMessage) {
 @Composable
 private fun TypingIndicator() {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Agent is thinking"
+            },
         horizontalArrangement = Arrangement.Start
     ) {
         Surface(
@@ -228,6 +240,17 @@ private fun InputBar(
             modifier = Modifier.weight(1f),
             placeholder = { Text("Ask anything…") },
             enabled = isEnabled,
+            trailingIcon = if (isEnabled && text.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onTextChange("") }) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear input",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else null,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSend() }),
             singleLine = false,
@@ -238,7 +261,18 @@ private fun InputBar(
             onClick = onSend,
             enabled = isEnabled && text.isNotBlank()
         ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+            if (!isEnabled) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send message"
+                )
+            }
         }
     }
 }

@@ -31,8 +31,9 @@ class Redactor @Inject constructor() {
         val hasDigit = input.any { it in '0'..'9' }
         val hasPemHeader = "-----BEGIN" in input
         val hasTokenPrefix = "ghp_" in input || "github_pat_" in input || "AKIA" in input || "AIza" in input
+        val hasBearer = input.contains("bearer", ignoreCase = true)
 
-        if (!hasAt && !hasColonOrEqual && !hasDigit && !hasPemHeader && !hasTokenPrefix) {
+        if (!hasAt && !hasColonOrEqual && !hasDigit && !hasPemHeader && !hasTokenPrefix && !hasBearer) {
             return input
         }
 
@@ -54,13 +55,13 @@ class Redactor @Inject constructor() {
                     }
                 }
                 val chunk = input.substring(start, end)
-                sb.append(redactChunk(chunk, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix))
+                sb.append(redactChunk(chunk, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix, hasBearer))
                 start = end
             }
             return sb.toString()
         }
 
-        return redactChunk(input, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix)
+        return redactChunk(input, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix, hasBearer)
     }
 
     private fun redactChunk(
@@ -69,7 +70,8 @@ class Redactor @Inject constructor() {
         hasColonOrEqual: Boolean,
         hasDigit: Boolean,
         hasPemHeader: Boolean,
-        hasTokenPrefix: Boolean
+        hasTokenPrefix: Boolean,
+        hasBearer: Boolean
     ): String {
         var result = chunk
 
@@ -91,7 +93,12 @@ class Redactor @Inject constructor() {
             result = JWT_PATTERN.replace(result, "[TOKEN]")
         }
 
-        // 4. Generic key-value tokens (token=..., secret:..., password:...)
+        // 3b. Standalone Bearer auth tokens
+        if (hasBearer) {
+            result = BEARER_PATTERN.replace(result, "[TOKEN]")
+        }
+
+        // 4. Generic key-value & JSON/quoted tokens (token=..., "access_token": "...")
         // Guarded against already-redacted placeholders and multi-line matching
         if (hasColonOrEqual) {
             result = TOKEN_PATTERN.replace(result, "[TOKEN]")
@@ -174,7 +181,10 @@ class Redactor @Inject constructor() {
 
         private val PRIVATE_KEY_PATTERN = Regex("""-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----""")
         private val URL_WITH_CREDS = Regex("""https?://[^@\s]+:[^@\s]+@[^\s]+""")
-        private val TOKEN_PATTERN = Regex("""(?i)\b(token|secret|key|password|bearer|api_key)[^\S\r\n]*[:=][^\S\r\n]*(?!\[(?:TOKEN|KEY|CARD|ID|PHONE|EMAIL|URL\+CREDS)\])\S+""")
+        private val TOKEN_PATTERN = Regex(
+            """(?i)["'`]?\b(?:token|secret|key|password|bearer|api_key|access_token|refresh_token|private_key)\b["'`]?[^\S\r\n]*[:=][^\S\r\n]*(?!\[(?:TOKEN|KEY|CARD|ID|PHONE|EMAIL|URL\+CREDS)\])(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)"""
+        )
+        private val BEARER_PATTERN = Regex("""(?i)\bbearer\s+[a-zA-Z0-9_\-\.=]+""")
 
         private val CLOUD_AWS_KEY = Regex("""\b(AKIA|ASIA|AROA|AIDA|AGPA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b""")
         private val CLOUD_GOOGLE_KEY = Regex("""\bAIza[0-9A-Za-z\-_]{35,45}\b""")

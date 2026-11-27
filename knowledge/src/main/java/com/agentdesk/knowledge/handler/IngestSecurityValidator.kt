@@ -65,15 +65,21 @@ object IngestSecurityValidator {
             return false
         }
 
-        // 2. Reject path traversal and null bytes
+        // 2. Reject path traversal and null bytes (iteratively decode to catch double-encoded %252e%252e)
         if (path.contains("\u0000") || path.contains("%00")) {
             return false
         }
-        val decodedPath = (try {
-            java.net.URLDecoder.decode(path, "UTF-8")
-        } catch (_: Exception) {
-            path
-        }) ?: path
+        var decodedPath = path.replace('\\', '/')
+        repeat(3) {
+            val next = try {
+                java.net.URLDecoder.decode(decodedPath, "UTF-8").replace('\\', '/')
+            } catch (_: Exception) {
+                decodedPath
+            }
+            if (next.contains("\u0000")) return false
+            if (next == decodedPath) return@repeat
+            decodedPath = next
+        }
         val canonicalPath = (try {
             File(decodedPath).canonicalPath
         } catch (_: Exception) {

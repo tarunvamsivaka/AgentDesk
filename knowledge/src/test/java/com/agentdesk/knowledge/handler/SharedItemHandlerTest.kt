@@ -147,6 +147,13 @@ class SharedItemHandlerTest {
             )
         )
 
+        // Double URL encoded traversal %252e%252e%252f must be rejected
+        org.junit.Assert.assertFalse(
+            IngestSecurityValidator.isUriStringSafe(
+                uriString = "content://com.agentdesk.provider/%252e%252e%252fdatabases/agentdesk.db"
+            )
+        )
+
         // Databases / private path must be rejected
         org.junit.Assert.assertFalse(
             IngestSecurityValidator.isUriStringSafe(

@@ -158,6 +158,20 @@ class RedactorTest {
     }
 
     @Test
+    fun `redacts standalone bearer tokens and json quoted credentials`() {
+        val bearerInput = "Authorization: Bearer my_opaque_token_98765"
+        val bearerRedacted = redactor.redact(bearerInput)
+        assertFalse(bearerRedacted.contains("my_opaque_token_98765"))
+        assertTrue(bearerRedacted.contains("[TOKEN]"))
+
+        val jsonInput = """{"access_token": "super secret val", "refresh_token": "rt_12345"}"""
+        val jsonRedacted = redactor.redact(jsonInput)
+        assertFalse(jsonRedacted.contains("super secret val"))
+        assertFalse(jsonRedacted.contains("rt_12345"))
+        assertTrue(jsonRedacted.contains("[TOKEN]"))
+    }
+
+    @Test
     fun `places sensitive tokens across 4000 char boundary in 12000 char string and asserts 100 percent redaction`() {
         // Place secret.user@example.com spanning across the 3995..4018 index boundary
         val prefix = "a".repeat(3995)

@@ -109,6 +109,11 @@ open class CommandGateway @Inject constructor(
         const val STATUS_NEEDS_CONFIRMATION = "NEEDS_CONFIRMATION"
         const val STATUS_UNKNOWN = "UNKNOWN"
 
+        /** Precompiled regex for compound clause splitting (avoids per-command Regex allocation). */
+        private val CLAUSE_SPLIT_REGEX = Regex(
+            """(?i)(?:\s+(?:and\s+then|then|&\s+then|and|&)\s+|;\s*)(?=(?:set|create|add|send|call|dial|email|open|launch|note|search|find|turn|toggle|remind|schedule|draft|check)\b)"""
+        )
+
         fun intentToToolId(intentName: String): String = when (intentName) {
             Intents.SET_ALARM       -> "set_alarm"
             Intents.SET_TIMER       -> "set_timer"
@@ -399,9 +404,13 @@ open class CommandGateway @Inject constructor(
 
     @VisibleForTesting
     internal fun decomposeIntoClauses(rawInput: String): List<String> {
-        val splitRegex = Regex(
-            """(?i)(?:\s+(?:and\s+then|then|&\s+then|and|&)\s+|;\s*)(?=(?:set|create|add|send|call|dial|email|open|launch|note|search|find|turn|toggle|remind|schedule|draft|check)\b)"""
-        )
+        if (!rawInput.contains(';') &&
+            !rawInput.contains('&') &&
+            !rawInput.contains("then", ignoreCase = true) &&
+            !rawInput.contains("and", ignoreCase = true)
+        ) {
+            return if (rawInput.isBlank()) emptyList() else listOf(rawInput.trim())
+        }
 
         // Track whether each character position is enclosed within single/double or unicode curly quotes (P2-1)
         val inQuote = BooleanArray(rawInput.length)
@@ -423,7 +432,7 @@ open class CommandGateway @Inject constructor(
             }
         }
 
-        val allMatches = splitRegex.findAll(rawInput).toList()
+        val allMatches = CLAUSE_SPLIT_REGEX.findAll(rawInput).toList()
         val validMatches = mutableListOf<MatchResult>()
         var currentClauseStart = 0
 

@@ -117,7 +117,7 @@ fun AuditScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (events.isEmpty()) {
-                item {
+                item(key = "empty_audit_state", contentType = "empty_state") {
                     Text(
                         text = stringResource(R.string.audit_empty),
                         style = MaterialTheme.typography.bodySmall,
@@ -125,11 +125,15 @@ fun AuditScreen(
                     )
                 }
             }
-            items(events, key = { it.id }) { event ->
+            items(
+                items = events,
+                key = { it.id },
+                contentType = { "audit_event" }
+            ) { event ->
                 AuditRow(event)
             }
             if (rejected.isNotEmpty()) {
-                item {
+                item(key = "blocked_header", contentType = "header") {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = stringResource(R.string.audit_blocked_by_policy),
@@ -138,7 +142,11 @@ fun AuditScreen(
                         modifier = Modifier.semantics { heading() }
                     )
                 }
-                items(rejected, key = { it.id }) { decision ->
+                items(
+                    items = rejected,
+                    key = { it.id },
+                    contentType = { "rejected_decision" }
+                ) { decision ->
                     RejectedRow(decision)
                 }
             }
