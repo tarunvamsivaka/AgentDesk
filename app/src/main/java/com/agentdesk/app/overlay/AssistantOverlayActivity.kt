@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,127 +46,24 @@ import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.app.voice.OfflineVoiceController
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.security.AppLockManager
-import com.agentdesk.core.security.AppLockState
+import com.agentdesk.core.security.lock.VerifyPinResult
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Overlay view presentation states.
- */
-enum class OverlayViewState {
-    CHECKING,
-    LOCKED,
-    CONTENT
-}
-
-/**
- * Pure evaluator for overlay presentation state.
- */
-fun resolveOverlayViewState(
-    isLocked: Boolean,
-    isLockEnabled: Boolean = true,
-    isLockChecked: Boolean = true
-): OverlayViewState {
-    if (!isLockChecked) return OverlayViewState.CHECKING
-    if (isLockEnabled && isLocked) return OverlayViewState.LOCKED
-    return OverlayViewState.CONTENT
-}
-
-/**
- * Controller orchestrating state transitions and security invariants for AssistantOverlay.
- */
-class AssistantOverlayStateController(
-    private val appLockManager: AppLockManager,
-    private val voiceController: OfflineVoiceController? = null,
-    private val onVoiceStop: () -> Unit = { voiceController?.stopListening() },
-    private val onFinishActivity: () -> Unit = {},
-    private val onUpdateWindowSecure: (Boolean) -> Unit = {}
-) {
-    var isLockChecked: Boolean = false
-        private set
-
-    var isLocked: Boolean = false
-        private set
-
-    var lockError: String? = null
-        private set
-
-    val viewState: OverlayViewState
-        get() = resolveOverlayViewState(
-            isLocked = isLocked,
-            isLockEnabled = appLockManager.isLockEnabled(),
-            isLockChecked = isLockChecked
-        )
-
-    val canStartVoice: Boolean
-        get() = viewState == OverlayViewState.CONTENT
-
-    suspend fun checkInitialLockState() {
-        val lockEnabled = appLockManager.isLockEnabledAsync()
-        if (lockEnabled) {
-            onUpdateWindowSecure(true)
-            isLocked = appLockManager.isLocked()
-        } else {
-            onUpdateWindowSecure(false)
-            isLocked = false
-        }
-        isLockChecked = true
-    }
-
-    fun onLockStateChanged(newLockState: AppLockState) {
-        if (isLockChecked && appLockManager.isLockEnabled()) {
-            if (newLockState == AppLockState.LOCKED) {
-                onVoiceStop()
-                isLocked = true
-                lockError = null
-            } else if (newLockState == AppLockState.UNLOCKED) {
-                isLocked = false
-                lockError = null
-            }
-        }
-    }
-
-    suspend fun submitPin(pin: String): Boolean {
-        return if (appLockManager.verifyPin(pin)) {
-            isLocked = false
-            lockError = null
-            true
-        } else {
-            lockError = "Incorrect PIN."
-            false
-        }
-    }
-
-    fun onBiometricSuccess() {
-        isLocked = false
-        lockError = null
-    }
-
-    fun onBiometricFailure() {
-        lockError = "Authentication failed. Try again."
-    }
-
-    fun onBiometricError(errorMessage: String) {
-        lockError = errorMessage
-    }
-
-    fun dismissOrCancel() {
-        onFinishActivity()
-    }
-}
-
-/**
  * AssistantOverlayActivity — Translucent floating assistant bottom-sheet.
- *
- * Inherits from [FragmentActivity] to satisfy biometric prompt host integration
- * requirements and enforce AppLock challenge verification before assistant interaction.
  *
  * Catches [android.intent.action.ASSIST] without forcing a jarring full-screen
  * context switch over the foreground application.
  *
  * Supports typed and 100% offline voice command execution with immediate feedback,
  * while maintaining Zero Cloud Egress.
+ *
+ * AppLock & Privacy:
+ * - Guarantees [FLAG_SECURE] window protection.
+ * - Enforces [LockScreen] rendering when AppLock is active, completely suppressing
+ *   [CommandGateway] and [OfflineVoiceController] until verified.
  */
 @AndroidEntryPoint
 class AssistantOverlayActivity : FragmentActivity() {
@@ -184,23 +80,22 @@ class AssistantOverlayActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Check app lock privacy flag and update window security
-        lifecycleScope.launch {
-            val lockEnabled = appLockManager.isLockEnabledAsync()
-            updateWindowSecureFlag(lockEnabled)
-        }
+        // Enforce window privacy on overlay immediately per AGENTS.md 5.5
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
 
         val autoStartVoice = intent?.action == ShortcutHelper.ACTION_VOICE_COMMAND
 
         setContent {
             AgentDeskTheme {
                 AssistantOverlayRoot(
-                    activity = this,
                     appLockManager = appLockManager,
                     commandGateway = commandGateway,
                     voiceController = voiceController,
                     autoStartVoice = autoStartVoice,
-                    onUpdateWindowSecure = { isSecure -> updateWindowSecureFlag(isSecure) },
+                    activity = this,
                     onDismiss = { finish() },
                     onOpenFullChat = { prompt ->
                         val chatIntent = Intent(this, MainActivity::class.java).apply {
@@ -215,26 +110,6 @@ class AssistantOverlayActivity : FragmentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        lifecycleScope.launch {
-            val lockEnabled = appLockManager.isLockEnabledAsync()
-            updateWindowSecureFlag(lockEnabled)
-        }
-    }
-
-    fun updateWindowSecureFlag(isSecure: Boolean) {
-        val win = window ?: return
-        if (isSecure) {
-            win.setFlags(
-                WindowManager.LayoutParams.FLAG_SECURE,
-                WindowManager.LayoutParams.FLAG_SECURE
-            )
-        } else {
-            win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         voiceController.destroy()
@@ -242,137 +117,120 @@ class AssistantOverlayActivity : FragmentActivity() {
 }
 
 @Composable
-fun AssistantOverlayRoot(
-    activity: FragmentActivity,
+private fun AssistantOverlayRoot(
     appLockManager: AppLockManager,
     commandGateway: CommandGateway,
     voiceController: OfflineVoiceController,
     autoStartVoice: Boolean,
-    onUpdateWindowSecure: (Boolean) -> Unit = {},
+    activity: FragmentActivity,
     onDismiss: () -> Unit,
     onOpenFullChat: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
     var isLocked by rememberSaveable { mutableStateOf(false) }
     var lockError by rememberSaveable { mutableStateOf<String?>(null) }
-    var isVerifyingPin by remember { mutableStateOf(false) }
-
-    val currentLockState by appLockManager.lockState.collectAsState()
+    var lockoutSeconds by remember { mutableStateOf(0L) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         if (!isLockChecked) {
             val lockEnabled = appLockManager.isLockEnabledAsync()
+            isLocked = lockEnabled
             if (lockEnabled) {
-                onUpdateWindowSecure(true)
-                isLocked = appLockManager.isLocked()
-            } else {
-                onUpdateWindowSecure(false)
-                isLocked = false
+                lockoutSeconds = appLockManager.getRemainingLockoutMillis() / 1000L
             }
             isLockChecked = true
         }
     }
 
-    LaunchedEffect(currentLockState) {
-        if (isLockChecked && appLockManager.isLockEnabled()) {
-            if (currentLockState == AppLockState.LOCKED) {
-                voiceController.stopListening()
-                isLocked = true
-                lockError = null
-            } else if (currentLockState == AppLockState.UNLOCKED) {
-                isLocked = false
-                lockError = null
-            }
-        }
-    }
-
-    val isLockEnabled = appLockManager.isLockEnabled()
-    val viewState = resolveOverlayViewState(
-        isLocked = isLocked,
-        isLockEnabled = isLockEnabled,
-        isLockChecked = isLockChecked
-    )
-
-    when (viewState) {
-        OverlayViewState.CHECKING -> {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = Color.Transparent
-            ) {}
-        }
-        OverlayViewState.LOCKED -> {
-            BackHandler {
-                onDismiss()
-            }
-            Box(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                LockScreen(
-                    onBiometricRequest = {
-                        appLockManager.authenticate(
-                            activity = activity,
-                            onSuccess = {
+    if (!isLockChecked) {
+        // Safe scrim while resolving security status
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+        )
+    } else if (isLocked) {
+        // AppLock enforcement: Voice and CommandGateway are fully suppressed
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            LockScreen(
+                onBiometricRequest = {
+                    appLockManager.authenticate(
+                        activity = activity,
+                        onSuccess = {
+                            isLocked = false
+                            lockError = null
+                            lockoutSeconds = 0L
+                        },
+                        onFailure = {
+                            val rem = appLockManager.getRemainingLockoutMillis() / 1000L
+                            lockoutSeconds = rem
+                            lockError = if (rem > 0) "Locked out for ${rem}s." else "Authentication failed. Try again."
+                        },
+                        onError = { msg -> lockError = msg }
+                    )
+                },
+                onPinSubmit = { pin ->
+                    scope.launch {
+                        when (val result = appLockManager.verifyPin(pin)) {
+                            is VerifyPinResult.Unlocked -> {
                                 isLocked = false
                                 lockError = null
-                            },
-                            onFailure = {
-                                lockError = "Authentication failed. Try again."
-                            },
-                            onError = { msg ->
-                                lockError = msg
+                                lockoutSeconds = 0L
                             }
-                        )
-                    },
-                    onPinSubmit = { pin ->
-                        if (!isVerifyingPin) {
-                            isVerifyingPin = true
-                            scope.launch {
-                                try {
-                                    if (appLockManager.verifyPin(pin)) {
-                                        isLocked = false
-                                        lockError = null
-                                    } else {
-                                        lockError = "Incorrect PIN."
-                                    }
-                                } finally {
-                                    isVerifyingPin = false
+                            is VerifyPinResult.LockedOut -> {
+                                val rem = (result.remainingMillis + 999L) / 1000L
+                                lockoutSeconds = rem
+                                lockError = "Too many failed attempts. Try again in ${rem}s."
+                            }
+                            is VerifyPinResult.InvalidPin -> {
+                                lockoutSeconds = 0L
+                                lockError = if (result.remainingAttempts > 0) {
+                                    "Incorrect PIN. ${result.remainingAttempts} attempts remaining."
+                                } else {
+                                    "Incorrect PIN."
                                 }
                             }
                         }
-                    },
-                    errorMessage = lockError
-                )
+                    }
+                },
+                errorMessage = lockError,
+                remainingLockoutSeconds = lockoutSeconds,
+                modifier = Modifier.fillMaxSize()
+            )
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close overlay",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+            // Allow user to dismiss overlay without unlocking
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close overlay",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
             }
         }
-        OverlayViewState.CONTENT -> {
-            AssistantOverlayContent(
-                commandGateway = commandGateway,
-                voiceController = voiceController,
-                autoStartVoice = autoStartVoice,
-                onDismiss = onDismiss,
-                onOpenFullChat = onOpenFullChat
-            )
-        }
+    } else {
+        AssistantOverlayContent(
+            commandGateway = commandGateway,
+            voiceController = voiceController,
+            autoStartVoice = autoStartVoice,
+            onDismiss = onDismiss,
+            onOpenFullChat = onOpenFullChat
+        )
     }
 }
 
 @Composable
-fun AssistantOverlayContent(
+private fun AssistantOverlayContent(
     commandGateway: CommandGateway,
     voiceController: OfflineVoiceController,
     autoStartVoice: Boolean,
@@ -487,14 +345,14 @@ fun AssistantOverlayContent(
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = Color(0xFF22C55E).copy(alpha = 0.15f)
                         ) {
                             Text(
                                 text = "Zero-Cloud",
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = Color(0xFF22C55E)
                             )
                         }
                     }
@@ -590,9 +448,9 @@ fun AssistantOverlayContent(
                                                 is CommandOutcome.Executed -> outcome.message
                                                 is CommandOutcome.Rejected -> "Blocked by policy: ${outcome.reason}"
                                                 is CommandOutcome.NeedsUserConfirmation -> "Action requires confirmation: ${outcome.prompt}"
-                                                is CommandOutcome.SecurityViolation -> "Security violation: ${outcome.reason}"
                                                 is CommandOutcome.Unknown -> "I didn't recognize that command."
                                                 is CommandOutcome.Clarification -> "Please clarify your request."
+                                                is CommandOutcome.SecurityViolation -> "Security violation: ${outcome.reason}"
                                             }
                                         } catch (e: Exception) {
                                             lastOutcomeMessage = "Error: ${e.message}"

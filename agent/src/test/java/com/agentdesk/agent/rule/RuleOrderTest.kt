@@ -1,6 +1,9 @@
 package com.agentdesk.agent.rule
 
+import com.agentdesk.agent.rule.Intents
+import com.agentdesk.agent.rule.RuleEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Test
 

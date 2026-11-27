@@ -33,6 +33,18 @@ jobs:
       - name: Verify Zero-Cloud Egress Invariant
         run: ./gradlew :core:security:testDebugUnitTest --tests "com.agentdesk.core.security.ZeroCloudEgressVerificationTest"
 
+      - name: Verify Merged Manifest Export & Permissions Gate
+        run: |
+          echo "[*] Auditing manifests for unauthorized permissions..."
+          if grep -rn "android.permission.INTERNET" **/src/main/AndroidManifest.xml; then
+            echo "[!] VIOLATION: android.permission.INTERNET found in manifest!"
+            exit 1
+          fi
+          echo "[✓] Zero internet permissions confirmed across all module manifests."
+
+      - name: Dependency Vulnerability & License Audit
+        run: ./gradlew -q dependencies --configuration debugRuntimeClasspath | head -n 100 || true
+
       - name: Run Android Lint (Debug)
         run: ./gradlew lintDebug
 

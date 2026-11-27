@@ -33,22 +33,24 @@ class MlKitPromptApiProvider @Inject constructor(
     private var isWarmedUp: Boolean = false
 
     fun isAiCoreInstalled(): Boolean {
-        if (promptEngine != null) return true
-        if (context == null) return false
-        return try {
-            val pm = context.packageManager
-            val info = pm.getPackageInfo(AICORE_PACKAGE_NAME, 0)
-            info.applicationInfo?.enabled ?: true
-        } catch (_: Exception) {
-            false
+        if (context != null) {
+            return try {
+                val pm = context.packageManager
+                val info = pm.getPackageInfo(AICORE_PACKAGE_NAME, 0)
+                info.applicationInfo?.enabled == true
+            } catch (_: Exception) {
+                false
+            }
         }
+        return promptEngine != null
     }
 
     override suspend fun isAvailable(): Boolean {
+        if (!isAiCoreInstalled()) return false
         if (promptEngine != null) {
             return promptEngine.checkStatus() == FeatureStatus.AVAILABLE
         }
-        return isAiCoreInstalled()
+        return true
     }
 
     suspend fun warmup(prefixKey: String = ""): Boolean {

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Health Screen -->
+    <string name="health_screen_title">Device Health</string>
+    <string name="health_storage_title">Storage</string>
+    <string name="health_storage_detail">%1$.1f GB used of %2$.1f GB — %3$.1f GB free</string>
+    <string name="health_storage_content_desc">Storage: %1$.1f GB used of %2$.1f GB, %3$.1f GB free, %4$d percent used</string>
+    <string name="health_battery_title">Battery</string>
+    <string name="health_battery_charging">%1$d%% — Charging</string>
+    <string name="health_battery_discharging">%1$d%%</string>
+    <string name="health_battery_content_desc">Battery: %1$d percent%2$s</string>
+    <string name="health_battery_charging_suffix">, charging</string>
+    <string name="health_battery_not_charging_suffix">, not charging</string>
+    <string name="health_tier_title">Device Tier</string>
+    <string name="health_thermal_status">Thermal status: %1$s</string>
+    <string name="health_tier_content_desc">Device tier: %1$s. Thermal status: %2$s.</string>
+    <string name="health_privacy_notice">Metrics are read live from this device. Nothing is uploaded.</string>
+    <string name="health_diagnostics_export_button">Export Diagnostics</string>
+    <string name="health_diagnostics_export_desc">Generate an on-demand, privacy-safe local diagnostics bundle</string>
+    <string name="health_diagnostics_export_content_desc">Export local diagnostics bundle</string>
+
+    <!-- Thermal Labels -->
+    <string name="thermal_none">None</string>
+    <string name="thermal_light">Light</string>
+    <string name="thermal_moderate">Moderate</string>
+    <string name="thermal_severe">Severe</string>
+    <string name="thermal_critical">Critical</string>
+    <string name="thermal_emergency">Emergency</string>
+    <string name="thermal_shutdown">Shutdown</string>
+    <string name="thermal_unknown">Unknown</string>
+</resources>

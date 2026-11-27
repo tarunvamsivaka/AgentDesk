@@ -180,4 +180,96 @@ class RedactorTest {
         assertTrue("Result must contain [EMAIL] placeholder", result.contains("[EMAIL]"))
         assertTrue("Result must contain [PHONE] placeholder", result.contains("[PHONE]"))
     }
+
+    @Test
+    fun `redacts valid Luhn credit cards`() {
+        val visa = "Card: 4111 1111 1111 1111"
+        val stripe = "Test: 4242-4242-4242-4242"
+        val testVisa = "Diagnostic card: 4532 0150 1234 5678"
+        assertEquals("Card: [CARD]", redactor.redact(visa))
+        assertEquals("Test: [CARD]", redactor.redact(stripe))
+        assertEquals("Diagnostic card: [CARD]", redactor.redact(testVisa))
+    }
+
+    @Test
+    fun `does not redact numbers failing Luhn checksum as cards`() {
+        val nonCard = "Tracking number 1234567890123456 in system"
+        val invalidCard = "Invalid digits 4111 1111 1111 1112 here"
+        assertEquals(nonCard, redactor.redact(nonCard))
+        assertEquals(invalidCard, redactor.redact(invalidCard))
+    }
+
+    @Test
+    fun `redacts standalone JSON Web Tokens`() {
+        val jwt = "Session token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c expired"
+        val result = redactor.redact(jwt)
+        assertFalse(result.contains("eyJhbGciOi"))
+        assertEquals("Session token [TOKEN] expired", result)
+    }
+
+    @Test
+    fun `redacts PEM private keys`() {
+        val rsaKey = """
+            Config loaded:
+            -----BEGIN RSA PRIVATE KEY-----
+            MIIEowIBAAKCAQEA0Y1+kH6z7gJ...
+            -----END RSA PRIVATE KEY-----
+            Done.
+        """.trimIndent()
+
+        val genericKey = """
+            Key:
+            -----BEGIN PRIVATE KEY-----
+            MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg...
+            -----END PRIVATE KEY-----
+        """.trimIndent()
+
+        val opensshKey = """
+            -----BEGIN OPENSSH PRIVATE KEY-----
+            b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAA...
+            -----END OPENSSH PRIVATE KEY-----
+        """.trimIndent()
+
+        val redactedRsa = redactor.redact(rsaKey)
+        val redactedGeneric = redactor.redact(genericKey)
+        val redactedOpenssh = redactor.redact(opensshKey)
+
+        assertFalse(redactedRsa.contains("MIIEowIBAAKCAQEA0Y1+"))
+        assertFalse(redactedGeneric.contains("MIGHAgEAMBMGByqGSM49"))
+        assertFalse(redactedOpenssh.contains("b3BlbnNzaC1rZXktdjEA"))
+
+        assertTrue(redactedRsa.contains("[KEY]"))
+        assertTrue(redactedGeneric.contains("[KEY]"))
+        assertTrue(redactedOpenssh.contains("[KEY]"))
+    }
+
+    @Test
+    fun `redacts cloud and developer tokens`() {
+        val aws = "AWS key is AKIAIOSFODNN7EXAMPLE."
+        val google = "Maps key: AIzaSyD-1234567890abcdefghijklmnopqrstuv"
+        val githubPat = "Export GITHUB_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyzAB"
+        val githubPatFine = "Fine grained: github_pat_11AAAAAAA0123456789abcdefghijklmnopqrstuvwxyz"
+
+        assertEquals("AWS key is [TOKEN].", redactor.redact(aws))
+        assertEquals("Maps key: [TOKEN]", redactor.redact(google))
+        assertEquals("Export GITHUB_TOKEN=[TOKEN]", redactor.redact(githubPat))
+        assertEquals("Fine grained: [TOKEN]", redactor.redact(githubPatFine))
+    }
+
+    @Test
+    fun `redacts national IDs including SSN, PAN, and Aadhaar`() {
+        val ssn = "Social Security: 123-45-6789"
+        val pan = "Tax ID: ABCDE1234F"
+        val aadhaar = "Resident UID: 2345 6789 0123"
+
+        assertEquals("Social Security: [ID]", redactor.redact(ssn))
+        assertEquals("Tax ID: [ID]", redactor.redact(pan))
+        assertEquals("Resident UID: [ID]", redactor.redact(aadhaar))
+    }
+
+    @Test
+    fun `phone word boundary guards prevent partial matches on identifiers`() {
+        val identifier = "Processing order var_12345678901234_temp and item_555123456789"
+        assertEquals(identifier, redactor.redact(identifier))
+    }
 }

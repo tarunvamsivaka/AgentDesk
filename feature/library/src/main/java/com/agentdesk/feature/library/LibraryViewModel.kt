@@ -1,6 +1,7 @@
 package com.agentdesk.feature.library
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.persistence.dao.NoteDao
@@ -18,6 +19,7 @@ import java.util.Locale
 import javax.inject.Inject
 
 /** UI state of the library import flow. */
+@Immutable
 sealed class LibraryUiState {
     object Idle : LibraryUiState()
     object Indexing : LibraryUiState()
@@ -26,6 +28,7 @@ sealed class LibraryUiState {
 }
 
 /** UI representation of a saved note. */
+@Immutable
 data class NoteUi(
     val id: String,
     val title: String,

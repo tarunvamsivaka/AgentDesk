@@ -1,6 +1,7 @@
 package com.agentdesk.feature.onboarding
 
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.common.model.ConsentState
@@ -36,6 +37,7 @@ enum class OnboardingStep {
     }
 }
 
+@Immutable
 data class OnboardingUiState(
     val step: OnboardingStep = OnboardingStep.PRIVACY_CONSENT,
     val scanProgress: Float = 0f,

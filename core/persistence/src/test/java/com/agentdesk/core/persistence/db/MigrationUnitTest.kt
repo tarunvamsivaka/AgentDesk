@@ -9,7 +9,7 @@ class MigrationUnitTest {
     @Test
     fun testAllMigrationsDefinedInSequence() {
         val migrations = Migrations.ALL_MIGRATIONS
-        assertEquals(13, migrations.size)
+        assertEquals(17, migrations.size)
 
         assertEquals(1, migrations[0].startVersion)
         assertEquals(2, migrations[0].endVersion)
@@ -49,6 +49,18 @@ class MigrationUnitTest {
 
         assertEquals(13, migrations[12].startVersion)
         assertEquals(14, migrations[12].endVersion)
+
+        assertEquals(7, migrations[13].startVersion)
+        assertEquals(8, migrations[13].endVersion)
+
+        assertEquals(8, migrations[14].startVersion)
+        assertEquals(9, migrations[14].endVersion)
+
+        assertEquals(9, migrations[15].startVersion)
+        assertEquals(10, migrations[15].endVersion)
+
+        assertEquals(7, migrations[16].startVersion)
+        assertEquals(10, migrations[16].endVersion)
     }
 
     @Test
@@ -66,5 +78,9 @@ class MigrationUnitTest {
         assertNotNull(Migrations.MIGRATION_11_14)
         assertNotNull(Migrations.MIGRATION_12_14)
         assertNotNull(Migrations.MIGRATION_13_14)
+        assertNotNull(Migrations.MIGRATION_7_8)
+        assertNotNull(Migrations.MIGRATION_8_9)
+        assertNotNull(Migrations.MIGRATION_9_10)
+        assertNotNull(Migrations.MIGRATION_7_10)
     }
 }

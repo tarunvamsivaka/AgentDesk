@@ -14,6 +14,11 @@ import java.util.zip.InflaterInputStream
  * - Stream size limit: Maximum 25 MB (26,214,400 bytes).
  * - Page cap: Maximum 500 pages.
  * - Character extraction cap: 500,000 characters.
+ * - Password-protected PDF graceful rejection: Rejects `/Encrypt` without throwing.
+ * - Font CMap / ToUnicode decoding for custom font encodings.
+ * - Multi-column spatial text ordering.
+ * - TJ array operator parsing with kerning-based word boundaries.
+ * - Scanned PDF offline OCR fallback descriptor when text density is < 20 chars/page.
  * - Zero external native dependencies, runs purely in JVM RAM buffers.
  */
 object PdfTextExtractor {
@@ -26,7 +31,7 @@ object PdfTextExtractor {
 
     /**
      * Extracts plain text from the given PDF input stream.
-     * Returns null if stream is invalid, exceeds 25 MB, or is not a valid PDF.
+     * Returns null if stream is invalid, exceeds 25 MB, is password-protected, or is not a valid PDF.
      */
     fun extractText(inputStream: InputStream): String? {
         return try {
@@ -49,38 +54,54 @@ object PdfTextExtractor {
             }
             val pdfBytes = buffer.toByteArray()
 
-            // 3. Count pages
-            val pageCount = countPages(pdfBytes)
-            if (pageCount > MAX_PAGES) {
-                // Exceeds max page cap -> reject or cap
-                // If strict rejection required for security bounds:
+            // 3. Reject password-protected / encrypted PDFs gracefully
+            if (isEncrypted(pdfBytes)) {
                 return null
             }
 
-            // 4. Extract text from content streams
+            // 4. Count pages and enforce page cap
+            val pageCount = countPages(pdfBytes)
+            if (pageCount > MAX_PAGES) {
+                return null
+            }
+
+            // 5. Extract text from content streams using CMap and multi-column ordering
             val extracted = extractStreamsText(pdfBytes)
             val metadata = extractMetadata(pdfBytes)
-            val isScannedOrLowText = extracted.isBlank() || (extracted.length < 30 && containsImageResources(pdfBytes))
+
+            // 6. Check for scanned / image-based PDF (< 20 chars/page)
+            val trimmedExtracted = extracted.trim()
+            val isScannedOrLowText = trimmedExtracted.isBlank() ||
+                    (pageCount > 0 && trimmedExtracted.length < pageCount * 20 && containsImageResources(pdfBytes))
 
             if (isScannedOrLowText) {
-                val fallback = buildFallbackDescriptor(pageCount, metadata, extracted.trim())
+                val fallback = buildFallbackDescriptor(pageCount, metadata, trimmedExtracted)
                 if (fallback.isNotBlank()) {
                     return if (fallback.length > MAX_CHARS) fallback.substring(0, MAX_CHARS).trim() else fallback
                 }
             }
 
-            return if (extracted.isBlank()) {
+            return if (trimmedExtracted.isBlank()) {
                 null
-            } else if (extracted.length > MAX_CHARS) {
-                extracted.substring(0, MAX_CHARS).trim()
+            } else if (trimmedExtracted.length > MAX_CHARS) {
+                trimmedExtracted.substring(0, MAX_CHARS).trim()
             } else {
-                extracted.trim()
+                trimmedExtracted
             }
         } catch (_: SecurityException) {
             null
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Checks if the PDF contains an `/Encrypt` dictionary indicating password protection.
+     */
+    internal fun isEncrypted(pdfBytes: ByteArray): Boolean {
+        val content = String(pdfBytes, StandardCharsets.ISO_8859_1)
+        val encryptRegex = Regex("""/Encrypt\b""")
+        return encryptRegex.containsMatchIn(content)
     }
 
     /**
@@ -154,19 +175,17 @@ object PdfTextExtractor {
     }
 
     /**
-     * Parses all stream ... endstream blocks, decompressing FlateDecode if present,
-     * and extracts text operators.
+     * Parses font CMap / ToUnicode streams and all content streams to extract text.
      */
     private fun extractStreamsText(pdfBytes: ByteArray): String {
-        val result = StringBuilder()
         val text = String(pdfBytes, StandardCharsets.ISO_8859_1)
+        val decompressedStreams = mutableListOf<String>()
 
         var searchIndex = 0
-        while (searchIndex < text.length && result.length < MAX_CHARS) {
+        while (searchIndex < text.length) {
             val streamStartKeyword = text.indexOf("stream", searchIndex)
             if (streamStartKeyword == -1) break
 
-            // Locate the dictionary preceding the stream
             val dictStart = text.lastIndexOf("<<", streamStartKeyword)
             val isFlate = if (dictStart in searchIndex until streamStartKeyword) {
                 val dict = text.substring(dictStart, streamStartKeyword)
@@ -175,7 +194,6 @@ object PdfTextExtractor {
                 false
             }
 
-            // Stream data begins after "stream\r\n" or "stream\n"
             var dataStart = streamStartKeyword + 6
             if (dataStart < text.length && text[dataStart] == '\r') dataStart++
             if (dataStart < text.length && text[dataStart] == '\n') dataStart++
@@ -197,20 +215,36 @@ object PdfTextExtractor {
 
                 if (decompressedBytes != null) {
                     val streamContent = String(decompressedBytes, StandardCharsets.ISO_8859_1)
-                    val streamText = extractTextFromPdfStream(streamContent)
-                    if (streamText.isNotBlank()) {
-                        if (result.isNotEmpty()) result.append("\n")
-                        result.append(streamText)
-                    }
+                    decompressedStreams.add(streamContent)
                 }
             }
 
             searchIndex = streamEndKeyword + 9
         }
 
-        // If no streams contained text (e.g., uncompressed single-object PDF), scan top-level BT..ET
+        // 1. Build CMap mappings from any ToUnicode streams
+        val cMap = CMap()
+        for (content in decompressedStreams) {
+            if (content.contains("beginbfchar") || content.contains("beginbfrange")) {
+                cMap.parseCMap(content)
+            }
+        }
+
+        // 2. Extract text from content streams using CMap and multi-column ordering
+        val result = StringBuilder()
+        for (content in decompressedStreams) {
+            if (!content.contains("beginbfchar") && !content.contains("beginbfrange")) {
+                val streamText = extractTextFromPdfStream(content, cMap)
+                if (streamText.isNotBlank()) {
+                    if (result.isNotEmpty()) result.append("\n")
+                    result.append(streamText)
+                }
+            }
+        }
+
+        // If no streams contained text (e.g. uncompressed single-object PDF), scan top-level BT..ET
         if (result.isBlank()) {
-            val directText = extractTextFromPdfStream(text)
+            val directText = extractTextFromPdfStream(text, cMap)
             if (directText.isNotBlank()) {
                 result.append(directText)
             }
@@ -234,7 +268,6 @@ object PdfTextExtractor {
                 out.toByteArray()
             }
         } catch (_: Exception) {
-            // Could be raw or corrupt Flate stream
             null
         }
     }
@@ -242,15 +275,18 @@ object PdfTextExtractor {
     /**
      * Extracts text from PDF text operators between BT (Begin Text) and ET (End Text):
      * - (Text) Tj
-     * - [(T) 20 (ext)] TJ
+     * - [(T) -120 (ext)] TJ
      * - ' (Text)
      * - " (Text)
      * - <Hex> Tj
+     *
+     * Orders text spatially to preserve natural reading order in multi-column layouts.
      */
-    internal fun extractTextFromPdfStream(content: String): String {
-        val out = StringBuilder()
+    internal fun extractTextFromPdfStream(content: String, cMap: CMap? = null): String {
+        val fragments = mutableListOf<TextFragment>()
         var pos = 0
-        while (pos < content.length && out.length < MAX_CHARS) {
+
+        while (pos < content.length) {
             val bt = content.indexOf("BT", pos)
             if (bt == -1) break
 
@@ -263,17 +299,36 @@ object PdfTextExtractor {
                 content.substring(bt + 2)
             }
 
-            parseTextOperators(chunk, out)
+            parseTextOperatorsWithPosition(chunk, fragments, cMap)
         }
-        return out.toString().trim()
+
+        if (fragments.isEmpty()) return ""
+
+        return orderTextFragments(fragments)
     }
 
-    private fun parseTextOperators(chunk: String, out: StringBuilder) {
+    internal data class TextFragment(
+        val x: Float,
+        val y: Float,
+        val text: String,
+        val lineBreak: Boolean = false
+    )
+
+    private fun parseTextOperatorsWithPosition(
+        chunk: String,
+        fragments: MutableList<TextFragment>,
+        cMap: CMap?
+    ) {
+        var currentX = 0f
+        var currentY = 0f
+        var startLineX = 0f
+
         var i = 0
-        while (i < chunk.length && out.length < MAX_CHARS) {
+        while (i < chunk.length) {
             val ch = chunk[i]
+
             if (ch == '(') {
-                // Literal string: (...)
+                // Literal string: (...) Tj or (...) ' or (...) "
                 val start = i + 1
                 var depth = 1
                 var j = start
@@ -294,10 +349,7 @@ object PdfTextExtractor {
                 val rawStr = chunk.substring(start, if (depth == 0) j - 1 else j)
                 val unescaped = unescapePdfString(rawStr)
                 if (unescaped.isNotBlank()) {
-                    if (out.isNotEmpty() && !out.endsWith(" ") && !out.endsWith("\n")) {
-                        out.append(" ")
-                    }
-                    out.append(unescaped)
+                    fragments.add(TextFragment(currentX, currentY, unescaped))
                 }
                 i = j
             } else if (ch == '[') {
@@ -306,47 +358,123 @@ object PdfTextExtractor {
                 val end = chunk.indexOf(']', start)
                 if (end != -1) {
                     val arrayContent = chunk.substring(start, end)
-                    val arrayText = extractFromArray(arrayContent)
+                    val arrayText = extractFromArray(arrayContent, cMap)
                     if (arrayText.isNotBlank()) {
-                        if (out.isNotEmpty() && !out.endsWith(" ") && !out.endsWith("\n")) {
-                            out.append(" ")
-                        }
-                        out.append(arrayText)
+                        fragments.add(TextFragment(currentX, currentY, arrayText))
                     }
                     i = end + 1
                 } else {
                     i++
                 }
             } else if (ch == '<' && i + 1 < chunk.length && chunk[i + 1] != '<') {
-                // Hex string: <...>
+                // Hex string: <...> Tj
                 val start = i + 1
                 val end = chunk.indexOf('>', start)
                 if (end != -1) {
                     val hex = chunk.substring(start, end).replace("\\s".toRegex(), "")
-                    val decoded = decodeHex(hex)
+                    val decoded = cMap?.decodeHex(hex) ?: decodeHex(hex)
                     if (decoded.isNotBlank()) {
-                        if (out.isNotEmpty() && !out.endsWith(" ") && !out.endsWith("\n")) {
-                            out.append(" ")
-                        }
-                        out.append(decoded)
+                        fragments.add(TextFragment(currentX, currentY, decoded))
                     }
                     i = end + 1
                 } else {
                     i++
                 }
-            } else if (ch == 'T' && i + 1 < chunk.length && (chunk[i + 1] == '*' || chunk[i + 1] == 'd' || chunk[i + 1] == 'D')) {
-                // New line operators (T*, Td, TD)
-                if (out.isNotEmpty() && !out.endsWith("\n")) {
-                    out.append("\n")
+            } else if (ch == 'T' && i + 1 < chunk.length) {
+                val next = chunk[i + 1]
+                if (next == 'm') {
+                    // a b c d e f Tm (Set text matrix)
+                    val prefix = chunk.substring(0, i).trimEnd()
+                    val tokens = prefix.split(Regex("""\s+""")).takeLast(6)
+                    if (tokens.size >= 6) {
+                        val e = tokens[4].toFloatOrNull()
+                        val f = tokens[5].toFloatOrNull()
+                        if (e != null && f != null) {
+                            currentX = e
+                            currentY = f
+                            startLineX = e
+                        }
+                    }
+                    i += 2
+                } else if (next == 'd' || next == 'D') {
+                    // tx ty Td or tx ty TD (Move text position)
+                    val prefix = chunk.substring(0, i).trimEnd()
+                    val tokens = prefix.split(Regex("""\s+""")).takeLast(2)
+                    if (tokens.size >= 2) {
+                        val tx = tokens[0].toFloatOrNull() ?: 0f
+                        val ty = tokens[1].toFloatOrNull() ?: 0f
+                        currentX += tx
+                        currentY += ty
+                        startLineX = currentX
+                    }
+                    i += 2
+                } else if (next == '*') {
+                    // T* (Move to next line)
+                    currentY -= 12f
+                    currentX = startLineX
+                    i += 2
+                } else {
+                    i++
                 }
-                i += 2
             } else {
                 i++
             }
         }
     }
 
-    private fun extractFromArray(arrayStr: String): String {
+    /**
+     * Orders text fragments spatially:
+     * Detects column splits when present, and orders top-to-bottom within each column.
+     */
+    private fun orderTextFragments(fragments: List<TextFragment>): String {
+        if (fragments.isEmpty()) return ""
+
+        val minX = fragments.minOf { it.x }
+        val maxX = fragments.maxOf { it.x }
+        val width = maxX - minX
+
+        // Multi-column detection: if fragments span > 150 points and have distinct horizontal clusters on left and right
+        val isMultiColumn = width > 150f && fragments.any { it.x < minX + width * 0.4f } &&
+                fragments.any { it.x > minX + width * 0.6f }
+
+        val sortedFragments = if (isMultiColumn) {
+            val midX = minX + width * 0.5f
+            fragments.sortedWith(
+                compareBy<TextFragment> { if (it.x < midX) 0 else 1 }
+                    .thenByDescending { Math.round(it.y / 6f) * 6 } // Group by ~line height
+                    .thenBy { it.x }
+            )
+        } else {
+            fragments.sortedWith(
+                compareByDescending<TextFragment> { Math.round(it.y / 6f) * 6 }
+                    .thenBy { it.x }
+            )
+        }
+
+        val out = StringBuilder()
+        var lastY = Float.NaN
+
+        for (frag in sortedFragments) {
+            if (!lastY.isNaN() && kotlin.math.abs(lastY - frag.y) > 8f) {
+                if (out.isNotEmpty() && !out.endsWith("\n")) {
+                    out.append("\n")
+                }
+            } else if (out.isNotEmpty() && !out.endsWith(" ") && !out.endsWith("\n")) {
+                out.append(" ")
+            }
+            out.append(frag.text)
+            lastY = frag.y
+        }
+
+        return out.toString().trim()
+    }
+
+    /**
+     * Extracts text and kerning adjustments from a TJ array:
+     * - Strings in (...) or <...>
+     * - Negative kerning numbers <= -100 represent word spaces.
+     */
+    private fun extractFromArray(arrayStr: String, cMap: CMap?): String {
         val result = StringBuilder()
         var i = 0
         while (i < arrayStr.length) {
@@ -377,10 +505,24 @@ object PdfTextExtractor {
                 val end = arrayStr.indexOf('>', start)
                 if (end != -1) {
                     val hex = arrayStr.substring(start, end).replace("\\s".toRegex(), "")
-                    result.append(decodeHex(hex))
+                    val decoded = cMap?.decodeHex(hex) ?: decodeHex(hex)
+                    result.append(decoded)
                     i = end + 1
                 } else {
                     i++
+                }
+            } else if (ch == '-' || ch in '0'..'9') {
+                // Kerning value: check if negative kerning indicates word space
+                val numStart = i
+                while (i < arrayStr.length && (arrayStr[i] == '-' || arrayStr[i] == '.' || arrayStr[i] in '0'..'9')) {
+                    i++
+                }
+                val numStr = arrayStr.substring(numStart, i)
+                val kerning = numStr.toFloatOrNull()
+                if (kerning != null && kerning <= -100f) {
+                    if (result.isNotEmpty() && !result.endsWith(" ")) {
+                        result.append(" ")
+                    }
                 }
             } else {
                 i++
@@ -389,12 +531,13 @@ object PdfTextExtractor {
         return result.toString()
     }
 
-    private fun decodeHex(hex: String): String {
+    internal fun decodeHex(hex: String): String {
         return try {
-            val bytes = ByteArray(hex.length / 2)
+            val cleanHex = hex.replace("\\s".toRegex(), "")
+            val bytes = ByteArray(cleanHex.length / 2)
             for (i in bytes.indices) {
                 val index = i * 2
-                bytes[i] = hex.substring(index, index + 2).toInt(16).toByte()
+                bytes[i] = cleanHex.substring(index, index + 2).toInt(16).toByte()
             }
             String(bytes, StandardCharsets.UTF_8).replace("\u0000", "")
         } catch (_: Exception) {
@@ -418,7 +561,6 @@ object PdfTextExtractor {
                     ')' -> { sb.append(')'); i += 2 }
                     '\\' -> { sb.append('\\'); i += 2 }
                     in '0'..'7' -> {
-                        // Octal sequence \ddd (1 to 3 digits)
                         var octalDigits = "" + next
                         var k = i + 2
                         while (k < s.length && k < i + 4 && s[k] in '0'..'7') {
@@ -443,6 +585,100 @@ object PdfTextExtractor {
             }
         }
         return sb.toString()
+    }
+
+    /**
+     * Font Character Map (CMap) parser for /ToUnicode mapping tables.
+     */
+    internal class CMap {
+        private val charMap = mutableMapOf<Int, String>()
+
+        fun put(code: Int, unicode: String) {
+            charMap[code] = unicode
+        }
+
+        fun parseCMap(cmapContent: String) {
+            // 1. Parse beginbfchar ... endbfchar
+            val bfCharRegex = Regex("""beginbfchar([\s\S]*?)endbfchar""")
+            for (match in bfCharRegex.findAll(cmapContent)) {
+                val block = match.groupValues[1]
+                val entryRegex = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>""")
+                for (entry in entryRegex.findAll(block)) {
+                    val srcCode = entry.groupValues[1].toIntOrNull(16) ?: continue
+                    val dstHex = entry.groupValues[2]
+                    val dstChar = decodeUtf16OrHex(dstHex)
+                    charMap[srcCode] = dstChar
+                }
+            }
+
+            // 2. Parse beginbfrange ... endbfrange
+            val bfRangeRegex = Regex("""beginbfrange([\s\S]*?)endbfrange""")
+            for (match in bfRangeRegex.findAll(cmapContent)) {
+                val block = match.groupValues[1]
+                val rangeRegex = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>""")
+                for (entry in rangeRegex.findAll(block)) {
+                    val startCode = entry.groupValues[1].toIntOrNull(16) ?: continue
+                    val endCode = entry.groupValues[2].toIntOrNull(16) ?: continue
+                    val destStart = entry.groupValues[3].toIntOrNull(16) ?: continue
+                    var dest = destStart
+                    for (code in startCode..endCode) {
+                        charMap[code] = String(Character.toChars(dest))
+                        dest++
+                    }
+                }
+
+                // Parse array format: <src1> <src2> [ <dst1> <dst2> ... ]
+                val arrayRangeRegex = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([\s\S]*?)\]""")
+                for (entry in arrayRangeRegex.findAll(block)) {
+                    val startCode = entry.groupValues[1].toIntOrNull(16) ?: continue
+                    val endCode = entry.groupValues[2].toIntOrNull(16) ?: continue
+                    val arrayContent = entry.groupValues[3]
+                    val hexRegex = Regex("""<([0-9a-fA-F]+)>""")
+                    var curCode = startCode
+                    for (hexMatch in hexRegex.findAll(arrayContent)) {
+                        if (curCode > endCode) break
+                        charMap[curCode] = decodeUtf16OrHex(hexMatch.groupValues[1])
+                        curCode++
+                    }
+                }
+            }
+        }
+
+        fun decodeHex(hexStr: String): String {
+            val cleanHex = hexStr.replace("\\s".toRegex(), "")
+            if (charMap.isEmpty()) {
+                return decodeHex(cleanHex)
+            }
+            val sb = StringBuilder()
+            var i = 0
+            val step = if (charMap.keys.any { it > 0xFF }) 4 else 2
+            while (i + step <= cleanHex.length) {
+                val code = cleanHex.substring(i, i + step).toIntOrNull(16)
+                if (code != null && charMap.containsKey(code)) {
+                    sb.append(charMap[code])
+                } else if (code != null && code in 32..126) {
+                    sb.append(code.toChar())
+                }
+                i += step
+            }
+            return if (sb.isNotEmpty()) sb.toString() else decodeHex(cleanHex)
+        }
+
+        private fun decodeUtf16OrHex(hex: String): String {
+            return try {
+                val bytes = ByteArray(hex.length / 2)
+                for (i in bytes.indices) {
+                    bytes[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+                }
+                if (bytes.size >= 2) {
+                    String(bytes, StandardCharsets.UTF_16BE)
+                } else {
+                    String(bytes, StandardCharsets.ISO_8859_1)
+                }
+            } catch (_: Exception) {
+                hex
+            }
+        }
     }
 
     private class BoundedInputStream(

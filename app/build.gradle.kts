@@ -17,18 +17,28 @@ android {
         applicationId = "com.agentdesk.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.4.0"
+        val appVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+            ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+            ?: 14
+        val appVersionName = (project.findProperty("versionName") as? String)
+            ?: System.getenv("VERSION_NAME")
+            ?: "1.4.0"
+
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "keystore.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            val keystorePath = System.getenv("AGENTDESK_KEYSTORE_PATH") ?: System.getenv("KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("AGENTDESK_KEYSTORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("AGENTDESK_KEY_ALIAS") ?: System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("AGENTDESK_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD") ?: ""
+            }
         }
     }
 
@@ -60,7 +70,21 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "**/DebugProbesKt.bin",
+                "**/*.version",
+                "META-INF/*.version",
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/license.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/notice.txt",
+                "META-INF/*.kotlin_module"
+            )
         }
         jniLibs {
             useLegacyPackaging = false
@@ -125,6 +149,7 @@ dependencies {
     // Tests
     testImplementation(libs.junit)
     testImplementation(libs.datastore.preferences)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.android.test.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))

@@ -5,6 +5,7 @@ import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.model.StepStatus
 import com.agentdesk.core.common.model.TaskStatus
@@ -12,8 +13,8 @@ import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
-import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.CommandDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
@@ -43,7 +44,7 @@ import javax.inject.Singleton
  * 5. Hardware-aware governance via [ResourceGovernor]
  */
 @Singleton
-class CommandGateway @Inject constructor(
+open class CommandGateway @Inject constructor(
     private val ruleEngine: RuleEngine,
     private val policyEngine: PolicyEngine,
     private val toolRunner: ToolRunner,
@@ -76,7 +77,7 @@ class CommandGateway @Inject constructor(
         habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine? = null,
         taskDao: TaskDao? = null,
         confirmationDao: ConfirmationDao? = null,
-        auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner(),
+        auditReceiptSigner: AuditReceiptSigner = com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner(null),
         _testMarker: Unit = Unit
     ) : this(
         ruleEngine = ruleEngine,
@@ -107,13 +108,38 @@ class CommandGateway @Inject constructor(
         const val STATUS_REJECTED = "REJECTED"
         const val STATUS_NEEDS_CONFIRMATION = "NEEDS_CONFIRMATION"
         const val STATUS_UNKNOWN = "UNKNOWN"
+
+        fun intentToToolId(intentName: String): String = when (intentName) {
+            Intents.SET_ALARM       -> "set_alarm"
+            Intents.SET_TIMER       -> "set_timer"
+            Intents.NOTE_CREATE     -> "create_note"
+            Intents.NOTE_APPEND     -> "append_note"
+            Intents.NOTE_SEARCH     -> "search_notes"
+            Intents.APP_OPEN        -> "open_app"
+            Intents.SETTINGS_OPEN   -> "system_settings"
+            Intents.CALENDAR_CREATE -> "create_calendar_event"
+            Intents.SMS_DRAFT       -> "draft_sms"
+            Intents.EMAIL_DRAFT     -> "draft_email"
+            Intents.DIAL_NUMBER     -> "open_dialer"
+            Intents.LIBRARY_SEARCH  -> "library_search"
+            Intents.WEB_SEARCH      -> "web_search"
+            Intents.NAVIGATE_MAP    -> "navigate_maps"
+            Intents.DEVICE_HEALTH   -> "device_health"
+            else                    -> intentName
+        }
     }
 
-    suspend fun submitText(
+    open suspend fun submitText(
         rawInput: String,
         source: CommandSource = CommandSource.USER_CHAT,
         threadId: Long? = null,
-        thermalThrottled: Boolean = false
+        thermalThrottled: Boolean = false,
+        provenance: DataProvenance = when (source) {
+            CommandSource.SHARE_BRIDGE,
+            CommandSource.NOTIFICATION_ACTION -> DataProvenance.UNTRUSTED_EXTERNAL
+            CommandSource.INTERNAL_SYSTEM -> DataProvenance.TRUSTED_APP_DATA
+            else -> DataProvenance.USER_DIRECT
+        }
     ): CommandOutcome = withContext(dispatcher) {
         val startedAt = System.currentTimeMillis()
         val normalized = rawInput.trim().lowercase()
@@ -143,7 +169,8 @@ class CommandGateway @Inject constructor(
                 source = source,
                 threadId = threadId,
                 startedAt = startedAt,
-                thermalThrottled = thermalThrottled
+                thermalThrottled = thermalThrottled,
+                provenance = provenance
             )
             if (multiStepResult != null) {
                 return@withContext multiStepResult
@@ -154,13 +181,14 @@ class CommandGateway @Inject constructor(
         val resolution = resolveIntent(normalized, thermalThrottled)
         if (resolution.isClarification) {
             finish(commandId, resolution.intentName, STATUS_UNKNOWN, startedAt)
-            return@withContext CommandOutcome.Clarification(rawInput, resolution.clarificationChips)
+            return@withContext CommandOutcome.Clarification(rawInput, resolution.clarificationChips, resolution.tier)
         }
         if (resolution.intentName.isBlank() || resolution.intentName == "unknown") {
             finish(commandId, "unknown", STATUS_UNKNOWN, startedAt)
             return@withContext CommandOutcome.Clarification(
                 rawInput,
-                resolution.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") }
+                resolution.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") },
+                resolution.tier
             )
         }
 
@@ -170,14 +198,15 @@ class CommandGateway @Inject constructor(
             intentName = resolution.intentName,
             entities = resolution.entities,
             confidence = resolution.confidence,
-            source = source
+            source = source,
+            provenance = provenance
         )
 
         // Step 3: Policy check (PolicyEngine always wins)
         when (val policy = policyEngine.evaluate(command, commandId)) {
             is CommandResult.Rejected -> {
                 finish(commandId, resolution.intentName, STATUS_REJECTED, startedAt)
-                CommandOutcome.Rejected(policy.reason)
+                CommandOutcome.Rejected(policy.reason, resolution.tier)
             }
             is CommandResult.NeedsConfirmation -> {
                 finish(commandId, resolution.intentName, STATUS_NEEDS_CONFIRMATION, startedAt)
@@ -193,13 +222,14 @@ class CommandGateway @Inject constructor(
                 CommandOutcome.NeedsUserConfirmation(
                     command = policy.command.copy(taskId = commandId),
                     prompt = policy.prompt,
-                    taskId = commandId
+                    taskId = commandId,
+                    inferenceTier = resolution.tier
                 )
             }
             is CommandResult.Accepted ->
-                executeCommand(policy.command, commandId, startedAt)
+                executeCommand(policy.command, commandId, startedAt, resolution.tier)
             is CommandResult.Unknown ->
-                CommandOutcome.Unknown(rawInput)
+                CommandOutcome.Unknown(rawInput, resolution.tier)
         }
     }
 
@@ -454,7 +484,8 @@ class CommandGateway @Inject constructor(
         source: CommandSource,
         threadId: Long?,
         startedAt: Long,
-        thermalThrottled: Boolean
+        thermalThrottled: Boolean,
+        provenance: DataProvenance = DataProvenance.USER_DIRECT
     ): CommandOutcome? {
         val parsedSteps = mutableListOf<ParsedClause>()
         for (clause in clauses) {
@@ -520,7 +551,8 @@ class CommandGateway @Inject constructor(
                 confidence = parsed.confidence,
                 source = source,
                 taskId = taskId,
-                stepIndex = idx
+                stepIndex = idx,
+                provenance = provenance
             )
 
             when (val policy = policyEngine.evaluate(stepCommand, commandId)) {
@@ -718,7 +750,8 @@ class CommandGateway @Inject constructor(
                 confidence = res.confidence,
                 source = approvedCommand.source,
                 taskId = taskId,
-                stepIndex = idx
+                stepIndex = idx,
+                provenance = approvedCommand.provenance
             )
 
             when (val policy = policyEngine.evaluate(stepCommand, taskId)) {
@@ -834,25 +867,54 @@ class CommandGateway @Inject constructor(
         val entities: Map<String, String>,
         val confidence: Float,
         val isClarification: Boolean = false,
-        val clarificationChips: List<String> = emptyList()
+        val clarificationChips: List<String> = emptyList(),
+        val tier: String = "Tier 0: Deterministic Rules"
     )
 
     private suspend fun resolveIntent(normalized: String, thermalThrottled: Boolean): IntentResolution {
+        // Pre-check: Immediate rejection of forbidden intents to prevent trojan / prompt injection execution
+        for (forbidden in PolicyEngine.FORBIDDEN_INTENTS) {
+            if (normalized.contains(forbidden)) {
+                return IntentResolution(
+                    intentName = forbidden,
+                    entities = emptyMap(),
+                    confidence = 1.0f,
+                    tier = "Tier 0: Deterministic Rules"
+                )
+            }
+        }
+
         // Tier 0: Regex RuleEngine (<5ms)
         val ruleResult = ruleEngine.evaluate(normalized)
         if (ruleResult != null && ruleResult.confidence >= CONFIDENCE_THRESHOLD) {
-            return IntentResolution(ruleResult.intentName, ruleResult.entities, ruleResult.confidence)
+            return IntentResolution(
+                ruleResult.intentName,
+                ruleResult.entities,
+                ruleResult.confidence,
+                tier = "Tier 0: Deterministic Rules"
+            )
         }
 
         // Habit prediction boost
         val boosted = habitPredictionEngine.boostIntentIfHabitual(normalized)
         if (boosted != null && boosted.confidence >= CONFIDENCE_THRESHOLD) {
-            return IntentResolution(boosted.intentName, boosted.entities, boosted.confidence)
+            return IntentResolution(
+                boosted.intentName,
+                boosted.entities,
+                boosted.confidence,
+                tier = "Tier 0: Deterministic Rules"
+            )
         }
 
         // Tier 1 & 2: On-device SLM
         val throttled = thermalThrottled || !resourceGovernor.canRunLlm()
         val slmResult = llmManager.classifyIntent(normalized, thermalThrottled = throttled)
+
+        val slmTier = when (llmManager.currentExecutionTier) {
+            com.agentdesk.agent.intent.ModelExecutionTier.TIER_1_AICORE -> "Tier 1: Gemini Nano"
+            com.agentdesk.agent.intent.ModelExecutionTier.TIER_2_LITERT -> "Tier 2: Local SLM"
+            else -> "Tier 0: Deterministic Rules"
+        }
 
         if (slmResult.intentName == "clarification") {
             return IntentResolution(
@@ -860,12 +922,18 @@ class CommandGateway @Inject constructor(
                 entities = emptyMap(),
                 confidence = slmResult.confidence,
                 isClarification = true,
-                clarificationChips = slmResult.clarificationChips
+                clarificationChips = slmResult.clarificationChips,
+                tier = slmTier
             )
         }
 
         if (slmResult.confidence >= CONFIDENCE_THRESHOLD && slmResult.intentName != "unknown") {
-            return IntentResolution(slmResult.intentName, slmResult.entities, slmResult.confidence)
+            return IntentResolution(
+                slmResult.intentName,
+                slmResult.entities,
+                slmResult.confidence,
+                tier = slmTier
+            )
         }
 
         return IntentResolution(
@@ -873,15 +941,26 @@ class CommandGateway @Inject constructor(
             entities = emptyMap(),
             confidence = slmResult.confidence,
             isClarification = true,
-            clarificationChips = slmResult.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") }
+            clarificationChips = slmResult.clarificationChips.ifEmpty { listOf("Search Library", "Set Alarm", "Create Note") },
+            tier = slmTier
         )
     }
 
     private suspend fun executeCommand(
         command: Command,
         commandId: Long,
-        startedAt: Long
+        startedAt: Long,
+        inferenceTier: String = "Tier 0: Deterministic Rules"
     ): CommandOutcome.Executed {
+        // Defense-in-depth safety check: Untrusted external provenance can NEVER auto-execute Tier 3 / high-risk tools without confirmation
+        if (command.provenance == DataProvenance.UNTRUSTED_EXTERNAL &&
+            (PolicyEngine.isTier3Intent(command.intentName) || command.riskLevel == RiskLevel.HIGH || command.riskLevel == RiskLevel.CRITICAL) &&
+            !command.requiresConfirmation
+        ) {
+            finish(commandId, command.intentName, STATUS_REJECTED, startedAt)
+            throw SecurityException("Untrusted external provenance cannot auto-execute Tier 3 / high-risk tool: ${command.intentName}")
+        }
+
         val toolId = intentToToolId(command.intentName)
         val result = toolRunner.execute(toolId, command.entities, commandId)
 
@@ -902,7 +981,7 @@ class CommandGateway @Inject constructor(
             if (result.success) STATUS_COMPLETED else STATUS_FAILED,
             startedAt
         )
-        return CommandOutcome.Executed(result.message, command.intentName)
+        return CommandOutcome.Executed(result.message, command.intentName, inferenceTier = inferenceTier)
     }
 
     private suspend fun insertAuditEvent(event: AuditEventEntity) {
@@ -926,25 +1005,6 @@ class CommandGateway @Inject constructor(
         if (commandId > 0L) {
             commandDao.updateResult(commandId, intentName, status, System.currentTimeMillis() - startedAt)
         }
-    }
-
-    private fun intentToToolId(intentName: String): String = when (intentName) {
-        Intents.SET_ALARM       -> "set_alarm"
-        Intents.SET_TIMER       -> "set_timer"
-        Intents.NOTE_CREATE     -> "create_note"
-        Intents.NOTE_APPEND     -> "append_note"
-        Intents.NOTE_SEARCH     -> "search_notes"
-        Intents.APP_OPEN        -> "open_app"
-        Intents.SETTINGS_OPEN   -> "system_settings"
-        Intents.CALENDAR_CREATE -> "create_calendar_event"
-        Intents.SMS_DRAFT       -> "draft_sms"
-        Intents.EMAIL_DRAFT     -> "draft_email"
-        Intents.DIAL_NUMBER     -> "open_dialer"
-        Intents.LIBRARY_SEARCH  -> "library_search"
-        Intents.WEB_SEARCH      -> "web_search"
-        Intents.NAVIGATE_MAP    -> "navigate_maps"
-        Intents.DEVICE_HEALTH   -> "device_health"
-        else                    -> intentName
     }
 }
 

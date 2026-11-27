@@ -1,6 +1,7 @@
 package com.agentdesk.agent.command
 
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 import java.security.MessageDigest
 
@@ -18,6 +19,7 @@ import java.security.MessageDigest
  * @param taskId Optional parent TaskExecutionEntity ID for multi-step DAG workflows.
  * @param stepIndex Index of this step within the multi-step DAG workflow.
  * @param commandHash Cryptographic SHA-256 digest of intent and sorted entities for TOCTOU integrity verification.
+ * @param provenance Cryptographic provenance tracking data trust tier (USER_DIRECT, TRUSTED_APP_DATA, UNTRUSTED_EXTERNAL).
  */
 data class Command(
     val rawInput: String,
@@ -30,6 +32,7 @@ data class Command(
     val requiresConfirmation: Boolean = false,
     val taskId: Long? = null,
     val stepIndex: Int = 0,
+    val provenance: DataProvenance = DataProvenance.USER_DIRECT,
     val commandHash: String = computeCommandHash(intentName, entities)
 ) {
     companion object {

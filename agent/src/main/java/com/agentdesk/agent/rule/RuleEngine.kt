@@ -33,6 +33,12 @@ class RuleEngine @Inject constructor() {
 
     fun getCustomRules(): List<CustomRule> = customRules.toList()
 
+    fun hydrate(rules: List<CustomRule>) {
+        for (rule in rules) {
+            registerCustomRule(rule)
+        }
+    }
+
     fun clearCustomRules() {
         customRules.clear()
     }
@@ -105,14 +111,15 @@ class RuleEngine @Inject constructor() {
     )
 
     private companion object {
+        private val ALARM_TIME_REGEX = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE)
         private val RULES = listOf(
             Rule(
                 intentName = Intents.SET_ALARM,
-                pattern = Regex("""(?:set|wake me|alarm)\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)""", RegexOption.IGNORE_CASE),
+                pattern = Regex("""(?:set\s+(?:an?\s+)?alarm|wake me|alarm|set)\s+(?:(?:at|for)\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)""", RegexOption.IGNORE_CASE),
                 extractor = { m ->
                     val rawTime = m.groupValues[1].trim()
                     val entities = mutableMapOf("time" to rawTime)
-                    val timeMatch = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(rawTime)
+                    val timeMatch = ALARM_TIME_REGEX.find(rawTime)
                     if (timeMatch != null) {
                         val rawHour = timeMatch.groupValues[1].toIntOrNull() ?: 7
                         val rawMin = timeMatch.groupValues[2].ifBlank { "0" }

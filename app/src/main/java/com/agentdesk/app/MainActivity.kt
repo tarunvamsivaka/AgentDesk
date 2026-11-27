@@ -1,5 +1,6 @@
 package com.agentdesk.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -20,7 +21,9 @@ import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.persistence.dao.ConsentDao
 import com.agentdesk.core.security.AppLockManager
+import com.agentdesk.core.security.lock.VerifyPinResult
 import com.agentdesk.core.settings.ConsentKeys
+import com.agentdesk.knowledge.handler.SharedItemHandler
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -34,6 +37,7 @@ import javax.inject.Inject
  * 3. Trigger biometric authentication via AppLockManager on request.
  * 4. Determine startDestination based on user consent (first run vs returning).
  * 5. Publish native dynamic shortcuts.
+ * 6. Process deferred ACTION_SEND share handoffs once AppLock authentication succeeds.
  */
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -43,6 +47,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var consentDao: ConsentDao
+
+    @Inject
+    lateinit var sharedItemHandler: SharedItemHandler
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +66,7 @@ class MainActivity : FragmentActivity() {
                 AgentDeskRoot(
                     appLockManager = appLockManager,
                     consentDao = consentDao,
+                    sharedItemHandler = sharedItemHandler,
                     activity = this,
                     onUpdateWindowSecure = { isSecure ->
                         updateWindowSecureFlag(isSecure)
@@ -103,6 +111,7 @@ class MainActivity : FragmentActivity() {
 private fun AgentDeskRoot(
     appLockManager: AppLockManager,
     consentDao: ConsentDao,
+    sharedItemHandler: SharedItemHandler,
     activity: FragmentActivity,
     onUpdateWindowSecure: (Boolean) -> Unit = {}
 ) {
@@ -131,13 +140,28 @@ private fun AgentDeskRoot(
         if (startDestination == null) {
             val consentState = consentDao.getState(ConsentKeys.AUDIT_LOG)
             startDestination = if (consentState == ConsentState.GRANTED) {
-                if (activity.intent?.action == ShortcutHelper.ACTION_SEARCH_LIBRARY) {
+                if (activity.intent?.action == ShortcutHelper.ACTION_SEARCH_LIBRARY ||
+                    activity.intent?.action == Intent.ACTION_SEND) {
                     Routes.LIBRARY
                 } else {
                     Routes.CHAT
                 }
             } else {
                 Routes.ONBOARDING
+            }
+        }
+    }
+
+    LaunchedEffect(isLocked) {
+        if (!isLocked && activity.intent?.action == Intent.ACTION_SEND) {
+            val shareIntent = Intent(activity.intent)
+            activity.intent?.action = null // Prevent duplicate processing on recomposition / rotation
+            scope.launch {
+                try {
+                    sharedItemHandler.handle(shareIntent)
+                } catch (_: Exception) {
+                    // Non-fatal: shared item ingestion is best-effort
+                }
             }
         }
     }
@@ -149,25 +173,46 @@ private fun AgentDeskRoot(
             color = MaterialTheme.colorScheme.background
         ) {}
     } else if (isLocked) {
+        var lockoutSeconds by remember { mutableStateOf(appLockManager.getRemainingLockoutMillis() / 1000L) }
         LockScreen(
             onBiometricRequest = {
                 appLockManager.authenticate(
                     activity = activity,
-                    onSuccess = { appLockManager.unlock(); lockError = null },
-                    onFailure = { lockError = "Authentication failed. Try again." },
+                    onSuccess = { appLockManager.unlock(); lockError = null; lockoutSeconds = 0L },
+                    onFailure = {
+                        val rem = appLockManager.getRemainingLockoutMillis() / 1000L
+                        lockoutSeconds = rem
+                        lockError = if (rem > 0) "Locked out for ${rem}s." else "Authentication failed. Try again."
+                    },
                     onError = { msg -> lockError = msg }
                 )
             },
             onPinSubmit = { pin ->
                 scope.launch {
-                    if (appLockManager.verifyPin(pin)) {
-                        lockError = null
-                    } else {
-                        lockError = "Incorrect PIN."
+                    when (val result = appLockManager.verifyPin(pin)) {
+                        is VerifyPinResult.Unlocked -> {
+                            appLockManager.unlock()
+                            lockError = null
+                            lockoutSeconds = 0L
+                        }
+                        is VerifyPinResult.LockedOut -> {
+                            val rem = (result.remainingMillis + 999L) / 1000L
+                            lockoutSeconds = rem
+                            lockError = "Too many failed attempts. Try again in ${rem}s."
+                        }
+                        is VerifyPinResult.InvalidPin -> {
+                            lockoutSeconds = 0L
+                            lockError = if (result.remainingAttempts > 0) {
+                                "Incorrect PIN. ${result.remainingAttempts} attempts remaining."
+                            } else {
+                                "Incorrect PIN."
+                            }
+                        }
                     }
                 }
             },
-            errorMessage = lockError
+            errorMessage = lockError,
+            remainingLockoutSeconds = lockoutSeconds
         )
     } else {
         AppNavHost(startDestination = startDestination!!)

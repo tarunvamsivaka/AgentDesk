@@ -1,147 +1,128 @@
 # Contributing to AgentDesk
 
-Thank you for your interest in contributing to **AgentDesk**! AgentDesk is an adaptive, privacy-first, on-device AI copilot for Android. Because privacy, security, and deterministic safety are core invariants of the project, all contributions must adhere to the branching strategy, commit conventions, CI gates, and security policies described in this guide.
+Thank you for your interest in contributing to AgentDesk! We are building an offline, sovereign on-device personal AI assistant that respects human privacy and dignity.
+
+To maintain the absolute trust our users place in us, every contribution must adhere to the engineering standards and non-negotiable security invariants outlined below.
 
 ---
 
-## Table of Contents
-1. [Core Architectural References](#core-architectural-references)
-2. [Branching Strategy](#branching-strategy)
-3. [Commit Message Guidelines (Conventional Commits)](#commit-message-guidelines-conventional-commits)
-4. [Pull Request Guidelines](#pull-request-guidelines)
-5. [Continuous Integration (CI) Checks](#continuous-integration-ci-checks)
-6. [Mandatory Security Review Gate](#mandatory-security-review-gate)
-7. [Code Quality & Testing Standards](#code-quality--testing-standards)
+## 1. Non-Negotiable Invariants
+
+Before writing any code, every contributor must understand and accept these 6 architectural invariants. **Pull requests violating any of these invariants will be rejected immediately**:
+
+1. **Zero Cloud Egress**:
+   - The base application must **never** declare `android.permission.INTERNET`, open raw network sockets, instantiate HTTP clients (`OkHttp`, `Retrofit`, `Ktor`, `HttpURLConnection`), or embed remote analytics/telemetry SDKs.
+   - `ZeroCloudEgressVerificationTest` must pass unmodified on every change.
+2. **Deterministic Policy Gate**:
+   - Every agent command, tool proposal, or ambient suggestion **must** pass through `PolicyEngine.evaluate()` before execution. No internal shortcuts or debug bypasses are permitted.
+3. **Forbidden Intents Stay Forbidden**:
+   - The 10 forbidden intents (`message.send_sms_silent`, `call.place_silent`, `app.install_silent`, `file.delete_silent`, `accessibility.automate`, etc.) are permanently immutable and must never be conditionally bypassed.
+4. **Human-in-the-Loop for External Actions**:
+   - Any action affecting external parties (SMS, phone calls, emails, calendar invites) must launch native Android intent flows (`smsto:`, `tel:`, `mailto:`) requiring explicit user review and tap. No silent execution.
+5. **Redact Before Persistence**:
+   - All user text, contact names, phone numbers, email addresses, and payment tokens must pass through `Redactor` prior to being written to Room, DataStore, or logs.
+6. **Immutable Audit Trail**:
+   - Every policy decision and tool execution must be recorded in Room `AuditDao` with deterministic HMAC-SHA256 integrity digests.
 
 ---
 
-## Core Architectural References
+## 2. Development Setup
 
-Before writing code or proposing architectural changes, please thoroughly review our foundational documents:
-- **[docs/NON_NEGOTIABLE_CONSTRAINTS.md](file:///docs/NON_NEGOTIABLE_CONSTRAINTS.md)**: Details the permanently immutable security constraints, forbidden intents, zero-cloud egress guarantees, and Human-in-the-Loop (HITL) 24-hour confirmation expiration rules.
-- **[docs/ARCHITECTURE.md](file:///docs/ARCHITECTURE.md)**: Outlines the strict 13-module one-way dependency graph, command pipeline (`CommandGateway` -> `RuleEngine` -> `PolicyEngine`), tool execution, and the tiered HMAC audit receipt chain.
-- **[AGENTS.md](file:///AGENTS.md)**: Governs project rules, zero cloud egress policies, thread-safety standards (Dispatchers.IO), cryptographic rules (PBKDF2 / constant-time equality), Compose best practices, and test coverage expectations.
+### 2.1 Prerequisites
+- **JDK**: Java Development Kit 17 (Azul Zulu 17 or OpenJDK 17 recommended).
+- **Android SDK**: compileSdk 36, targetSdk 35, minSdk 29.
+- **Gradle**: Uses the bundled Gradle wrapper (`./gradlew` or `.\gradlew.bat`).
+- **Android Studio**: Ladybug / Koala or newer recommended with Kotlin 2.0+ support.
 
----
+### 2.2 Building the Project
+```bash
+# Clone the repository
+git clone https://github.com/agentdesk/agentdesk.git
+cd agentdesk
 
-## Branching Strategy
+# Verify dependencies and run static analysis
+./gradlew lintDebug
 
-All development on AgentDesk follows a structured branching workflow targeting the `main` branch. Direct commits to `main` are protected and strictly prohibited.
+# Execute all unit tests across all 13 modules
+./gradlew testDebugUnitTest
 
-### Branch Types
-- **`feature/<feature-name>`**: Used for developing new user-facing capabilities, agent behaviors, or tool integrations (e.g., `feature/custom-calendar-tool`, `feature/adaptive-tablet-layout`).
-- **`fix/<issue-name>`**: Used for fixing bugs, regressions, or security vulnerabilities (e.g., `fix/sqlite-fts-escape-syntax`, `fix/intent-redirection-check`).
-- **`chore/<chore-name>`**: Used for maintenance, dependency upgrades, build script updates, or documentation updates (e.g., `chore/bump-compose-bom`, `chore/renovate-config`).
-
-### Workflow Rules
-1. Branch from up-to-date `main`.
-2. Keep branches focused on a single logical change or issue.
-3. Regularly rebase against `origin/main` to resolve merge conflicts cleanly.
-4. Ensure all unit tests and static analysis pass locally before creating a pull request.
-
----
-
-## Commit Message Guidelines (Conventional Commits)
-
-AgentDesk enforces the **Conventional Commits** specification (v1.0.0). Commit messages must follow this structured format:
-
-```
-<type>(<scope>): <short summary in imperative mood>
-
-[optional body explaining context and architectural reasoning]
-
-[optional footer(s), e.g., Closes #123]
+# Assemble debug APK
+./gradlew assembleDebug
 ```
 
-### Allowed Types
-- **`feat`**: A new feature for the user or agent engine.
-- **`fix`**: A bug fix or defect correction.
-- **`docs`**: Documentation updates (e.g., updates to `ARCHITECTURE.md`, `README.md`).
-- **`refactor`**: Code refactoring that neither fixes a bug nor adds a feature.
-- **`test`**: Adding new tests or correcting existing tests.
-- **`chore`**: Build system changes, dependency updates, version bumps, or tool configuration.
+---
 
-### Common Scopes
-- `policy`, `agent`, `security`, `audit`, `persistence`, `tools`, `knowledge`, `chat`, `settings`, `deps`, `ci`.
+## 3. Code Style & Architecture Guidelines
 
-### Commit Message Rules
-- Use lowercase imperative mood in the description (e.g., `feat(agent): add clock injection to habit prediction engine`, not `feat(agent): added clock injection...`).
-- Do not end the subject line with a period.
-- Separate subject from body with a blank line.
-- Explain the *why* behind non-trivial changes, especially if touching security or cryptographic logic.
+### 3.1 Strict Layering Hierarchy
+AgentDesk strictly enforces a one-way unidirectional dependency graph:
+```
+:app ──> :feature:* ──> :agent / :tools / :knowledge ──> :core:*
+```
+- No upward dependencies.
+- No circular dependencies.
+- No feature module may depend on another sibling feature module (use `:core:common` or shared interfaces).
+
+### 3.2 Kotlin & Compose Standards
+- **Idiomatic Kotlin**: Use immutable data structures (`val`), data classes, and sealed interfaces for state.
+- **Coroutines & Dispatchers**: Inject dispatchers (`@IoDispatcher`, `@DefaultDispatcher`). Never hardcode `Dispatchers.IO` or block the main thread.
+- **Compose UI**:
+  - Always provide accessible semantics (`Modifier.semantics`, `contentDescription`, `heading()`).
+  - Maintain minimum 48x48dp clickable touch targets.
+  - Test all components against TalkBack screen readers and high-contrast dark theme.
+- **Zero Raw Strings**: All user-facing copy must reside in `res/values/strings.xml` to support local localization.
 
 ---
 
-## Pull Request Guidelines
+## 4. Testing Requirements
 
-When submitting a Pull Request (PR):
-
-1. **Target Branch**: Set base branch to `main`.
-2. **PR Description**: Include a clear summary of changes, rationale, linked GitHub issue, and verification steps performed.
-3. **Checklist**:
-   - [ ] Conforms to the layered architecture (`:app` -> `:feature:*` -> `:agent`/`:tools`/`:knowledge` -> `:core:*`).
-   - [ ] No circular dependencies introduced.
-   - [ ] Database DAO operations and disk I/O run on `Dispatchers.IO`.
-   - [ ] Unit tests added or updated with 100% pass rate.
-   - [ ] Zero network requests or cloud telemetry introduced.
-   - [ ] Passed local static analysis (`ktlintCheck`, `lintDebug`).
+Every functional PR must be accompanied by comprehensive unit tests:
+1. **Regression Tests**: Any bug fix must include a regression test that reproduced the failure prior to the patch.
+2. **Negative Tests**: Security-sensitive paths require negative test cases (malformed JSON, oversized buffers, unauthorized permissions, path traversal attempts).
+3. **Red-Team Injection Suite**: When modifying prompts, knowledge retrieval, or tool pipelines, verify that all 22 test suites in `agent/src/test/java/com/agentdesk/agent/prompt/RedTeamPromptInjectionTest.kt` pass with 0 regressions.
+4. **Deterministic Testing**: Tests must never rely on real system clocks (inject test schedulers or fixed timestamps) or thread sleeps.
 
 ---
 
-## Continuous Integration (CI) Checks
+## 5. Commit & Pull Request Workflow
 
-Every pull request triggers our automated GitHub Actions CI pipeline (`.github/workflows/ci.yml`). All checks must pass with zero failures before a PR can be merged:
+### 5.1 Conventional Commits
+All commit messages must follow the Conventional Commits specification:
+```
+type(scope): short description in imperative mood
 
-1. **Security & Static Analysis Gate**:
-   - **Zero-Cloud Egress Invariant Test**:
-     ```bash
-     ./gradlew :core:security:testDebugUnitTest --tests "com.agentdesk.core.security.ZeroCloudEgressVerificationTest"
-     ```
-   - **KtLint Formatting Check**:
-     ```bash
-     ./gradlew ktlintCheck
-     ```
-   - **Android Lint (Debug)**:
-     ```bash
-     ./gradlew lintDebug
-     ```
-   - **Semgrep SAST Analysis**: Scans for OWASP Top 10 mobile risks, insecure cryptographic implementations, and hardcoded secrets.
-   - **Dependency Review**: Verifies no dependencies with known moderate-to-critical vulnerabilities are introduced.
-2. **Unit & Tiered E2E Suites (All 13 Modules)**:
-   - Full test run across all modules:
-     ```bash
-     ./gradlew testDebugUnitTest
-     ```
-3. **Artifact Assembly & ProGuard/R8 Verification**:
-   - Validates that debug and release builds assemble cleanly:
-     ```bash
-     ./gradlew assembleDebug assembleRelease
-     ```
+[optional body explaining context and verification]
 
----
+[optional footer(s)]
+```
+**Allowed types:**
+- `feat`: A new user-facing capability or tool.
+- `fix`: A bug fix or security remediation.
+- `test`: Adding or updating test cases.
+- `docs`: Documentation updates or additions.
+- `refactor`: Code change that neither fixes a bug nor adds a feature.
+- `chore`: Dependency updates, build script adjustments, or CI maintenance.
 
-## Mandatory Security Review Gate
+*Example:* `feat(phase-4): implement hybrid vector and lexical rrf retrieval`
 
-> [!CAUTION]
-> **Strict Security Approval Required Before Merge**
-> 
-> Any pull request that modifies any of the following sensitive subsystems **strictly requires mandatory review and signed approval from a designated Security Auditor** before it can be merged:
-> 
-> 1. **`PolicyEngine.FORBIDDEN_INTENTS`** (or any policy evaluation bypass in `agent/` or `core/`).
-> 2. **Any `AndroidManifest.xml`** across all 13 modules (especially permissions, exported components, intent-filters, or application flags).
-> 3. **Any code under `core/security/`** (including `KeyStoreManager`, biometric authentication, cryptographic hashing, PBKDF2 parameters, and `AppLock`).
-> 4. **Any code under `core/persistence/audit/`** (including `AuditDao`, `AuditReceiptSigner`, `DefaultAuditKeyProvider`, `AuditEventEntity`, and hash chain verification).
-
-### Security Guardrails
-- **Immutable Forbidden Intents**: Removing or bypassing any intent in `PolicyEngine.FORBIDDEN_INTENTS` is strictly prohibited and will result in immediate rejection of the PR.
-- **Zero Cloud Egress**: Introducing any network client (Retrofit, Ktor, OkHttp, Volley) or telemetry SDK outside local Room/DataStore persistence will fail CI and be rejected.
-- **Cryptographic Rigor**: Custom hashing or weak cryptography is disallowed. Passwords and PINs must utilize PBKDF2WithHmacSHA256 (10,000+ iterations with random 16-byte salt) with constant-time verification (`MessageDigest.isEqual`).
+### 5.2 Pre-PR Submission Checklist
+Before opening a pull request, run this verification checklist locally:
+- [ ] `./gradlew lintDebug` exits with code 0 (zero errors).
+- [ ] `./gradlew testDebugUnitTest` passes 100% across all 13 modules.
+- [ ] `ZeroCloudEgressVerificationTest` passes unmodified.
+- [ ] `RedTeamPromptInjectionTest` passes with zero regressions.
+- [ ] Merged manifest contains exactly 0 `android.permission.INTERNET` declarations.
+- [ ] No hardcoded secrets, private keys, or API tokens committed.
+- [ ] Commit history is clean with atomic conventional commits.
 
 ---
 
-## Code Quality & Testing Standards
+## 6. Security & Vulnerability Reporting
 
-- **Unit Testing**: All business logic, intent matching, policy rules, and cryptographic helpers must have comprehensive unit tests.
-- **Thread Safety**: Never invoke Room DAO calls or disk operations on the Android Main thread. Always wrap with `withContext(ioDispatcher)`.
-- **UI State & Accessibility**: Compose screens must hoist state to ViewModels, provide stable keys for lazy collections, and follow Material 3 design and Android accessibility guidelines.
-- **Data Redaction**: Sensitive personal data (phone numbers, emails, tokens) must always be masked using `Redactor` before logging or persisting debug information.
+If you discover a security vulnerability or bypass of AgentDesk's privacy invariants, please **do NOT report it as a public GitHub issue**.
+
+Follow our responsible disclosure process outlined in [SECURITY.md](docs/SECURITY.md) or email our dedicated security team directly at:
+```
+security@agentdesk.local
+```
+We acknowledge all submissions within 24 hours and provide bug bounty recognition under our Vulnerability Reward Program.

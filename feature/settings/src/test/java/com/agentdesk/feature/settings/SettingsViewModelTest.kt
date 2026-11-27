@@ -76,6 +76,9 @@ class SettingsViewModelTest {
         override suspend fun updateIndexStatus(sourceId: Long, status: com.agentdesk.core.common.model.IndexStatus) {}
         override suspend fun insertDocument(document: DocumentEntity): Long = 1L
         override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> = emptyList()
+        override suspend fun findDocumentById(id: Long): DocumentEntity? = null
+        override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> = emptyList()
+        override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> = emptyList()
         override suspend fun insertChunks(chunks: List<TextChunkEntity>) {}
         override suspend fun chunksForDocument(documentId: Long): List<TextChunkEntity> = emptyList()
         override suspend fun findChunkById(chunkId: Long): TextChunkEntity? = null
@@ -88,6 +91,7 @@ class SettingsViewModelTest {
         override suspend fun getAllEmbeddingsWithBlobs(): List<EmbeddingVectorEntity> = emptyList()
         override suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity> = emptyList()
         override suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int): List<TextChunkEntity> = emptyList()
+        override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> = emptyList()
         override suspend fun insertSharedItem(item: SharedItemEntity): Long = 1L
         override suspend fun insertExtractedEntity(entity: ExtractedEntityEntity): Long = 1L
         override fun observeSharedItems(limit: Int): Flow<List<SharedItemEntity>> = flowOf(emptyList())
@@ -154,7 +158,7 @@ class SettingsViewModelTest {
     fun testAppLockToggle() = runBlocking {
         assertFalse(viewModel.appLockEnabled.value)
 
-        viewModel.enableAppLock("1234")
+        viewModel.enableAppLock("123456")
         for (i in 1..20) {
             if (viewModel.appLockEnabled.value) break
             delay(50)

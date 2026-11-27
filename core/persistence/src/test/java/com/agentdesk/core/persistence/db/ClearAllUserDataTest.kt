@@ -336,6 +336,7 @@ class ClearAllUserDataTest {
         val fakeNoteDao = FakeNoteDao()
         val fakeConversationDao = FakeConversationDao()
         val fakeUserHabitDao = FakeUserHabitDao()
+        val fakeCustomRuleDao = FakeCustomRuleDao()
 
         override fun consentDao(): ConsentDao = fakeConsentDao
         override fun permissionDao(): PermissionDao = fakePermissionDao
@@ -350,6 +351,7 @@ class ClearAllUserDataTest {
         override fun noteDao(): NoteDao = fakeNoteDao
         override fun conversationDao(): ConversationDao = fakeConversationDao
         override fun userHabitDao(): UserHabitDao = fakeUserHabitDao
+        override fun customRuleDao(): CustomRuleDao = fakeCustomRuleDao
 
         private val directExecutor = Executor { it.run() }
         override val transactionExecutor: Executor = directExecutor
@@ -401,6 +403,12 @@ class ClearAllUserDataTest {
         }
         override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> =
             documents.filter { it.sourceId == sourceId }
+        override suspend fun findDocumentById(id: Long): DocumentEntity? =
+            documents.firstOrNull { it.id == id }
+        override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> =
+            documents.filter { it.id in documentIds }
+        override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> =
+            sources.filter { it.id in sourceIds }
 
         override suspend fun insertChunks(chunks: List<TextChunkEntity>) { this.chunks.addAll(chunks) }
         override suspend fun chunksForDocument(documentId: Long): List<TextChunkEntity> =
@@ -426,6 +434,7 @@ class ClearAllUserDataTest {
             chunks.filter { it.id in chunkIds }
         override suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int): List<TextChunkEntity> = chunks.take(limit)
 
+        override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> = emptyList()
         override suspend fun insertSharedItem(item: SharedItemEntity): Long {
             sharedItems.add(item)
             return item.id
@@ -704,6 +713,20 @@ class ClearAllUserDataTest {
             tasks.clear()
             steps.clear()
         }
+    }
+
+    class FakeCustomRuleDao : CustomRuleDao {
+        val rules = mutableListOf<CustomRuleEntity>()
+        override fun observeAll(): Flow<List<CustomRuleEntity>> = MutableStateFlow(rules)
+        override suspend fun getAll(): List<CustomRuleEntity> = rules
+        override suspend fun findById(id: String): CustomRuleEntity? = rules.firstOrNull { it.id == id }
+        override suspend fun findByTriggerPhrase(triggerPhrase: String): CustomRuleEntity? =
+            rules.firstOrNull { it.triggerPhrase.equals(triggerPhrase, ignoreCase = true) }
+        override suspend fun insert(rule: CustomRuleEntity) { rules.add(rule) }
+        override suspend fun insertAll(rules: List<CustomRuleEntity>) { this.rules.addAll(rules) }
+        override suspend fun update(rule: CustomRuleEntity) {}
+        override suspend fun deleteById(id: String) { rules.removeAll { it.id == id } }
+        override suspend fun deleteAll() { rules.clear() }
     }
 
     class FakeFtsSearchDao : FtsSearchDao {

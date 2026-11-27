@@ -105,4 +105,7 @@ object PersistenceModule {
     @Provides
     @Singleton
     fun provideUserDataCleaner(db: AgentDeskDatabase): UserDataCleaner = DatabaseUserDataCleaner(db)
+
+    @Provides
+    fun provideCustomRuleDao(db: AgentDeskDatabase): CustomRuleDao = db.customRuleDao()
 }

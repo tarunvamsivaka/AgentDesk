@@ -8,7 +8,9 @@ enum class ToolCategory {
     CONTENT,
     COMMUNICATION,
     NAVIGATION,
-    DEVICE
+    DEVICE,
+    PRODUCTIVITY,
+    MULTIMODAL
 }
 
 /**
@@ -150,6 +152,38 @@ object ToolRegistry {
             name = "Device Health",
             description = "Show battery, storage, and memory summary in the Health screen.",
             category = ToolCategory.DEVICE,
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
+            id = "task_management",
+            name = "Task Management",
+            description = "Create, list, and complete local to-do tasks stored on device.",
+            category = ToolCategory.PRODUCTIVITY,
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
+            id = "file_organization",
+            name = "File Organization",
+            description = "Tag, categorize, and organize local documents safely without raw external filesystem modifications.",
+            category = ToolCategory.PRODUCTIVITY,
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
+            id = "document_scanner",
+            name = "Document Scanner",
+            description = "On-device optical document capture, edge detection, and local preprocessing contract.",
+            category = ToolCategory.PRODUCTIVITY,
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
+            id = "voice_audio",
+            name = "Voice & Audio",
+            description = "On-device speech-to-text (STT) transcription and text-to-speech (TTS) synthesis contract.",
+            category = ToolCategory.MULTIMODAL,
             riskLevel = RiskLevel.LOW,
             requiresConfirmation = false
         )

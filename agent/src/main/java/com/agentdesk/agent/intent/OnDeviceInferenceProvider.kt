@@ -1,5 +1,6 @@
 package com.agentdesk.agent.intent
 
+import com.agentdesk.core.common.model.KnowledgeChunk
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -12,5 +13,7 @@ interface OnDeviceInferenceProvider {
     suspend fun isAvailable(): Boolean
     suspend fun classifyIntent(prompt: String, prefixKey: String = ""): ClassifiedIntent?
     fun streamResponse(prompt: String, contextChunks: List<String> = emptyList()): Flow<String>
+    fun streamResponseChunks(prompt: String, contextChunks: List<KnowledgeChunk>): Flow<String> =
+        streamResponse(prompt, contextChunks.map { it.content })
     suspend fun releaseResources()
 }

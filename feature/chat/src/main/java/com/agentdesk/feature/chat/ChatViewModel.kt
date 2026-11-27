@@ -1,5 +1,6 @@
 package com.agentdesk.feature.chat
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.command.Command
@@ -7,8 +8,8 @@ import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
 import com.agentdesk.agent.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
-import com.agentdesk.core.persistence.audit.DefaultAuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
@@ -41,19 +42,23 @@ enum class MessageSender { USER, AGENT }
  * [id] is backed directly by Room's monotonic SQLite autoincrement ID,
  * ensuring unique, collision-free Compose LazyColumn keys across app restarts.
  */
+@Immutable
 data class ChatMessage(
     val id: Long = 0L,
     val text: String,
     val sender: MessageSender
 )
 
+@Immutable
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val inputText: String = "",
     val isProcessing: Boolean = false,
-    val pendingConfirmation: PendingConfirmation? = null
+    val pendingConfirmation: PendingConfirmation? = null,
+    val activeInferenceTier: String = "Tier 0: Deterministic Rules"
 )
 
+@Immutable
 data class PendingConfirmation(
     val prompt: String,
     val command: Command,
@@ -72,7 +77,7 @@ class ChatViewModel @Inject constructor(
     private val auditDao: AuditDao,
     private val redactor: Redactor,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val auditReceiptSigner: AuditReceiptSigner = DefaultAuditReceiptSigner()
+    private val auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -216,6 +221,10 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun setActiveInferenceTier(tier: String) {
+        _uiState.update { it.copy(activeInferenceTier = tier) }
+    }
+
     fun clearConversation() {
         viewModelScope.launch(ioDispatcher) {
             val threadId = getOrCreateThreadId()
@@ -238,6 +247,7 @@ class ChatViewModel @Inject constructor(
     }
 
     private suspend fun handleOutcome(outcome: CommandOutcome, threadId: Long) {
+        _uiState.update { it.copy(activeInferenceTier = outcome.inferenceTier) }
         when (outcome) {
             is CommandOutcome.Executed -> {
                 conversationDao.insertMessage(

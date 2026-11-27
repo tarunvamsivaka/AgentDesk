@@ -16,27 +16,24 @@ import kotlin.math.sqrt
 object FastVectorMath {
 
     /**
-     * Serializes a FloatArray into a standard IEEE-754 little-endian ByteArray for Room BLOB storage.
+     * Serializes a FloatArray into a standard IEEE-754 little-endian ByteArray for Room BLOB storage
+     * using bulk FloatBuffer copy for maximum throughput and zero boxing.
      */
     fun toByteArray(floats: FloatArray): ByteArray {
-        val buffer = ByteBuffer.allocate(floats.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (f in floats) {
-            buffer.putFloat(f)
-        }
-        return buffer.array()
+        val bytes = ByteArray(floats.size * 4)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(floats)
+        return bytes
     }
 
     /**
-     * Deserializes an IEEE-754 little-endian ByteArray from a Room BLOB back into a FloatArray.
+     * Deserializes an IEEE-754 little-endian ByteArray from a Room BLOB back into a FloatArray
+     * using bulk FloatBuffer transfer for maximum throughput and zero boxing.
      */
     fun toFloatArray(bytes: ByteArray): FloatArray {
         require(bytes.size % 4 == 0) { "Byte array length must be a multiple of 4, got ${bytes.size}" }
         val floatCount = bytes.size / 4
         val result = FloatArray(floatCount)
-        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until floatCount) {
-            result[i] = buffer.getFloat()
-        }
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(result)
         return result
     }
 

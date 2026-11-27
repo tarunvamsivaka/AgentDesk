@@ -63,15 +63,17 @@ class CascadingOnDeviceLlmManager @Inject constructor(
     private val profiler: DeviceProfiler? = null
 ) : OnDeviceLlmManager {
 
-    override val isModelAvailable: Boolean = true
+    private var lastExecutedTier: ModelExecutionTier = ModelExecutionTier.TIER_0_REGEX
+
+    override val isModelAvailable: Boolean
+        get() = mlKitProvider.isAiCoreInstalled() || onnxProvider.findLocalModelBundle() != null
 
     override val currentExecutionTier: ModelExecutionTier
-        get() {
-            return if (mlKitProvider.isAiCoreInstalled()) {
-                ModelExecutionTier.TIER_1_AICORE
-            } else {
-                ModelExecutionTier.TIER_2_LITERT
-            }
+        get() = when {
+            lastExecutedTier != ModelExecutionTier.TIER_0_REGEX -> lastExecutedTier
+            mlKitProvider.isAiCoreInstalled() -> ModelExecutionTier.TIER_1_AICORE
+            onnxProvider.findLocalModelBundle() != null -> ModelExecutionTier.TIER_2_LITERT
+            else -> ModelExecutionTier.TIER_0_REGEX
         }
 
     override suspend fun warmup(): Boolean {
@@ -89,6 +91,7 @@ class CascadingOnDeviceLlmManager @Inject constructor(
 
         // Tier 3: Thermal throttling or blank input degradation
         if (thermalThrottled || normalized.isBlank()) {
+            lastExecutedTier = ModelExecutionTier.TIER_3_CLARIFICATION
             return ClassifiedIntent(
                 intentName = "clarification",
                 confidence = 0.2f,
@@ -99,6 +102,7 @@ class CascadingOnDeviceLlmManager @Inject constructor(
         // Governor check: if thermal/battery/RAM constrained, skip heavy inference and use fallback
         val canRunLlm = resourceGovernor.canRunLlm()
         if (!canRunLlm) {
+            lastExecutedTier = ModelExecutionTier.TIER_0_REGEX
             return ruleFallback.classifyIntent(normalized)
         }
 
@@ -106,6 +110,7 @@ class CascadingOnDeviceLlmManager @Inject constructor(
         if (mlKitProvider.isAvailable()) {
             val tier1 = mlKitProvider.classifyIntent(normalized)
             if (tier1 != null && tier1.intentName != "unknown" && tier1.confidence >= 0.5f) {
+                lastExecutedTier = ModelExecutionTier.TIER_1_AICORE
                 return tier1
             }
         }
@@ -114,15 +119,18 @@ class CascadingOnDeviceLlmManager @Inject constructor(
         if (onnxProvider.isAvailable()) {
             val tier2 = onnxProvider.classifyIntent(normalized)
             if (tier2 != null && tier2.intentName != "unknown" && tier2.confidence >= 0.5f) {
+                lastExecutedTier = ModelExecutionTier.TIER_2_LITERT
                 return tier2
             }
         }
 
-        // Tier 3: Deterministic Rule Fallback
+        // Tier 0: Deterministic Rule Fallback
+        lastExecutedTier = ModelExecutionTier.TIER_0_REGEX
         return ruleFallback.classifyIntent(normalized)
     }
 
     override fun close() {
+        lastExecutedTier = ModelExecutionTier.TIER_0_REGEX
         kotlinx.coroutines.runBlocking {
             mlKitProvider.releaseResources()
             onnxProvider.releaseResources()
@@ -172,28 +180,28 @@ open class DefaultOnDeviceLlmManager(
             )
         }
 
-        // Tier 1 & 2 semantic intent mapping
+        // Tier 1 & 2 semantic intent mapping with dynamic entity extraction
         return when {
-            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") ->
+            normalized.contains("wake me up") || normalized.contains("alarm tomorrow") || normalized.contains("alarm") ->
                 ClassifiedIntent(
                     intentName = Intents.SET_ALARM,
                     confidence = 0.95f,
-                    entities = mapOf("hour" to "7", "minute" to "0")
+                    entities = DynamicEntityExtractor.extractAlarmEntities(userInput)
                 )
 
-            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") ->
+            normalized.contains("ping") || normalized.contains("text") || normalized.contains("send a message") || normalized.contains("sms") ->
                 ClassifiedIntent(
                     intentName = Intents.SMS_DRAFT,
                     confidence = 0.92f,
-                    entities = mapOf("contact" to "John", "message" to "Meeting at 5"),
+                    entities = DynamicEntityExtractor.extractSmsEntities(userInput),
                     requiresConfirmation = true
                 )
 
-            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") ->
+            normalized.contains("look up") || normalized.contains("find in my documents") || normalized.contains("what does my note say") || normalized.contains("search library") ->
                 ClassifiedIntent(
                     intentName = Intents.LIBRARY_SEARCH,
                     confidence = 0.90f,
-                    entities = mapOf("query" to normalized)
+                    entities = DynamicEntityExtractor.extractLibrarySearchEntities(userInput)
                 )
 
             normalized.contains("how hot is the phone") || normalized.contains("battery status") || normalized.contains("system status") ->
@@ -206,7 +214,7 @@ open class DefaultOnDeviceLlmManager(
                 ClassifiedIntent(
                     intentName = Intents.DIAL_NUMBER,
                     confidence = 0.94f,
-                    entities = mapOf("contact" to "Mom"),
+                    entities = DynamicEntityExtractor.extractDialEntities(userInput),
                     requiresConfirmation = true
                 )
 

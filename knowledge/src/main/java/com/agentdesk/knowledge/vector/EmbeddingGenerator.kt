@@ -31,7 +31,7 @@ class HashEmbeddingGenerator(
     override suspend fun generateEmbedding(text: String): FloatArray {
         val vector = FloatArray(dimension)
         val tokens = text.lowercase()
-            .split(Regex("""[^a-z0-9]+"""))
+            .split(TOKEN_SPLIT_REGEX)
             .filter { it.length > 1 }
 
         if (tokens.isEmpty()) {
@@ -59,5 +59,9 @@ class HashEmbeddingGenerator(
         }
 
         return FastVectorMath.normalize(vector)
+    }
+
+    companion object {
+        private val TOKEN_SPLIT_REGEX = Regex("""[^a-z0-9]+""")
     }
 }

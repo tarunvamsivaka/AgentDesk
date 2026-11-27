@@ -74,46 +74,74 @@ object Migrations {
         }
     }
 
-    val MIGRATION_7_14 = object : Migration(7, 14) {
+    val MIGRATION_7_8 = object : Migration(7, 8) {
         override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+            // Version bump for database-at-rest encryption and SQLCipher preparation
         }
+    }
+
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Version bump for vault v2 and provenance tagging alignment
+        }
+    }
+
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `custom_rules` (
+                    `id` TEXT NOT NULL,
+                    `trigger_phrase` TEXT NOT NULL,
+                    `intent_name` TEXT NOT NULL,
+                    `target_app_or_package` TEXT,
+                    `default_parameters_json` TEXT NOT NULL DEFAULT '{}',
+                    `created_at` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_rules_trigger_phrase` ON `custom_rules` (`trigger_phrase`)")
+        }
+    }
+
+    val MIGRATION_7_10 = object : Migration(7, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            MIGRATION_7_8.migrate(db)
+            MIGRATION_8_9.migrate(db)
+            MIGRATION_9_10.migrate(db)
+        }
+    }
+
+    private fun ensureCustomRulesAndCommandHash(db: SupportSQLiteDatabase) {
+        MIGRATION_9_10.migrate(db)
+        db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+    }
+
+    val MIGRATION_7_14 = object : Migration(7, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_8_14 = object : Migration(8, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_9_14 = object : Migration(9, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_10_14 = object : Migration(10, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_11_14 = object : Migration(11, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_12_14 = object : Migration(12, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val MIGRATION_13_14 = object : Migration(13, 14) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
-        }
+        override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
     val ALL_MIGRATIONS = arrayOf(
@@ -129,6 +157,10 @@ object Migrations {
         MIGRATION_10_14,
         MIGRATION_11_14,
         MIGRATION_12_14,
-        MIGRATION_13_14
+        MIGRATION_13_14,
+        MIGRATION_7_8,
+        MIGRATION_8_9,
+        MIGRATION_9_10,
+        MIGRATION_7_10
     )
 }

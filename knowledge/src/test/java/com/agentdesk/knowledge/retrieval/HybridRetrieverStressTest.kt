@@ -106,28 +106,15 @@ class HybridRetrieverStressTest {
     }
 
     @Test
-    fun retrieve_at10kScale_fallbackScan_strictlyAdheresToFallbackScanLimit() = runBlocking {
-        // FTS returns 0 candidates -> forces full fallback scan over stored quantized embeddings
+    fun retrieve_at10kScale_fallbackScan_usesPagedCursorScanning() = runBlocking {
+        // FTS returns 0 candidates -> forces paged fallback scan over stored quantized embeddings
         mockFtsDao.candidateResults = emptyList()
-
-        // Verify constant contract
-        assertEquals("KnowledgeDao.FALLBACK_SCAN_LIMIT must be 2000", 2000, KnowledgeDao.FALLBACK_SCAN_LIMIT)
+        mockKnowledgeDao.resetPagedStats()
 
         val results = retriever.retrieve("fallback query with zero lexical match", limit = 10)
 
-        // Verify that KnowledgeDao was called with the exact FALLBACK_SCAN_LIMIT
-        assertEquals(
-            "Fallback scan query must request exactly KnowledgeDao.FALLBACK_SCAN_LIMIT (2000) chunks",
-            KnowledgeDao.FALLBACK_SCAN_LIMIT,
-            mockKnowledgeDao.lastRequestedLimit
-        )
-
-        // Verify that even though corpus has 10,000 chunks, only 2,000 were scanned
-        assertEquals(
-            "Fallback scan must strictly scan at most 2000 chunks out of 10000",
-            KnowledgeDao.FALLBACK_SCAN_LIMIT,
-            mockKnowledgeDao.lastReturnedCount
-        )
+        assertTrue("Fallback scan must use paged cursor queries", mockKnowledgeDao.pagedCallCount > 0)
+        assertEquals("Paged cursor scan must use page size 500", 500, mockKnowledgeDao.lastPageSize)
 
         assertEquals(10, results.size)
         // All results from fallback should have ftsRank == -1
@@ -177,19 +164,15 @@ class HybridRetrieverStressTest {
     }
 
     @Test
-    fun retrieve_at10kScale_partialFtsMatch_supplementsWithFallbackLimit() = runBlocking {
+    fun retrieve_at10kScale_partialFtsMatch_supplementsWithPagedVectorScan() = runBlocking {
         // FTS returns only 3 candidates, but limit requested is 10
         val partialCandidates = sharedCorpus.take(3)
         mockFtsDao.candidateResults = partialCandidates
+        mockKnowledgeDao.resetPagedStats()
 
         val results = retriever.retrieve("partial query", limit = 10)
 
-        // Must supplement with extra chunks up to limit, adhering to FALLBACK_SCAN_LIMIT
-        assertEquals(
-            "Supplement call must pass KnowledgeDao.FALLBACK_SCAN_LIMIT",
-            KnowledgeDao.FALLBACK_SCAN_LIMIT,
-            mockKnowledgeDao.lastRequestedLimit
-        )
+        assertTrue("Partial FTS match must supplement with paged vector scan", mockKnowledgeDao.pagedCallCount > 0)
 
         assertEquals("Must return 10 total results", 10, results.size)
 
@@ -257,6 +240,13 @@ class HybridRetrieverStressTest {
 
         var lastRequestedLimit: Int = -1
         var lastReturnedCount: Int = 0
+        var pagedCallCount: Int = 0
+        var lastPageSize: Int = -1
+
+        fun resetPagedStats() {
+            pagedCallCount = 0
+            lastPageSize = -1
+        }
 
         override suspend fun getAllChunksWithQuantizedEmbeddings(limit: Int): List<TextChunkEntity> {
             lastRequestedLimit = limit
@@ -264,6 +254,14 @@ class HybridRetrieverStressTest {
             lastReturnedCount = chunks.size
             return chunks
         }
+        override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> {
+            pagedCallCount++
+            lastPageSize = pageSize
+            return corpus.filter { it.quantizedEmbedding != null && it.id > lastId }.take(pageSize)
+        }
+        override suspend fun findDocumentById(id: Long): DocumentEntity? = null
+        override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> = emptyList()
+        override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> = emptyList()
 
         override suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity> {
             val idSet = chunkIds.toSet()

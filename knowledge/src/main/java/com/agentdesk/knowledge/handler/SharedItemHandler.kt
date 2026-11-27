@@ -66,6 +66,16 @@ class SharedItemHandler @Inject constructor(
             }
         }
 
+        // Security check: Quarantine path must strictly reside within cacheDir/ingest_quarantine
+        val quarantinePath = intent.getStringExtra("EXTRA_QUARANTINE_PATH")
+        if (quarantinePath != null && context != null) {
+            val qFile = java.io.File(quarantinePath)
+            val quarantineDir = java.io.File(context.cacheDir, "ingest_quarantine").canonicalPath
+            if (!qFile.canonicalPath.startsWith(quarantineDir)) {
+                throw SecurityException("Quarantine path must reside within ingest_quarantine directory.")
+            }
+        }
+
         // Determine content type
         val contentType = when {
             mimeType.startsWith("image/") -> "image"

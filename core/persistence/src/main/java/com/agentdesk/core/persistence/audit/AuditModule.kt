@@ -19,6 +19,6 @@ abstract class AuditModule {
     @Binds
     @Singleton
     abstract fun bindAuditReceiptSigner(
-        impl: DefaultAuditReceiptSigner
+        impl: AndroidKeyStoreAuditReceiptSigner
     ): AuditReceiptSigner
 }

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
+import com.agentdesk.app.MainActivity
+import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.knowledge.handler.IngestSecurityValidator
 import com.agentdesk.knowledge.handler.SharedItemHandler
 import dagger.hilt.android.AndroidEntryPoint
@@ -23,8 +25,10 @@ import javax.inject.Inject
  * This is a one-shot, no-UI activity:
  * 1. Receives the ACTION_SEND intent.
  * 2. Copies incoming stream to quarantine cache file so large PDF/DOCX shares never abort mid-copy.
- * 3. Dispatches the shared content using a NonCancellable coroutine scope to SharedItemHandler in :knowledge.
- * 4. Finishes immediately upon completion.
+ * 3. AppLock Gating: If AppLock is active, hands off the sanitized pending share to [MainActivity]
+ *    requiring user authentication before persistence.
+ * 4. If unlocked, dispatches the shared content using a NonCancellable coroutine scope to [SharedItemHandler].
+ * 5. Finishes immediately upon completion.
  *
  * Privacy: shared content is stored locally only. No network calls.
  * Policy: no silent actions. Content is surfaced in the Library screen for user review.
@@ -34,6 +38,9 @@ class ShareReceiverActivity : FragmentActivity() {
 
     @Inject
     lateinit var sharedItemHandler: SharedItemHandler
+
+    @Inject
+    lateinit var appLockManager: AppLockManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -49,41 +56,71 @@ class ShareReceiverActivity : FragmentActivity() {
                 intent?.getParcelableExtra(Intent.EXTRA_STREAM)
             }
 
-            // Security check: Reject file:// schemes and private storage path traversal
-            if (streamUri != null && !IngestSecurityValidator.isUriSafe(this, streamUri)) {
-                finish()
-                return
+            // Security check: Reject file:// schemes and validate canonical paths to prevent confused deputy directory traversal
+            if (streamUri != null) {
+                val scheme = streamUri.scheme?.lowercase() ?: streamUri.toString().substringBefore(":", "").lowercase()
+                if (scheme == "file" || scheme.startsWith("file") || streamUri.toString().startsWith("file:", ignoreCase = true)) {
+                    finish()
+                    return
+                }
+
+                if (!IngestSecurityValidator.isUriSafe(this, streamUri)) {
+                    finish()
+                    return
+                }
+
+                val path = streamUri.path.orEmpty()
+                val canonical = try {
+                    File(path).canonicalPath
+                } catch (_: Exception) {
+                    path
+                }
+                if (canonical.contains("databases") || canonical.contains("shared_prefs") || canonical.contains("..")) {
+                    finish()
+                    return
+                }
             }
 
             val safeIntent = Intent(intent)
             scope.launch {
                 try {
                     withContext(NonCancellable) {
+                        val isLocked = appLockManager.isLockEnabledAsync()
+                        var quarantinePath: String? = null
+
                         if (streamUri != null) {
-                            try {
-                                val quarantineDir = File(cacheDir, "quarantine").apply { mkdirs() }
-                                val tempFile = File(quarantineDir, "share_${System.currentTimeMillis()}.bin")
-                                val maxBytes = IngestSecurityValidator.MAX_INGEST_BYTES
-                                var totalBytes = 0L
-                                val buffer = ByteArray(8192)
-                                contentResolver.openInputStream(streamUri)?.use { input ->
-                                    tempFile.outputStream().use { output ->
-                                        var read: Int
-                                        while (input.read(buffer).also { read = it } >= 0) {
-                                            totalBytes += read
-                                            if (totalBytes > maxBytes) {
-                                                throw SecurityException("Shared stream exceeds 25MB cap")
-                                            }
-                                            output.write(buffer, 0, read)
-                                        }
-                                    }
-                                }
-                                safeIntent.putExtra("EXTRA_QUARANTINE_PATH", tempFile.absolutePath)
-                            } catch (_: Exception) {
-                                // Fallback or reject if oversized/unreadable
+                            // Copy incoming stream into quarantined cache with hard 25 MB cap & magic-byte header validation
+                            val quarantinedFile = IngestSecurityValidator.quarantineAndValidate(
+                                context = this@ShareReceiverActivity,
+                                uri = streamUri,
+                                mimeType = intent.type
+                            )
+                            if (quarantinedFile == null) {
+                                // Exceeded 25 MB cap, invalid magic bytes, or stream read error
+                                finish()
+                                return@withContext
                             }
+                            quarantinePath = quarantinedFile.absolutePath
+                            safeIntent.putExtra("EXTRA_QUARANTINE_PATH", quarantinePath)
                         }
-                        sharedItemHandler.handle(safeIntent)
+
+                        if (isLocked) {
+                            // App is locked: Hand off pending share to MainActivity for authentication challenge
+                            val mainIntent = Intent(this@ShareReceiverActivity, MainActivity::class.java).apply {
+                                setAction(Intent.ACTION_SEND)
+                                type = intent.type
+                                streamUri?.let { putExtra(Intent.EXTRA_STREAM, it) }
+                                quarantinePath?.let { putExtra("EXTRA_QUARANTINE_PATH", it) }
+                                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { putExtra(Intent.EXTRA_TEXT, it) }
+                                intent.getStringExtra(Intent.EXTRA_SUBJECT)?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(mainIntent)
+                        } else {
+                            // App is unlocked: Process directly in background
+                            sharedItemHandler.handle(safeIntent)
+                        }
                     }
                 } catch (e: Exception) {
                     // Non-fatal: shared item ingestion is best-effort
