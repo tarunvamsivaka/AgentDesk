@@ -173,6 +173,10 @@ class RetrievalBenchmarkTest {
             return corpus.take(limit)
         }
 
+        override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> {
+            return corpus.filter { it.id > lastId }.take(pageSize)
+        }
+
         override suspend fun findChunksByIds(chunkIds: List<Long>): List<TextChunkEntity> {
             return chunkIds.mapNotNull { chunkMap[it] }
         }
@@ -192,7 +196,10 @@ class RetrievalBenchmarkTest {
         override suspend fun deleteSource(source: KnowledgeSourceEntity) {}
         override suspend fun updateIndexStatus(sourceId: Long, status: com.agentdesk.core.common.model.IndexStatus) {}
         override suspend fun insertDocument(document: DocumentEntity): Long = 1L
+        override suspend fun findDocumentById(id: Long): DocumentEntity? = null
+        override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> = emptyList()
         override suspend fun documentsForSource(sourceId: Long): List<DocumentEntity> = emptyList()
+        override suspend fun findSourcesByIds(sourceIds: List<Long>): List<KnowledgeSourceEntity> = emptyList()
         override suspend fun insertChunks(chunks: List<TextChunkEntity>) {}
         override suspend fun insertIndexJob(job: IndexJobEntity): Long = 1L
         override suspend fun updateIndexJob(job: IndexJobEntity) {}

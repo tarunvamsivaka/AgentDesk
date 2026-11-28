@@ -190,7 +190,7 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: ./gradlew connectedAndroidTest
+          script: ./gradlew :knowledge:connectedDebugAndroidTest
 
       - name: Upload Test Reports
         if: always()
