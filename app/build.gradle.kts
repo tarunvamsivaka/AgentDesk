@@ -7,6 +7,9 @@ plugins {
     id("org.cyclonedx.bom")
 }
 
+group = "com.agentdesk"
+version = "2.0.0"
+
 tasks.withType<org.cyclonedx.gradle.CycloneDxTask>().configureEach {
     includeConfigs.set(listOf("releaseRuntimeClasspath"))
     destination.set(rootProject.file("build/reports"))

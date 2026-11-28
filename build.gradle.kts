@@ -16,8 +16,3 @@ ktlint {
     android.set(true)
     ignoreFailures.set(false)
 }
-
-allprojects {
-    group = "com.agentdesk"
-    version = "2.0.0"
-}
