@@ -61,6 +61,7 @@ SHA256SUMS.txt
 # AgentDesk Scratch and Isolation
 .agentdesk-tmp/
 **/.agentdesk-tmp/
+.gradle-validation/
 .agents/teamwork/
 .agents/skills/android-profiler/references/perfetto/bin/trace_processor
 
