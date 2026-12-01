@@ -223,7 +223,7 @@ class AuditKeyProviderTest {
 
             val fileBytes = keyFile.readBytes()
             // Format: [1 byte version][1 byte salt len][16 bytes salt][1 byte iv len][12 bytes iv][ciphertext]
-            assertEquals("Version byte must be 1", 1, fileBytes[0].toInt())
+            assertEquals("Version byte must be 2", 2, fileBytes[0].toInt())
             assertEquals("Salt length byte must be 16", 16, fileBytes[1].toInt())
             assertEquals("IV length byte must be 12", 12, fileBytes[18].toInt())
 

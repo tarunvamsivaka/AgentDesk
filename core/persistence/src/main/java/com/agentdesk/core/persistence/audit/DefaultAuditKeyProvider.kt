@@ -74,12 +74,15 @@ open class DefaultAuditKeyProvider(
         const val FALLBACK_KEY_FILE_NAME = "agentdesk_audit_hmac.enc"
 
         private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
-        private const val PBKDF2_ITERATIONS = 10_000
+        private const val PBKDF2_ITERATIONS_V1 = 10_000
+        private const val PBKDF2_ITERATIONS_V2 = 100_000
         private const val SALT_SIZE_BYTES = 16
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val FILE_PAYLOAD_VERSION: Byte = 1
+        private const val FILE_PAYLOAD_VERSION_V1: Byte = 1
+        private const val FILE_PAYLOAD_VERSION_V2: Byte = 2
+        private const val FILE_PAYLOAD_VERSION: Byte = FILE_PAYLOAD_VERSION_V2
 
         /**
          * In-process fallback key cache for fast in-memory access once loaded/generated.
@@ -240,7 +243,7 @@ open class DefaultAuditKeyProvider(
         }
 
         val salt = ByteArray(SALT_SIZE_BYTES).also { secureRandom.nextBytes(it) }
-        val aesKey = deriveAesKey(getApplicationEntropy(), salt)
+        val aesKey = deriveAesKey(getApplicationEntropy(), salt, PBKDF2_ITERATIONS_V2)
 
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, aesKey, secureRandom)
@@ -251,7 +254,7 @@ open class DefaultAuditKeyProvider(
 
         val payload = ByteArray(1 + 1 + salt.size + 1 + iv.size + ciphertext.size)
         var offset = 0
-        payload[offset++] = FILE_PAYLOAD_VERSION
+        payload[offset++] = FILE_PAYLOAD_VERSION_V2
         payload[offset++] = salt.size.toByte()
         System.arraycopy(salt, 0, payload, offset, salt.size)
         offset += salt.size
@@ -277,8 +280,10 @@ open class DefaultAuditKeyProvider(
 
         var offset = 0
         val version = payload[offset++]
-        if (version != FILE_PAYLOAD_VERSION) {
-            throw GeneralSecurityException("Unsupported key file version: $version")
+        val iterations = when (version) {
+            FILE_PAYLOAD_VERSION_V1 -> PBKDF2_ITERATIONS_V1
+            FILE_PAYLOAD_VERSION_V2 -> PBKDF2_ITERATIONS_V2
+            else -> throw GeneralSecurityException("Unsupported key file version: $version")
         }
 
         val saltLength = payload[offset++].toInt() and 0xFF
@@ -297,16 +302,25 @@ open class DefaultAuditKeyProvider(
 
         val ciphertext = payload.copyOfRange(offset, payload.size)
 
-        val aesKey = deriveAesKey(getApplicationEntropy(), salt)
+        val aesKey = deriveAesKey(getApplicationEntropy(), salt, iterations)
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
         val rawHmacBytes = cipher.doFinal(ciphertext)
 
-        return SecretKeySpec(rawHmacBytes, HMAC_ALGORITHM)
+        val secretKey = SecretKeySpec(rawHmacBytes, HMAC_ALGORITHM)
+        if (version == FILE_PAYLOAD_VERSION_V1) {
+            // Transparently upgrade legacy 10k-iteration V1 fallback key files to 100k-iteration V2
+            encryptAndPersistFallbackKey(secretKey, file)
+        }
+        return secretKey
     }
 
-    private fun deriveAesKey(password: CharArray, salt: ByteArray): SecretKey {
-        val keySpec = PBEKeySpec(password, salt, PBKDF2_ITERATIONS, 256)
+    private fun deriveAesKey(
+        password: CharArray,
+        salt: ByteArray,
+        iterations: Int = PBKDF2_ITERATIONS_V2
+    ): SecretKey {
+        val keySpec = PBEKeySpec(password, salt, iterations, 256)
         try {
             val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
             val secretBytes = factory.generateSecret(keySpec).encoded

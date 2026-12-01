@@ -56,4 +56,6 @@ dependencies {
     implementation(libs.sqlite)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.android.test.junit)
+    androidTestImplementation(libs.espresso.core)
 }

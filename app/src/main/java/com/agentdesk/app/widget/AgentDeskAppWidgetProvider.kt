@@ -121,6 +121,7 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
 
         // Async query note count and pending confirmation alerts
         if (entryPoint != null) {
+            val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val isLockEnabled = entryPoint.appLockManager().isLockEnabledAsync()
@@ -141,6 +142,8 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
                     appWidgetManager.updateAppWidget(appWidgetId, views)
                 } catch (_: Exception) {
                     // Retain default view values on query failure
+                } finally {
+                    pendingResult?.finish()
                 }
             }
         }

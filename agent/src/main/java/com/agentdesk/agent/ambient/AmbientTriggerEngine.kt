@@ -42,7 +42,7 @@ import javax.inject.Singleton
 class AmbientTriggerEngine @Inject constructor(
     private val policyEngine: PolicyEngine,
     private val auditDao: AuditDao,
-    @com.agentdesk.agent.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @com.agentdesk.core.common.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
 
     /**

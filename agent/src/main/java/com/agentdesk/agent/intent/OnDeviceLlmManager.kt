@@ -3,8 +3,16 @@ package com.agentdesk.agent.intent
 import android.content.Context
 import com.agentdesk.agent.prompt.PromptPrefixCatalog
 import com.agentdesk.agent.rule.Intents
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -60,8 +68,11 @@ class CascadingOnDeviceLlmManager @Inject constructor(
     private val onnxProvider: OnnxLocalSlmProvider,
     private val ruleFallback: DeterministicRuleFallback,
     private val resourceGovernor: ResourceGovernor,
-    private val profiler: DeviceProfiler? = null
+    private val profiler: DeviceProfiler? = null,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : OnDeviceLlmManager {
+
+    private val cleanupScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private var lastExecutedTier: ModelExecutionTier = ModelExecutionTier.TIER_0_REGEX
 
@@ -131,10 +142,12 @@ class CascadingOnDeviceLlmManager @Inject constructor(
 
     override fun close() {
         lastExecutedTier = ModelExecutionTier.TIER_0_REGEX
-        kotlinx.coroutines.runBlocking {
-            mlKitProvider.releaseResources()
-            onnxProvider.releaseResources()
-            ruleFallback.releaseResources()
+        cleanupScope.launch {
+            withContext(NonCancellable) {
+                mlKitProvider.releaseResources()
+                onnxProvider.releaseResources()
+                ruleFallback.releaseResources()
+            }
         }
     }
 }

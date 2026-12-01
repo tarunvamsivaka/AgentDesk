@@ -1,3 +1,19 @@
+## [2.0.0] - 2026-12-01
+
+### 🛡️ Security & Persistence Hardening
+- *(persistence)* Enforce fail-closed SQLCipher loading in `PersistenceModule` when `AndroidKeyStore` is active
+- *(security)* Upgrade `DefaultAuditKeyProvider` fallback key persistence to 100,000 PBKDF2-HMAC-SHA256 iterations (V2) with transparent V1 auto-upgrade
+
+### 🏗️ Architecture & Concurrency
+- *(di)* Centralize `@IoDispatcher` in `:core:common` (`DispatcherModule`) and inject into `HybridRetriever`, `AppLockManager`, and `ShareReceiverActivity`
+- *(widget)* Guard `AgentDeskAppWidgetProvider` async Room queries with `goAsync()` lifecycle management
+- *(agent)* Eliminate `runBlocking` in `CascadingOnDeviceLlmManager.close()` via non-blocking supervisor cleanup scope
+
+### 🧪 Testing, Build & Documentation
+- *(build)* Align Gradle project metadata, `versionName` (`2.0.0`), `versionCode` (`15`), and CycloneDX SBOM; prune unused OWASP plugin
+- *(testing)* Expand on-device `androidTest` coverage with `SqlCipherInstrumentationTest` and `SecurityAndConfirmationUiTest`
+- *(docs)* Synchronize 14-module architecture references, `SECURITY.md` supported versions, and `CONTRIBUTING.md` setup instructions
+
 ## [1.4.0] - 2026-11-24
 
 ### 🚀 Features & Enhancements

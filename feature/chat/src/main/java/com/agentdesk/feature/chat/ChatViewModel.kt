@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
-import com.agentdesk.agent.di.IoDispatcher
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner

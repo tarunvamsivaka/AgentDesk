@@ -257,4 +257,55 @@ class AuditReceiptSignerTest {
             assertTrue(expected.message?.contains("Fail-closed") == true)
         }
     }
+
+    @Test
+    fun testDefaultAuditKeyProviderPersistsV2AndUpgradesLegacyV1FallbackFile() {
+        val tempDir = java.nio.file.Files.createTempDirectory("audit_key_v2_test").toFile()
+        try {
+            com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider.resetFallbackKeyForTesting()
+            val provider = com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider(tempDir)
+            val generated = provider.getOrCreateHmacKey()
+            val keyFile = java.io.File(
+                tempDir,
+                com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider.FALLBACK_KEY_FILE_NAME
+            )
+            assertTrue(keyFile.exists())
+            assertEquals(2.toByte(), keyFile.readBytes()[0])
+
+            // Simulate a legacy V1 (10k PBKDF2) fallback key file with the same raw HMAC key
+            val salt = ByteArray(16) { (it + 1).toByte() }
+            val entropy = "com.agentdesk.core.persistence.audit:${tempDir.absolutePath}:AgentDeskAuditFallbackHmacEntropyV1".toCharArray()
+            val keySpec = javax.crypto.spec.PBEKeySpec(entropy, salt, 10_000, 256)
+            val aesBytes = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(keySpec).encoded
+            val aesKey = javax.crypto.spec.SecretKeySpec(aesBytes, "AES")
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, aesKey)
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(generated.encoded)
+            val v1Payload = ByteArray(1 + 1 + salt.size + 1 + iv.size + ciphertext.size)
+            var offset = 0
+            v1Payload[offset++] = 1.toByte()
+            v1Payload[offset++] = salt.size.toByte()
+            System.arraycopy(salt, 0, v1Payload, offset, salt.size)
+            offset += salt.size
+            v1Payload[offset++] = iv.size.toByte()
+            System.arraycopy(iv, 0, v1Payload, offset, iv.size)
+            offset += iv.size
+            System.arraycopy(ciphertext, 0, v1Payload, offset, ciphertext.size)
+            keyFile.writeBytes(v1Payload)
+
+            com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider.resetFallbackKeyForTesting()
+            val upgradedProvider = com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider(tempDir)
+            // Rewrite V1 bytes because resetFallbackKeyForTesting() deletes registeredFiles
+            keyFile.writeBytes(v1Payload)
+            val recovered = upgradedProvider.getOrCreateHmacKey()
+
+            assertTrue(generated.encoded.contentEquals(recovered.encoded))
+            assertEquals(2.toByte(), keyFile.readBytes()[0])
+        } finally {
+            com.agentdesk.core.persistence.audit.DefaultAuditKeyProvider.resetFallbackKeyForTesting()
+            tempDir.deleteRecursively()
+        }
+    }
 }

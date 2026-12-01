@@ -70,7 +70,7 @@ graph TD
 
 ---
 
-## 13-Module Architecture Breakdown
+## 14-Module Architecture Breakdown
 
 AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*` &rarr; `:agent` / `:tools` / `:knowledge` &rarr; `:core:*`.
 
@@ -135,7 +135,7 @@ Version 1.3 marks the completion of the Strategic Redemption Milestone, certifyi
 * **Side-Channel Resistant Receipts:** Constant-time `MessageDigest.isEqual` validation across all cryptographic HMAC-SHA256 audit digests.
 * **Immutable Policy Engine Gating:** Mandatory re-evaluation of all user-confirmed intents before execution against the immutable `FORBIDDEN_INTENTS` set.
 * **Overlay Biometric Lock:** `AssistantOverlayActivity` enforces dynamic `AppLockManager` challenge before displaying queries or actions.
-* **Decoupled Architecture:** Clean `UserDataCleaner` interface decoupling UI settings from database runtimes, with 100% unit test coverage across all 13 modules (534 passing tests).
+* **Decoupled Architecture:** Clean `UserDataCleaner` interface decoupling UI settings from database runtimes, with 100% unit test coverage across all 14 modules (534 passing tests).
 * **Changelog:** Detailed version history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -172,7 +172,7 @@ chmod +x gradlew
 # Run Android Lint static analysis
 ./gradlew lintDebug
 
-# Run complete unit and tiered E2E test suites across all 13 modules
+# Run complete unit and tiered E2E test suites across all 14 modules
 ./gradlew testDebugUnitTest
 ```
 

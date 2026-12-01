@@ -2,6 +2,7 @@ package com.agentdesk.agent.intent
 
 import com.agentdesk.agent.prompt.PromptPrefixCatalog
 import com.agentdesk.agent.rule.Intents
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,5 +84,41 @@ class OnDeviceLlmManagerTest {
     fun `PromptPrefixCatalog exceeds 600 tokens for Gemini Nano KV cache acceleration`() {
         val estimatedTokens = PromptPrefixCatalog.estimateTokenCount()
         assertTrue("Expected prompt prefix > 600 tokens, was $estimatedTokens", estimatedTokens >= 600)
+    }
+
+    @Test
+    fun `CascadingOnDeviceLlmManager close releases providers on injected dispatcher without runBlocking`() {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val testDispatcher = executor.asCoroutineDispatcher()
+        try {
+            val governor = com.agentdesk.core.device.ResourceGovernor(
+                object : com.agentdesk.core.device.DeviceProfiler() {
+                    override fun getBatteryPercent(): Int = 80
+                    override fun isCharging(): Boolean = false
+                    override fun getThermalStatus(): Int = 0
+                    override fun getAvailableRamMb(): Long = 2048L
+                    override fun isLowMemory(): Boolean = false
+                    override fun getAvailableStorageMb(): Long = 10000L
+                    override fun classifyTier(): com.agentdesk.core.common.model.DeviceTier =
+                        com.agentdesk.core.common.model.DeviceTier.FULL
+                }
+            )
+            val mlKit = MlKitPromptApiProvider(context = null)
+            val onnx = OnnxLocalSlmProvider(context = null, resourceGovernor = governor)
+            val ruleFallback = DeterministicRuleFallback(com.agentdesk.agent.rule.RuleEngine())
+            val manager = CascadingOnDeviceLlmManager(
+                mlKitProvider = mlKit,
+                onnxProvider = onnx,
+                ruleFallback = ruleFallback,
+                resourceGovernor = governor,
+                ioDispatcher = testDispatcher
+            )
+
+            manager.close()
+            executor.submit {}.get()
+            assertEquals(ModelExecutionTier.TIER_0_REGEX, manager.currentExecutionTier)
+        } finally {
+            testDispatcher.close()
+        }
     }
 }

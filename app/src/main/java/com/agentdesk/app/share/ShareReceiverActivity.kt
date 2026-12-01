@@ -6,10 +6,12 @@ import android.os.Build
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import com.agentdesk.app.MainActivity
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.knowledge.handler.IngestSecurityValidator
 import com.agentdesk.knowledge.handler.SharedItemHandler
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -43,7 +45,14 @@ class ShareReceiverActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject
+    @IoDispatcher
+    lateinit var ioDispatcher: CoroutineDispatcher
+
+    private val scope by lazy {
+        val dispatcher = if (::ioDispatcher.isInitialized) ioDispatcher else Dispatchers.IO
+        CoroutineScope(SupervisorJob() + dispatcher)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

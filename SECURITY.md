@@ -10,9 +10,10 @@ We provide active security patches and vulnerability remediation for the followi
 
 | Version | Supported | Security Policy |
 | :--- | :--- | :--- |
-| `0.1.0-mvp` | Yes | Active Development / Baseline Hardening |
-| `1.0.x` (Target) | Yes | Long-Term Support (LTS) & Production Releases |
-| `< 0.1.0` | No | Deprecated prototype builds |
+| `2.0.x` | Yes | Current Production Release (Active Security Support) |
+| `1.4.x` | Yes | Maintenance & Security Patches |
+| `1.0.x` | Yes | Legacy LTS Security Patches |
+| `< 1.0.0` | No | Deprecated prototype builds |
 
 ---
 

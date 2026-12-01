@@ -9,7 +9,6 @@ plugins {
     alias(libs.plugins.hilt) apply false
     id("org.jlleitschuh.gradle.ktlint") version "12.1.1"
     id("org.cyclonedx.bom") version "2.3.0" apply false
-    id("org.owasp.dependencycheck") version "10.0.4" apply false
 }
 
 ktlint {

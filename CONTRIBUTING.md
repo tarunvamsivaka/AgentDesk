@@ -37,13 +37,16 @@ Before writing any code, every contributor must understand and accept these 6 ar
 ### 2.2 Building the Project
 ```bash
 # Clone the repository
-git clone https://github.com/agentdesk/agentdesk.git
-cd agentdesk
+git clone https://github.com/tarunvamsivaka/AgentDesk.git
+cd AgentDesk
+
+# Optional: In sandboxed or read-only home environments, set a writable Gradle home
+# export GRADLE_USER_HOME="$PWD/.agentdesk-tmp/gradle-home"
 
 # Verify dependencies and run static analysis
 ./gradlew lintDebug
 
-# Execute all unit tests across all 13 modules
+# Execute all unit tests across all 14 modules
 ./gradlew testDebugUnitTest
 
 # Assemble debug APK
@@ -108,7 +111,7 @@ type(scope): short description in imperative mood
 ### 5.2 Pre-PR Submission Checklist
 Before opening a pull request, run this verification checklist locally:
 - [ ] `./gradlew lintDebug` exits with code 0 (zero errors).
-- [ ] `./gradlew testDebugUnitTest` passes 100% across all 13 modules.
+- [ ] `./gradlew testDebugUnitTest` passes 100% across all 14 modules.
 - [ ] `ZeroCloudEgressVerificationTest` passes unmodified.
 - [ ] `RedTeamPromptInjectionTest` passes with zero regressions.
 - [ ] Merged manifest contains exactly 0 `android.permission.INTERNET` declarations.

@@ -15,11 +15,31 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.security.Security
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
 object PersistenceModule {
+
+    internal fun resolveSqlCipherAvailability(
+        loader: () -> Unit = { System.loadLibrary("sqlcipher") },
+        hasAndroidKeyStore: () -> Boolean = { Security.getProvider("AndroidKeyStore") != null }
+    ): Boolean {
+        return try {
+            loader()
+            true
+        } catch (e: UnsatisfiedLinkError) {
+            if (hasAndroidKeyStore()) {
+                throw SecurityException(
+                    "Fail-closed: Native SQLCipher library failed to load on Android device",
+                    e
+                )
+            }
+            // Native SQLCipher library not present in host desktop JVM unit test environment
+            false
+        }
+    }
 
     @Provides
     @Singleton
@@ -35,13 +55,7 @@ object PersistenceModule {
         @ApplicationContext context: Context,
         passphraseProvider: DatabasePassphraseProvider
     ): AgentDeskDatabase {
-        val isNativeLoaded = try {
-            System.loadLibrary("sqlcipher")
-            true
-        } catch (_: UnsatisfiedLinkError) {
-            // Native SQLCipher library not present in host desktop JVM unit test environment
-            false
-        }
+        val isNativeLoaded = resolveSqlCipherAvailability()
 
         val passphrase = passphraseProvider.getOrCreatePassphrase()
         if (isNativeLoaded) {

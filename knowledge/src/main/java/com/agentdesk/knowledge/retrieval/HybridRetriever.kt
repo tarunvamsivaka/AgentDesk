@@ -1,5 +1,6 @@
 package com.agentdesk.knowledge.retrieval
 
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.KnowledgeSourceType
 import com.agentdesk.core.persistence.dao.FtsSearchDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
@@ -8,6 +9,7 @@ import com.agentdesk.core.persistence.entity.KnowledgeSourceEntity
 import com.agentdesk.core.persistence.entity.TextChunkEntity
 import com.agentdesk.knowledge.vector.EmbeddingGenerator
 import com.agentdesk.knowledge.vector.FastVectorMath
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -95,7 +97,8 @@ data class RetrievalResult(
 class HybridRetriever @Inject constructor(
     private val ftsSearchDao: FtsSearchDao,
     private val knowledgeDao: KnowledgeDao,
-    private val embeddingGenerator: EmbeddingGenerator
+    private val embeddingGenerator: EmbeddingGenerator,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     data class ScoredChunk(
@@ -215,7 +218,7 @@ class HybridRetriever @Inject constructor(
         applyFreshness: Boolean = true,
         nowMs: Long = System.currentTimeMillis(),
         sourceLambdas: Map<KnowledgeSourceType, Double> = DEFAULT_SOURCE_LAMBDAS
-    ): RetrievalResult = withContext(Dispatchers.IO) {
+    ): RetrievalResult = withContext(ioDispatcher) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             return@withContext RetrievalResult(query = query, items = emptyList(), totalCandidates = 0)

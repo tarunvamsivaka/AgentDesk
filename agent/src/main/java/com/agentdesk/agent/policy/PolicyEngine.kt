@@ -2,7 +2,7 @@ package com.agentdesk.agent.policy
 
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandResult
-import com.agentdesk.agent.di.IoDispatcher
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleResult
 import com.agentdesk.core.common.model.DataProvenance

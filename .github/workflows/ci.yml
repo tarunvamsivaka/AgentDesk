@@ -69,7 +69,7 @@ jobs:
           fail-on-severity: moderate
 
   unit-and-tiered-e2e-tests:
-    name: Unit & Tiered E2E Suites (13 Modules)
+    name: Unit & Tiered E2E Suites (14 Modules)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository

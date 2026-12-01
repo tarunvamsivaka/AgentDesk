@@ -11,8 +11,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.fragment.app.FragmentActivity
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.security.keystore.KeyStoreManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,12 +57,13 @@ class AppLockManager internal constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
-        keyStoreManager: KeyStoreManager
+        keyStoreManager: KeyStoreManager,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher
     ) : this(
         dataStore = PreferenceDataStoreFactory.create(
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            scope = CoroutineScope(ioDispatcher + SupervisorJob())
         ) { context.preferencesDataStoreFile(APP_LOCK_STORE_FILE) },
-        coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        coroutineScope = CoroutineScope(ioDispatcher + SupervisorJob()),
         context = context,
         keyStoreManager = keyStoreManager
     )
@@ -69,7 +72,8 @@ class AppLockManager internal constructor(
         @ApplicationContext context: Context
     ) : this(
         context = context,
-        keyStoreManager = KeyStoreManager(context)
+        keyStoreManager = KeyStoreManager(context),
+        ioDispatcher = Dispatchers.IO
     )
 
     @androidx.annotation.VisibleForTesting

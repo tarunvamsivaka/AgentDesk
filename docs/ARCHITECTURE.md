@@ -4,7 +4,7 @@
 
 AgentDesk is an adaptive, privacy-first, on-device AI copilot for Android built with **mathematical zero cloud egress**. It operates entirely within the Android security sandbox without requesting or declaring `android.permission.INTERNET`.
 
-The codebase enforces a **strict layered, modular architecture** across 13 modules with a unidirectional dependency graph:
+The codebase enforces a **strict layered, modular architecture** across 14 modules with a unidirectional dependency graph:
 `:app` &rarr; `:feature:*` &rarr; `:agent` / `:tools` / `:knowledge` &rarr; `:core:*`.
 
 Circular dependencies, upward dependencies, and cross-feature dependencies are strictly forbidden and enforced by Gradle module boundaries.
@@ -42,7 +42,7 @@ Circular dependencies, upward dependencies, and cross-feature dependencies are s
 | **`:feature:library`** | Feature UI | `:core:common`, `:core:persistence`, `:knowledge` |
 | **`:feature:health`** | Feature UI | `:core:common`, `:core:persistence`, `:core:device` |
 | **`:feature:settings`** | Feature UI | `:core:common`, `:core:settings`, `:core:security`, `:core:persistence` |
-| **`:app`** | Application Shell | *All 13 modules (Hilt DI assembly, system components)* |
+| **`:app`** | Application Shell | *All 14 modules (Hilt DI assembly, system components)* |
 
 ---
 
@@ -235,7 +235,7 @@ To satisfy both high-security production requirements and reproducible, hermetic
 ## Release Signing & Binary Verification Pipeline
 
 Release builds undergo a mandatory 7-stage CI gate in `.github/workflows/release.yml`:
-1. **Unit & Lint Gate:** `testDebugUnitTest` and `lintDebug` across all 13 modules.
+1. **Unit & Lint Gate:** `testDebugUnitTest` and `lintDebug` across all 14 modules.
 2. **Signed Release Assembly:** Signed using an air-gapped PKCS#12 release keystore.
 3. **Cryptographic `apksigner` Verification:** Scheme v2 and v3 signatures validated; certificate SHA-256 fingerprint verified.
 4. **Zero-Cloud Egress Audit:** `aapt dump badging` verifies exactly 0 network permissions.
