@@ -230,4 +230,31 @@ class AuditReceiptSignerTest {
         val invalidR1 = r1.copy(prevDigest = "bad_genesis")
         assertFalse("Invalid single event chain must fail verification", signer.verifyChain(listOf(invalidR1)))
     }
+
+    @Test
+    fun testInjectedAuditKeyProviderIsUsedAndFailsClosedOnError() {
+        val providedSigner = AndroidKeyStoreAuditReceiptSigner(
+            context = null,
+            auditKeyProvider = object : com.agentdesk.core.persistence.audit.AuditKeyProvider {
+                override fun getOrCreateHmacKey(): javax.crypto.SecretKey =
+                    javax.crypto.spec.SecretKeySpec(TestAuditFixtures.TEST_AUDIT_KEY, "HmacSHA256")
+            }
+        )
+        assertEquals(signer.genesisDigest, providedSigner.genesisDigest)
+
+        val failingSigner = AndroidKeyStoreAuditReceiptSigner(
+            context = null,
+            auditKeyProvider = object : com.agentdesk.core.persistence.audit.AuditKeyProvider {
+                override fun getOrCreateHmacKey(): javax.crypto.SecretKey {
+                    throw IllegalStateException("KeyStore failure")
+                }
+            }
+        )
+        try {
+            failingSigner.genesisDigest
+            org.junit.Assert.fail("Expected SecurityException when AuditKeyProvider fails")
+        } catch (expected: SecurityException) {
+            assertTrue(expected.message?.contains("Fail-closed") == true)
+        }
+    }
 }

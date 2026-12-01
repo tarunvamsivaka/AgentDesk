@@ -1,6 +1,5 @@
 package com.agentdesk.feature.onboarding
 
-import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,13 +27,7 @@ enum class OnboardingStep {
     PRIVACY_CONSENT,
     DEVICE_SCAN,
     TIER_DISPLAY,
-    USAGE_ACCESS_CONSENT,
-    DONE;
-
-    companion object {
-        @JvmField
-        val USAGE_ACCESS = USAGE_ACCESS_CONSENT
-    }
+    DONE
 }
 
 @Immutable
@@ -43,9 +36,7 @@ data class OnboardingUiState(
     val scanProgress: Float = 0f,
     val deviceTier: DeviceTier? = null,
     val isLoading: Boolean = false,
-    val error: String? = null,
-    val deepLinkAction: String? = null,
-    val isUsageAccessRequested: Boolean = false
+    val error: String? = null
 )
 
 @HiltViewModel
@@ -110,61 +101,13 @@ class OnboardingViewModel(
         }
     }
 
-    /** User acknowledges their device tier — advance to usage access consent step. */
+    /** User acknowledges their device tier — complete onboarding and signal navigation to home. */
     fun confirmTierAndProceed() {
-        _uiState.value = _uiState.value.copy(step = OnboardingStep.USAGE_ACCESS_CONSENT)
-    }
-
-    /**
-     * Triggers the deep-link action to Android System Settings for PACKAGE_USAGE_STATS
-     * and records user consent.
-     */
-    fun openUsageAccessSettings(): Job {
-        _uiState.value = _uiState.value.copy(
-            deepLinkAction = Settings.ACTION_USAGE_ACCESS_SETTINGS,
-            isUsageAccessRequested = true
-        )
-        return scope.launch {
-            consentDao.upsert(
-                ConsentRecordEntity(
-                    consentKey = ConsentKeys.PACKAGE_USAGE_STATS,
-                    state = ConsentState.GRANTED,
-                    grantedAt = System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        }
-    }
-
-    fun requestUsageAccess(): Job = openUsageAccessSettings()
-    fun triggerUsageAccessDeepLink(): Job = openUsageAccessSettings()
-
-    /** Resets the deep-link trigger after the intent is dispatched. */
-    fun onDeepLinkHandled() {
-        _uiState.value = _uiState.value.copy(deepLinkAction = null)
-    }
-
-    /** User skips or declines usage access for habit learning — record denial and complete onboarding. */
-    fun skipUsageAccess(): Job {
-        return scope.launch {
-            consentDao.upsert(
-                ConsentRecordEntity(
-                    consentKey = ConsentKeys.PACKAGE_USAGE_STATS,
-                    state = ConsentState.DENIED,
-                    grantedAt = null,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-            _uiState.value = _uiState.value.copy(step = OnboardingStep.DONE)
-        }
+        _uiState.value = _uiState.value.copy(step = OnboardingStep.DONE)
     }
 
     /** User completes onboarding — signal navigation to home. */
     fun completeOnboarding() {
         _uiState.value = _uiState.value.copy(step = OnboardingStep.DONE)
-    }
-
-    companion object {
-        const val USAGE_ACCESS_SETTINGS_ACTION = Settings.ACTION_USAGE_ACCESS_SETTINGS
     }
 }

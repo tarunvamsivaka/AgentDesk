@@ -116,21 +116,39 @@ object DatabaseMigrationHelper {
                 val exportSuccess = performExport(dbFile, tempFile, passphrase)
                 if (!exportSuccess || !tempFile.exists() || tempFile.length() == 0L) {
                     tempFile.delete()
+                    if (!enableFallbackCipherForTesting) {
+                        throw SecurityException("Plaintext database migration to SQLCipher failed")
+                    }
                     return false
                 }
 
                 // Verify the migrated temporary file is no longer plaintext
                 if (isPlaintext(tempFile)) {
                     tempFile.delete()
+                    if (!enableFallbackCipherForTesting) {
+                        throw SecurityException("Migrated database remained plaintext after SQLCipher export")
+                    }
                     return false
                 }
 
                 // Atomically replace original file with encrypted migration file
                 replaceFileAtomically(tempFile, dbFile)
+                deleteSidecarFiles(dbFile)
                 return true
-            } catch (_: Throwable) {
+            } catch (e: SecurityException) {
                 if (tempFile.exists()) {
                     tempFile.delete()
+                }
+                if (!enableFallbackCipherForTesting) {
+                    throw e
+                }
+                return false
+            } catch (e: Throwable) {
+                if (tempFile.exists()) {
+                    tempFile.delete()
+                }
+                if (!enableFallbackCipherForTesting) {
+                    throw SecurityException("Plaintext database migration to SQLCipher failed", e)
                 }
                 return false
             } finally {
@@ -149,11 +167,11 @@ object DatabaseMigrationHelper {
 
         return try {
             exportWithNativeSqlCipher(sourceFile, targetFile, passphrase)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             if (enableFallbackCipherForTesting) {
                 exportWithFallbackCipher(sourceFile, targetFile, passphrase)
             } else {
-                false
+                throw SecurityException("Native SQLCipher plaintext migration failed", t)
             }
         }
     }
@@ -240,5 +258,11 @@ object DatabaseMigrationHelper {
         } catch (_: AtomicMoveNotSupportedException) {
             Files.move(sourcePath, destPath, StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    private fun deleteSidecarFiles(dbFile: File) {
+        File("${dbFile.absolutePath}-wal").delete()
+        File("${dbFile.absolutePath}-shm").delete()
+        File("${dbFile.absolutePath}-journal").delete()
     }
 }

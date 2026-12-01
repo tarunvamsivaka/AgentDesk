@@ -3,6 +3,7 @@
 > **Persistent Execution Memory & Milestone Tracking**  
 > Managed under the `loop-engineering` autonomous agent control standard.
 > Baseline: static security audit of `app-release-unsigned.apk` (v0.1.0-mvp).
+> Current Release Alignment: `v1.4.0` (`versionCode = 14`, `AgentDeskDatabase` v14).
 
 ---
 

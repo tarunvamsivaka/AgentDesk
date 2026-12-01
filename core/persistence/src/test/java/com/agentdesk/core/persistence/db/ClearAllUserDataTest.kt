@@ -275,6 +275,17 @@ class ClearAllUserDataTest {
                 inputSummary = "Query today events"
             )
         )
+
+        // 17. Custom rules
+        db.customRuleDao().insert(
+            CustomRuleEntity(
+                id = "rule-001",
+                triggerPhrase = "open calendar",
+                intentName = "app.open",
+                targetAppOrPackage = "com.google.android.calendar",
+                defaultParametersJson = "{}"
+            )
+        )
     }
 
     private suspend fun assertAllTablesNonEmpty(db: TestAgentDeskDatabase) {
@@ -295,6 +306,7 @@ class ClearAllUserDataTest {
         assertEquals("Policy decisions must contain 1 row", 1, db.policyDecisionDao().count())
         assertNotNull("Task execution must exist", db.taskDao().findById(1201L))
         assertEquals("Task step must exist", 1, db.taskDao().stepsForTask(1201L).size)
+        assertEquals("Custom rules must contain 1 row", 1, db.fakeCustomRuleDao.rules.size)
     }
 
     private suspend fun assertAllTablesEmpty(db: TestAgentDeskDatabase) {
@@ -315,6 +327,7 @@ class ClearAllUserDataTest {
         assertEquals("Policy decisions must be emptied (0 rows)", 0, db.policyDecisionDao().count())
         assertNull("Task executions must be emptied (0 rows)", db.taskDao().findById(1201L))
         assertEquals("Task steps must be emptied (0 rows)", 0, db.taskDao().stepsForTask(1201L).size)
+        assertEquals("Custom rules must be emptied (0 rows)", 0, db.fakeCustomRuleDao.rules.size)
     }
 
     // ─────────────────────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -83,6 +84,8 @@ class ShareReceiverActivity : FragmentActivity() {
 
             val safeIntent = Intent(intent)
             scope.launch {
+                var quarantinedFile: File? = null
+                var handedOffToMainActivity = false
                 try {
                     withContext(NonCancellable) {
                         val isLocked = appLockManager.isLockEnabledAsync()
@@ -90,17 +93,17 @@ class ShareReceiverActivity : FragmentActivity() {
 
                         if (streamUri != null) {
                             // Copy incoming stream into quarantined cache with hard 25 MB cap & magic-byte header validation
-                            val quarantinedFile = IngestSecurityValidator.quarantineAndValidate(
+                            val validatedFile = IngestSecurityValidator.quarantineAndValidate(
                                 context = this@ShareReceiverActivity,
                                 uri = streamUri,
                                 mimeType = intent.type
                             )
-                            if (quarantinedFile == null) {
+                            if (validatedFile == null) {
                                 // Exceeded 25 MB cap, invalid magic bytes, or stream read error
-                                finish()
                                 return@withContext
                             }
-                            quarantinePath = quarantinedFile.absolutePath
+                            quarantinedFile = validatedFile
+                            quarantinePath = validatedFile.absolutePath
                             safeIntent.putExtra("EXTRA_QUARANTINE_PATH", quarantinePath)
                         }
 
@@ -117,15 +120,27 @@ class ShareReceiverActivity : FragmentActivity() {
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             startActivity(mainIntent)
+                            handedOffToMainActivity = true
                         } else {
                             // App is unlocked: Process directly in background
                             sharedItemHandler.handle(safeIntent)
                         }
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     // Non-fatal: shared item ingestion is best-effort
                 } finally {
-                    finish()
+                    if (!handedOffToMainActivity) {
+                        withContext(NonCancellable) {
+                            quarantinedFile?.let { file ->
+                                if (file.exists()) {
+                                    file.delete()
+                                }
+                            }
+                        }
+                    }
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
                 }
             }
         } else {
@@ -134,6 +149,7 @@ class ShareReceiverActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         super.onDestroy()
     }
 }

@@ -1,5 +1,6 @@
 package com.agentdesk.knowledge.retrieval
 
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.agentdesk.core.persistence.dao.FtsSearchDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
@@ -98,7 +99,8 @@ class RetrievalBenchmarkTest {
         val minLatencyMs = latencies.first()
         val maxLatencyMs = latencies.last()
 
-        println(
+        Log.i(
+            "RetrievalBenchmark",
             "Hybrid Retrieval Benchmark (2,000 chunks, 200 FTS candidates):" +
                 " Min=${String.format("%.2f", minLatencyMs)}ms," +
                 " Mean=${String.format("%.2f", meanLatencyMs)}ms," +
@@ -140,7 +142,8 @@ class RetrievalBenchmarkTest {
         val p95LatencyMs = latencies[p95Index]
         val meanLatencyMs = latencies.average()
 
-        println(
+        Log.i(
+            "RetrievalBenchmark",
             "Fallback Quantized Scan Benchmark (2,000 chunks):" +
                 " Mean=${String.format("%.2f", meanLatencyMs)}ms," +
                 " P95=${String.format("%.2f", p95LatencyMs)}ms"

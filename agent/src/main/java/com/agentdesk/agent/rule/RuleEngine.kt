@@ -113,6 +113,7 @@ class RuleEngine @Inject constructor() {
     private companion object {
         private val ALARM_TIME_REGEX = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE)
         private val RULES = listOf(
+            // Time/schedule rules first (unambiguous keywords: alarm, timer)
             Rule(
                 intentName = Intents.SET_ALARM,
                 pattern = Regex("""(?:set\s+(?:an?\s+)?alarm|wake me|alarm|set)\s+(?:(?:at|for)\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)""", RegexOption.IGNORE_CASE),
@@ -140,6 +141,8 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:set\s+a?\s*)?timer\s+(?:for\s+)?(\d+)\s*(minute|second|hour)s?"""),
                 extractor = { m -> mapOf("duration" to m.groupValues[1], "unit" to m.groupValues[2]) }
             ),
+            // Communication drafting: EMAIL_DRAFT and body-bearing SMS_DRAFT must precede contact-only
+            // SMS_DRAFT and NOTE_CREATE so "saying/that/:" isn't consumed as part of the recipient/note.
             Rule(
                 intentName = Intents.EMAIL_DRAFT,
                 pattern = Regex("""(?:email|mail|send\s+email\s+to)\s+([^:\n\r]+?)\s+(?:saying|about|with\s+subject|that|:)\s+(.+)"""),
@@ -150,11 +153,13 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:draft\s+)?(?:text|message|sms)(?:\s+to)?\s+([^:\n\r]+?)\s+(?:saying|that|:)\s+(.+)"""),
                 extractor = { m -> mapOf("contact" to m.groupValues[1].trim(), "body" to m.groupValues[2].trim()) }
             ),
+            // Contact-only SMS_DRAFT fallback after body-bearing SMS_DRAFT
             Rule(
                 intentName = Intents.SMS_DRAFT,
                 pattern = Regex("""(?:draft\s+)?(?:text|message|sms)\s+to\s+([^:\n\r]+)"""),
                 extractor = { m -> mapOf("contact" to m.groupValues[1].trim()) }
             ),
+            // Note operations: NOTE_APPEND and NOTE_SEARCH must precede NOTE_CREATE and LIBRARY_SEARCH
             Rule(
                 intentName = Intents.NOTE_APPEND,
                 pattern = Regex("""(?:append|add)\s+(?:to\s+note|to\s+notes)\s+(.+)"""),
@@ -175,6 +180,7 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:add|create|schedule)\s+(?:a\s+)?(?:meeting|event|appointment)(?:\s+(?:called|titled|with\s+title)?\s*(.+))?"""),
                 extractor = { m -> mapOf("title" to m.groupValues[1].trim().ifBlank { "New Event" }) }
             ),
+            // WEB_SEARCH must precede LIBRARY_SEARCH so "search the web for ..." is not treated as a library search
             Rule(
                 intentName = Intents.WEB_SEARCH,
                 pattern = Regex("""(?:^google\s+|\bsearch\s+(?:the\s+)?(?:web|online|internet)\s+(?:for\s+)?)(.+)"""),
@@ -185,6 +191,8 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:check\s+)?(?:device\s+health|battery\s+(?:status|level|pct)|storage\s+(?:status|space|free))"""),
                 extractor = { emptyMap() }
             ),
+            // DIAL_NUMBER phone/contact lookup rules must precede LIBRARY_SEARCH so "find phone number for X"
+            // matches DIAL_NUMBER rather than the generic LIBRARY_SEARCH "find ..." pattern
             Rule(
                 intentName = Intents.DIAL_NUMBER,
                 pattern = Regex("""(?:find|search\s+for|look\s+for|look\s+up|lookup|get)\s+(?:phone(?:\s+number)?|number|contact)(?:\s+(?:for|of)\s+|\s+)(.+)"""),
@@ -200,6 +208,7 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:^|\b)(?:call|dial|ring|phone)\s+(.+)"""),
                 extractor = { m -> mapOf("contact" to m.groupValues[1].trim()) }
             ),
+            // Broad search catch-all: must remain after NOTE_SEARCH, WEB_SEARCH, and DIAL_NUMBER lookups
             Rule(
                 intentName = Intents.LIBRARY_SEARCH,
                 pattern = Regex(
@@ -212,6 +221,7 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:navigate|directions|take me)\s+(?:to\s+)?(.+)"""),
                 extractor = { m -> mapOf("destination" to m.groupValues[1].trim()) }
             ),
+            // SETTINGS_OPEN (specific -> generic) must precede APP_OPEN ("open/launch/start ...")
             Rule(
                 intentName = Intents.SETTINGS_OPEN,
                 pattern = Regex("""(?:open|show)\s+(?:the\s+)?(wifi|wi-fi|bluetooth|sound|audio|volume|display|screen|brightness|battery|power|storage|date)\s+settings?"""),
@@ -222,6 +232,7 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:open|show)\s+(?:system\s+)?settings(?:\s+(?:for\s+)?(.+))?"""),
                 extractor = { m -> mapOf("setting" to (m.groupValues[1].takeIf { it.isNotBlank() }?.trim() ?: "all")) }
             ),
+            // Catch-all app launcher: must be last so more specific "open ..." rules (e.g., SETTINGS_OPEN) match first
             Rule(
                 intentName = Intents.APP_OPEN,
                 pattern = Regex("""(?:open|launch|start)\s+(.+)"""),

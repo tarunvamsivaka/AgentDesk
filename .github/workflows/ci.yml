@@ -42,8 +42,8 @@ jobs:
           fi
           echo "[✓] Zero internet permissions confirmed across all module manifests."
 
-      - name: Dependency Vulnerability & License Audit
-        run: ./gradlew -q dependencies --configuration debugRuntimeClasspath | head -n 100 || true
+      - name: Dependency Graph Verification
+        run: ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > /dev/null
 
       - name: Run Android Lint (Debug)
         run: ./gradlew lintDebug
@@ -54,7 +54,11 @@ jobs:
       - name: Run Semgrep SAST
         run: |
           python3 -m pip install --upgrade semgrep
-          semgrep ci --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+          if [ -n "${{ secrets.SEMGREP_APP_TOKEN }}" ]; then
+            semgrep ci --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+          else
+            semgrep scan --error --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+          fi
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
@@ -135,13 +139,12 @@ jobs:
           path: build/reports/bom.json
           retention-days: 90
 
-      - name: Upload APK Artifacts
+      - name: Upload Debug APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: agentdesk-apk-${{ github.sha }}
           path: |
             app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
           retention-days: 30
 
   instrumented-android-tests:

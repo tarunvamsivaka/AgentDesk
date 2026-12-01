@@ -1,6 +1,5 @@
 package com.agentdesk.feature.onboarding
 
-import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,16 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotInterested
@@ -30,7 +25,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,7 +33,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,25 +51,10 @@ fun OnboardingScreen(
     onComplete: () -> Unit,
     viewModel: OnboardingViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
 
     LaunchedEffect(uiState.step) {
         if (uiState.step == OnboardingStep.DONE) onComplete()
-    }
-
-    LaunchedEffect(uiState.deepLinkAction) {
-        uiState.deepLinkAction?.let { action ->
-            try {
-                val intent = Intent(action).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (_: Exception) {
-                // Graceful fallback if settings activity cannot be opened
-            }
-            viewModel.onDeepLinkHandled()
-        }
     }
 
     Scaffold { paddingValues ->
@@ -102,12 +79,6 @@ fun OnboardingScreen(
                     OnboardingStep.TIER_DISPLAY -> TierDisplayStep(
                         tier = uiState.deviceTier ?: DeviceTier.BALANCED,
                         onContinue = { viewModel.confirmTierAndProceed() }
-                    )
-                    OnboardingStep.USAGE_ACCESS_CONSENT -> UsageAccessStep(
-                        isRequested = uiState.isUsageAccessRequested,
-                        onOpenSettings = { viewModel.openUsageAccessSettings() },
-                        onSkip = { viewModel.skipUsageAccess() },
-                        onContinue = { viewModel.completeOnboarding() }
                     )
                     OnboardingStep.DONE -> {}
                 }
@@ -261,98 +232,6 @@ private fun TierDisplayStep(tier: DeviceTier, onContinue: () -> Unit) {
         )
         Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
             Text("Continue")
-        }
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Step 4: Usage Access (Offline Habit Learning)
-// ─────────────────────────────────────────────────────────────────────────────
-
-@Composable
-private fun UsageAccessStep(
-    isRequested: Boolean,
-    onOpenSettings: () -> Unit,
-    onSkip: () -> Unit,
-    onContinue: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Default.Analytics,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(72.dp)
-        )
-        Text(
-            text = "Offline Habit Learning",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "AgentDesk adapts to your daily routine by modeling app usage habits locally on your device.",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Why is Usage Access needed?",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                PrivacyPoint(
-                    Icons.Default.Lock,
-                    "Zero Cloud Egress: Habit profiles remain strictly inside your local database and are never uploaded."
-                )
-                PrivacyPoint(
-                    Icons.Default.Settings,
-                    "Contextual Intelligence: Ambiguous commands are boosted based on your time-of-day app usage patterns."
-                )
-                PrivacyPoint(
-                    Icons.Default.Security,
-                    "Requires PACKAGE_USAGE_STATS permission via Android System Settings."
-                )
-            }
-        }
-        Button(
-            onClick = onOpenSettings,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Open Usage Access Settings")
-        }
-        if (isRequested) {
-            Button(
-                onClick = onContinue,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
-            ) {
-                Text("Get Started")
-            }
-        } else {
-            TextButton(
-                onClick = onSkip,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Skip for Now")
-            }
         }
     }
 }

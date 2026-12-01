@@ -100,7 +100,7 @@ fun ConfirmationParameterCard(
             command.entities.forEach { (key, value) ->
                 val paramLabel = formatParamKey(key)
                 if (onEntityUpdated != null) {
-                    var textValue by remember(key, value) { mutableStateOf(value) }
+                    var textValue by remember(command.taskId, key) { mutableStateOf(value) }
                     val editDesc = stringResource(R.string.confirmation_param_edit_desc, paramLabel)
                     OutlinedTextField(
                         value = textValue,

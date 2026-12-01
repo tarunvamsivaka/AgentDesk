@@ -113,7 +113,22 @@ object Migrations {
 
     private fun ensureCustomRulesAndCommandHash(db: SupportSQLiteDatabase) {
         MIGRATION_9_10.migrate(db)
-        db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        if (!hasColumn(db, "confirmation_record", "commandHash")) {
+            db.execSQL("ALTER TABLE `confirmation_record` ADD COLUMN `commandHash` TEXT DEFAULT NULL")
+        }
+    }
+
+    private fun hasColumn(db: SupportSQLiteDatabase, tableName: String, columnName: String): Boolean {
+        db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                val existingName = if (nameIndex >= 0) cursor.getString(nameIndex) else cursor.getString(1)
+                if (existingName == columnName) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     val MIGRATION_7_14 = object : Migration(7, 14) {

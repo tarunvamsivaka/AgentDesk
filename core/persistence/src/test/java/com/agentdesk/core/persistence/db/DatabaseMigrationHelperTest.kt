@@ -25,6 +25,7 @@ class DatabaseMigrationHelperTest {
     fun setUp() {
         tempDir = Files.createTempDirectory("db_migration_helper_test").toFile()
         DatabaseMigrationHelper.exportHook = null
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = false
     }
 
     @After
@@ -89,6 +90,7 @@ class DatabaseMigrationHelperTest {
     @Test
     fun testMigrationFailureKeepsOriginalFileIntact() {
         // Simulate export failure
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = false
         DatabaseMigrationHelper.exportHook = { _, _, _ -> false }
 
         val db = File(tempDir, "sample_fail.db")
@@ -97,9 +99,55 @@ class DatabaseMigrationHelperTest {
             it.write("IMPORTANT_USER_DATA".toByteArray())
         }
 
-        val result = DatabaseMigrationHelper.migrateIfPlaintext(db, testPassphrase)
-        assertFalse("Failed migration must return false", result)
+        var thrown: SecurityException? = null
+        try {
+            DatabaseMigrationHelper.migrateIfPlaintext(db, testPassphrase)
+        } catch (e: SecurityException) {
+            thrown = e
+        }
+
+        assertTrue("Production migration failure must fail closed with SecurityException", thrown != null)
         assertTrue("Original database file must remain intact", db.exists())
         assertTrue("Original file must still be plaintext SQLite", DatabaseMigrationHelper.isPlaintext(db))
+    }
+
+    @Test
+    fun testMigrationFailureWithFallbackEnabledKeepsOriginalFileIntact() {
+        DatabaseMigrationHelper.enableFallbackCipherForTesting = true
+        DatabaseMigrationHelper.exportHook = { _, _, _ -> false }
+
+        val db = File(tempDir, "sample_fail_fallback.db")
+        FileOutputStream(db).use {
+            it.write(DatabaseMigrationHelper.SQLITE_HEADER)
+            it.write("IMPORTANT_USER_DATA".toByteArray())
+        }
+
+        val result = DatabaseMigrationHelper.migrateIfPlaintext(db, testPassphrase)
+        assertFalse("Failed migration with fallback enabled must return false", result)
+        assertTrue("Original database file must remain intact", db.exists())
+        assertTrue("Original file must still be plaintext SQLite", DatabaseMigrationHelper.isPlaintext(db))
+    }
+
+    @Test
+    fun testMigrationCleansUpSidecarFiles() {
+        DatabaseMigrationHelper.exportHook = { _, targetFile, _ ->
+            targetFile.writeBytes(ByteArray(32) { 0x1A })
+            true
+        }
+
+        val db = File(tempDir, "sample_sidecars.db")
+        FileOutputStream(db).use {
+            it.write(DatabaseMigrationHelper.SQLITE_HEADER)
+            it.write("DATA".toByteArray())
+        }
+        val wal = File("${db.absolutePath}-wal").apply { writeText("wal") }
+        val shm = File("${db.absolutePath}-shm").apply { writeText("shm") }
+        val journal = File("${db.absolutePath}-journal").apply { writeText("journal") }
+
+        val migrated = DatabaseMigrationHelper.migrateIfPlaintext(db, testPassphrase)
+        assertTrue("Migration must succeed", migrated)
+        assertFalse("-wal sidecar must be deleted", wal.exists())
+        assertFalse("-shm sidecar must be deleted", shm.exists())
+        assertFalse("-journal sidecar must be deleted", journal.exists())
     }
 }

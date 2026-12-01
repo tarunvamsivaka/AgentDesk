@@ -80,7 +80,8 @@ class ChatViewModelTest {
             commandDao = fakeCommandDao,
             auditDao = fakeAuditDao,
             redactor = redactor,
-            dispatcher = testDispatcher
+            dispatcher = testDispatcher,
+            confirmationDao = fakeConfirmationDao
         )
     }
 
@@ -268,6 +269,36 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun onUpdatePendingEntities_thenConfirm_updatesConfirmationHashAndExecutesWithoutToctouFailure() = runTest(testDispatcher) {
+        fakeToolRunner.nextResult = ToolRunResult("draft_sms", true, "SMS drafted to Alice")
+
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.onInputChanged("text bob saying please review the draft")
+        vm.onSendClicked()
+        advanceUntilIdle()
+
+        // Only the single ConfirmationRecordEntity from CommandGateway should exist (no duplicate taskId=0 record)
+        assertEquals(1, fakeConfirmationDao.records.size)
+
+        vm.onUpdatePendingEntities(mapOf("contact" to "Alice", "body" to "Updated body"))
+        vm.onConfirmAction()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.pendingConfirmation)
+        assertFalse(vm.uiState.value.isProcessing)
+        assertEquals(1, fakeConfirmationDao.records.size)
+        assertEquals(true, fakeConfirmationDao.records[0].userConfirmed)
+        assertEquals(
+            Command.computeCommandHash("message.draft_sms", mapOf("contact" to "Alice", "body" to "Updated body")),
+            fakeConfirmationDao.records[0].commandHash
+        )
+        val lastMessage = vm.uiState.value.messages.last()
+        assertTrue("Expected execution message, got: ${lastMessage.text}", lastMessage.text.contains("SMS drafted to Alice"))
+    }
+
+    @Test
     fun clearConversation_clearsAllMessagesInThread() = runTest(testDispatcher) {
         val vm = createViewModel()
         advanceUntilIdle()
@@ -360,6 +391,13 @@ class ChatViewModelTest {
         private var nextId = 1L
 
         override suspend fun insert(confirmation: ConfirmationRecordEntity): Long {
+            if (confirmation.id != 0L) {
+                val idx = records.indexOfFirst { it.id == confirmation.id }
+                if (idx >= 0) {
+                    records[idx] = confirmation
+                    return confirmation.id
+                }
+            }
             val record = confirmation.copy(id = nextId)
             records.add(record)
             return nextId++

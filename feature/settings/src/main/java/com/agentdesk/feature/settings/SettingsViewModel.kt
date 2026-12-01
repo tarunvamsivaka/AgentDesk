@@ -28,8 +28,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import javax.inject.Inject
@@ -193,7 +204,7 @@ class SettingsViewModel @Inject constructor(
         if (customRuleDao != null) {
             viewModelScope.launch {
                 val paramsJson = if (rule.defaultParameters.isNotEmpty()) {
-                    JSONObject(rule.defaultParameters).toString()
+                    Json.encodeToString(rule.defaultParameters)
                 } else {
                     "{}"
                 }
@@ -309,37 +320,57 @@ class SettingsViewModel @Inject constructor(
                     val notes = noteDao?.observeAll()?.first() ?: emptyList()
                     val rules = ruleEngine.getCustomRules()
 
-                    val json = JSONObject()
-                    json.put("format", "agentdesk_vault")
-                    json.put("version", 1)
-                    json.put("exportedAt", System.currentTimeMillis())
-
-                    val notesArray = JSONArray()
-                    for (note in notes) {
-                        val n = JSONObject()
-                        n.put("id", note.id)
-                        n.put("title", note.title)
-                        n.put("body", note.body)
-                        n.put("createdAt", note.createdAt)
-                        notesArray.put(n)
+                    val json = buildJsonObject {
+                        put("format", "agentdesk_vault")
+                        put("version", 1)
+                        put("exportedAt", System.currentTimeMillis())
+                        put(
+                            "notes",
+                            buildJsonArray {
+                                for (note in notes) {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", note.id)
+                                            put("title", note.title)
+                                            put("body", note.body)
+                                            put("createdAt", note.createdAt)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                        put(
+                            "customRules",
+                            buildJsonArray {
+                                for (rule in rules) {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", rule.id)
+                                            put("triggerPhrase", rule.triggerPhrase)
+                                            put("intentName", rule.intentName)
+                                            put("targetApp", rule.targetAppOrPackage ?: "")
+                                            put(
+                                                "defaultParameters",
+                                                buildJsonObject {
+                                                    rule.defaultParameters.forEach { (k, v) -> put(k, v) }
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
                     }
-                    json.put("notes", notesArray)
-
-                    val rulesArray = JSONArray()
-                    for (rule in rules) {
-                        val r = JSONObject()
-                        r.put("id", rule.id)
-                        r.put("triggerPhrase", rule.triggerPhrase)
-                        r.put("intentName", rule.intentName)
-                        r.put("targetApp", rule.targetAppOrPackage ?: "")
-                        rulesArray.put(r)
-                    }
-                    json.put("customRules", rulesArray)
 
                     val payloadBytes = json.toString().toByteArray(Charsets.UTF_8)
                     val backupManager = vaultBackupManager ?: throw IllegalStateException("VaultBackupManager unavailable")
-                    val encryptedBytes = backupManager.encryptVault(payloadBytes, password.toCharArray())
-                    outputStream.use { it.write(encryptedBytes) }
+                    outputStream.use { out ->
+                        backupManager.encryptVaultStream(
+                            inputStream = ByteArrayInputStream(payloadBytes),
+                            outputStream = out,
+                            password = password.toCharArray()
+                        )
+                    }
                 }
                 _vaultStatusMessage.value = "Vault exported successfully."
                 onComplete(true, "Vault exported successfully.")
@@ -355,44 +386,63 @@ class SettingsViewModel @Inject constructor(
             try {
                 withContext(Dispatchers.IO) {
                     val backupManager = vaultBackupManager ?: throw IllegalStateException("VaultBackupManager unavailable")
-                    val vaultBytes = inputStream.use { it.readBytes() }
-                    val decryptedBytes = backupManager.decryptVault(vaultBytes, password.toCharArray())
-                    val json = JSONObject(String(decryptedBytes, Charsets.UTF_8))
+                    val decryptedOut = ByteArrayOutputStream()
+                    inputStream.use { inStream ->
+                        backupManager.decryptVaultStream(
+                            inputStream = inStream,
+                            outputStream = decryptedOut,
+                            password = password.toCharArray()
+                        )
+                    }
+                    val json = Json.parseToJsonElement(String(decryptedOut.toByteArray(), Charsets.UTF_8)).jsonObject
 
-                    val notesArray = json.optJSONArray("notes")
+                    val notesArray = json["notes"]?.jsonArray
                     if (notesArray != null && noteDao != null) {
-                        for (i in 0 until notesArray.length()) {
-                            val n = notesArray.getJSONObject(i)
+                        for (element in notesArray) {
+                            val n = element.jsonObject
                             noteDao.insert(
                                 NoteEntity(
-                                    id = n.getString("id"),
-                                    title = n.getString("title"),
-                                    body = n.getString("body"),
-                                    createdAt = n.getLong("createdAt")
+                                    id = n.getValue("id").jsonPrimitive.content,
+                                    title = n.getValue("title").jsonPrimitive.content,
+                                    body = n.getValue("body").jsonPrimitive.content,
+                                    createdAt = n.getValue("createdAt").jsonPrimitive.long
                                 )
                             )
                         }
                     }
 
-                    val rulesArray = json.optJSONArray("customRules")
+                    val rulesArray = json["customRules"]?.jsonArray
                     if (rulesArray != null) {
-                        for (i in 0 until rulesArray.length()) {
-                            val r = rulesArray.getJSONObject(i)
-                            val targetApp = r.optString("targetApp").ifBlank { null }
+                        for (element in rulesArray) {
+                            val r = element.jsonObject
+                            val targetApp = r["targetApp"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
+                            val defaultParamsObj = r["defaultParameters"] as? JsonObject
+                            val defaultParams = if (defaultParamsObj != null) {
+                                defaultParamsObj.mapValues { (_, v) -> v.jsonPrimitive.contentOrNull ?: "" }
+                            } else {
+                                val paramsJsonStr = r["defaultParametersJson"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                if (paramsJsonStr.isNotBlank()) parseParametersJson(paramsJsonStr) else emptyMap()
+                            }
                             val rule = RuleEngine.CustomRule(
-                                id = r.getString("id"),
-                                triggerPhrase = r.getString("triggerPhrase"),
-                                intentName = r.getString("intentName"),
-                                targetAppOrPackage = targetApp
+                                id = r.getValue("id").jsonPrimitive.content,
+                                triggerPhrase = r.getValue("triggerPhrase").jsonPrimitive.content,
+                                intentName = r.getValue("intentName").jsonPrimitive.content,
+                                targetAppOrPackage = targetApp,
+                                defaultParameters = defaultParams
                             )
                             ruleEngine.registerCustomRule(rule)
+                            val paramsJson = if (defaultParams.isNotEmpty()) {
+                                Json.encodeToString(defaultParams)
+                            } else {
+                                "{}"
+                            }
                             customRuleDao?.insert(
                                 CustomRuleEntity(
                                     id = rule.id,
                                     triggerPhrase = rule.triggerPhrase,
                                     intentName = rule.intentName,
                                     targetAppOrPackage = rule.targetAppOrPackage,
-                                    defaultParametersJson = "{}",
+                                    defaultParametersJson = paramsJson,
                                     createdAt = System.currentTimeMillis()
                                 )
                             )
@@ -418,14 +468,8 @@ class SettingsViewModel @Inject constructor(
 
     private fun parseParametersJson(jsonStr: String): Map<String, String> {
         return try {
-            val json = JSONObject(jsonStr)
-            val map = mutableMapOf<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                map[key] = json.optString(key, "")
-            }
-            map
+            val obj = Json.parseToJsonElement(jsonStr).jsonObject
+            obj.mapValues { (_, value) -> value.jsonPrimitive.contentOrNull ?: "" }
         } catch (_: Exception) {
             emptyMap()
         }

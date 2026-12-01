@@ -54,9 +54,10 @@
       "groupName": "AndroidX & Jetpack"
     },
     {
-      "description": "Group Kotlin and Android Gradle Plugin updates to ensure toolchain compatibility",
+      "description": "Group Kotlin, KSP, and Android Gradle Plugin updates to ensure toolchain compatibility",
       "matchPackagePatterns": [
         "^org\\.jetbrains\\.kotlin",
+        "^com\\.google\\.devtools\\.ksp",
         "^com\\.android\\."
       ],
       "groupName": "Kotlin & Android Gradle Plugin"

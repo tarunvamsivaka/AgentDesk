@@ -234,7 +234,8 @@ class ChallengerM2StressTest {
             commandDao = ChallengerFakeCommandDao(),
             auditDao = auditDao,
             redactor = Redactor(),
-            dispatcher = Dispatchers.Unconfined
+            dispatcher = Dispatchers.Unconfined,
+            confirmationDao = confirmationDao
         )
         return ChatViewModel(
             commandGateway = gateway,

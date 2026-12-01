@@ -4,7 +4,6 @@ kotlin = "2.0.0"
 ksp = "2.0.0-1.0.23"
 hilt = "2.52"
 compose-bom = "2024.12.01"
-compose-compiler = "1.5.14"
 room = "2.6.1"
 lifecycle = "2.8.3"
 navigation = "2.8.5"
@@ -58,7 +57,6 @@ hilt-work-compiler = { group = "androidx.hilt", name = "hilt-compiler", version 
 
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
-sqlcipher = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 sqlite = { group = "androidx.sqlite", name = "sqlite-framework", version.ref = "sqlite" }
 sqlite-ktx = { group = "androidx.sqlite", name = "sqlite-ktx", version.ref = "sqlite" }
 

@@ -154,8 +154,10 @@ class PolicyEngine @Inject constructor(
                     prevDigest = prevDigest
                 )
                 auditDao.insert(signed)
-            } catch (_: Throwable) {
-                auditDao.insert(event)
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Throwable) {
+                throw SecurityException("Fail-closed: Failed to sign or persist audit event", e)
             }
         }
     }

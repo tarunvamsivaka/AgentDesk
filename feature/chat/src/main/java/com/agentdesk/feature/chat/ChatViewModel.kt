@@ -14,7 +14,6 @@ import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
-import com.agentdesk.core.persistence.entity.ConfirmationRecordEntity
 import com.agentdesk.core.persistence.entity.ConversationMessageEntity
 import com.agentdesk.core.persistence.entity.ConversationThreadEntity
 import com.agentdesk.core.security.Redactor
@@ -85,6 +84,7 @@ class ChatViewModel @Inject constructor(
 
     private val threadMutex = Mutex()
     private var currentThreadId: Long = 0L
+    private var hasUserEditedPendingEntities: Boolean = false
 
     init {
         viewModelScope.launch(ioDispatcher) {
@@ -138,9 +138,14 @@ class ChatViewModel @Inject constructor(
     fun onUpdatePendingEntities(updatedEntities: Map<String, String>) {
         _uiState.update { state ->
             val pending = state.pendingConfirmation ?: return@update state
+            hasUserEditedPendingEntities = true
+            val recomputedHash = Command.computeCommandHash(pending.command.intentName, updatedEntities)
             state.copy(
                 pendingConfirmation = pending.copy(
-                    command = pending.command.copy(entities = updatedEntities)
+                    command = pending.command.copy(
+                        entities = updatedEntities,
+                        commandHash = recomputedHash
+                    )
                 )
             )
         }
@@ -148,12 +153,21 @@ class ChatViewModel @Inject constructor(
 
     fun onConfirmAction() {
         val pending = _uiState.value.pendingConfirmation ?: return
+        val wasEdited = hasUserEditedPendingEntities
+        hasUserEditedPendingEntities = false
         _uiState.update { it.copy(pendingConfirmation = null, isProcessing = true) }
         viewModelScope.launch(ioDispatcher) {
             val threadId = getOrCreateThreadId()
-            // Persist the user's approval (user_confirmed = true)
-            confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
-            val outcome = commandGateway.executeConfirmed(pending.command, threadId = threadId)
+            // Persist the user's approval (user_confirmed = true) on the existing confirmation record
+            if (pending.confirmationId > 0L) {
+                confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
+            }
+            val commandToExecute = if (wasEdited) {
+                commandGateway.updatePendingConfirmation(pending.command)
+            } else {
+                pending.command
+            }
+            val outcome = commandGateway.executeConfirmed(commandToExecute, threadId = threadId)
             val message = when (outcome) {
                 is CommandOutcome.Executed -> outcome.message
                 is CommandOutcome.SecurityViolation -> "⚠️ Security violation: ${outcome.reason}"
@@ -175,12 +189,15 @@ class ChatViewModel @Inject constructor(
 
     fun onDismissConfirmation() {
         val pending = _uiState.value.pendingConfirmation
+        hasUserEditedPendingEntities = false
         _uiState.update { it.copy(pendingConfirmation = null) }
         viewModelScope.launch(ioDispatcher) {
             val threadId = getOrCreateThreadId()
             pending?.let {
                 // Record user cancellation in confirmation DAO
-                confirmationDao.recordResponse(it.confirmationId, confirmed = false)
+                if (it.confirmationId > 0L) {
+                    confirmationDao.recordResponse(it.confirmationId, confirmed = false)
+                }
                 // If this is part of a multi-step DAG task, cancel the task in CommandGateway
                 val taskId = it.command.taskId
                 if (taskId != null && taskId > 0L) {
@@ -206,8 +223,10 @@ class ChatViewModel @Inject constructor(
                         prevDigest = prevDigest
                     )
                     auditDao.insert(signedCancel)
-                } catch (_: Throwable) {
-                    auditDao.insert(cancelEvent)
+                } catch (e: SecurityException) {
+                    throw e
+                } catch (e: Throwable) {
+                    throw SecurityException("Fail-closed: Failed to sign or persist cancellation audit event", e)
                 }
             }
             conversationDao.insertMessage(
@@ -260,21 +279,16 @@ class ChatViewModel @Inject constructor(
                 conversationDao.touchThread(threadId)
             }
             is CommandOutcome.NeedsUserConfirmation -> {
-                // Persist the prompt (user_confirmed = null until the user responds)
-                val recordId = confirmationDao.insert(
-                    ConfirmationRecordEntity(
-                        taskId = 0L,
-                        promptShown = outcome.prompt,
-                        userConfirmed = null,
-                        promptedAt = System.currentTimeMillis()
-                    )
-                )
+                hasUserEditedPendingEntities = false
+                // Reuse the ConfirmationRecordEntity persisted by CommandGateway (with commandHash)
+                val taskId = outcome.taskId ?: outcome.command.taskId
+                val existingRecord = taskId?.let { confirmationDao.getForTask(it) }
                 _uiState.update {
                     it.copy(
                         pendingConfirmation = PendingConfirmation(
                             prompt = outcome.prompt,
                             command = outcome.command,
-                            confirmationId = recordId
+                            confirmationId = existingRecord?.id ?: 0L
                         )
                     )
                 }

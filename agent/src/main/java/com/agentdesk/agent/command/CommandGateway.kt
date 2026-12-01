@@ -239,6 +239,39 @@ open class CommandGateway @Inject constructor(
     }
 
     /**
+     * Re-evaluates policy and updates the persisted confirmation record's TOCTOU hash when
+     * the user explicitly edits parameters in the confirmation dialog prior to approval.
+     *
+     * Throws [SecurityException] if the updated command is rejected by [PolicyEngine].
+     */
+    suspend fun updatePendingConfirmation(updatedCommand: Command): Command = withContext(dispatcher) {
+        val taskId = updatedCommand.taskId
+        val policy = policyEngine.evaluate(updatedCommand, taskId ?: 0L)
+        if (policy is CommandResult.Rejected ||
+            updatedCommand.intentName in PolicyEngine.FORBIDDEN_INTENTS ||
+            updatedCommand.intentName.isBlank()
+        ) {
+            val reason = if (policy is CommandResult.Rejected) {
+                policy.reason
+            } else {
+                "Forbidden or invalid intent: ${updatedCommand.intentName}"
+            }
+            throw SecurityException(reason)
+        }
+
+        val recomputedHash = Command.computeCommandHash(updatedCommand.intentName, updatedCommand.entities)
+        val sealedCommand = updatedCommand.copy(commandHash = recomputedHash)
+
+        if (taskId != null && taskId > 0L) {
+            val existing = confirmationDao.getForTask(taskId)
+            if (existing != null) {
+                confirmationDao.insert(existing.copy(commandHash = recomputedHash))
+            }
+        }
+        sealedCommand
+    }
+
+    /**
      * Executes a policy-approved command after the user confirms it.
      * Enforces TOCTOU integrity validation against the persisted confirmation record.
      */

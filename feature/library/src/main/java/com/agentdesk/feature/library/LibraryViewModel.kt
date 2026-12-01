@@ -13,8 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 
@@ -68,13 +69,16 @@ class LibraryViewModel @Inject constructor(
             title = title.ifBlank { "Untitled" },
             preview = body.take(PREVIEW_CHARS) + if (truncated) "…" else "",
             body = body,
-            // Per-call Locale: reflects runtime locale changes (ConstantLocale lint fix)
-            dateLabel = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
-                .format(Date(createdAt))
+            // Per-call Locale & ZoneId on thread-safe DateTimeFormatter: reflects runtime locale changes
+            dateLabel = DATE_FORMATTER
+                .withLocale(Locale.getDefault())
+                .withZone(ZoneId.systemDefault())
+                .format(Instant.ofEpochMilli(createdAt))
         )
     }
 
     companion object {
         private const val PREVIEW_CHARS = 80
+        private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy")
     }
 }

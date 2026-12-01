@@ -10,6 +10,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Security
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -30,8 +31,11 @@ import javax.inject.Singleton
  */
 @Singleton
 class AndroidKeyStoreAuditReceiptSigner @Inject constructor(
-    @ApplicationContext private val context: Context?
+    @ApplicationContext private val context: Context?,
+    private val auditKeyProvider: AuditKeyProvider?
 ) : AuditReceiptSigner {
+
+    constructor(context: Context? = null) : this(context = context, auditKeyProvider = null)
 
     companion object {
         const val KEY_ALIAS = "AgentDeskAuditReceiptHmacKey"
@@ -152,6 +156,15 @@ class AndroidKeyStoreAuditReceiptSigner @Inject constructor(
     }
 
     private fun getOrCreateHardwareKey(): SecretKey {
+        if (auditKeyProvider != null) {
+            return try {
+                auditKeyProvider.getOrCreateHmacKey()
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                throw SecurityException("Fail-closed: AuditKeyProvider failed to supply HMAC key", e)
+            }
+        }
         return try {
             val keyStore = loadKeyStore()
             if (keyStore.containsAlias(KEY_ALIAS)) {
@@ -203,8 +216,15 @@ class AndroidKeyStoreAuditReceiptSigner @Inject constructor(
     }
 
     private fun generateSoftwareFallbackKeyOrThrow(originalException: Exception): SecretKey {
+        // Fail closed on Android devices where AndroidKeyStore is present; never fall back to ephemeral in-memory keys in production
+        if (Security.getProvider(KEYSTORE_PROVIDER) != null) {
+            throw SecurityException(
+                "Fail-closed: AndroidKeyStore is present but audit signing key initialization failed",
+                originalException
+            )
+        }
         return try {
-            // If AndroidKeyStore is not registered (e.g. host JVM unit tests), generate in-memory software key
+            // Only when AndroidKeyStore is absent (host JVM unit tests), generate in-memory software key
             val keyGenerator = KeyGenerator.getInstance("HmacSHA256")
             keyGenerator.init(KEY_SIZE_BITS)
             keyGenerator.generateKey()

@@ -239,7 +239,8 @@ class ConfirmationFlowTest {
             commandDao = FakeCommandDao(),
             auditDao = auditDao,
             redactor = Redactor(),
-            dispatcher = Dispatchers.Unconfined
+            dispatcher = Dispatchers.Unconfined,
+            confirmationDao = confirmationDao
         )
         return ChatViewModel(
             commandGateway = gateway,

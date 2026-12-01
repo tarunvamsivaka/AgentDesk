@@ -199,14 +199,8 @@ An agent MUST get explicit approval before:
 
 These were found in review and are being addressed in the development plan. Agents MUST treat them as open risks:
 
-- Release workflow does not sign artifacts (no keystore secrets), so published APKs are unsigned.
-- The audit HMAC key is a static string in source, so receipts can be forged by anyone with the code.
-- The Room database is not encrypted at rest.
-- App lock PIN uses 10,000 PBKDF2 iterations and has no attempt counter or lockout.
-- `ShareReceiverActivity` copies shared streams without a size cap and falls back to the original URI if the copy fails.
 - Untrusted content is not provenance-labeled before reaching the model; some LOW-risk intents may leak or poison context.
 - Benchmark tables in the README are not backed by real-device measurements in CI.
-- No `LICENSE` or `SECURITY.md` exists at the repo root; version is still `0.1.0-mvp`.
 
 When touching these areas, fix toward the invariants in this document; do not add new dependencies on the weak behavior.
 

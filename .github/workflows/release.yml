@@ -41,7 +41,7 @@ jobs:
           echo "[*] Stage 1: Running full repository test suites..."
           ./gradlew testDebugUnitTest --no-daemon
           echo "[*] Stage 1: Running Android Lint check..."
-          ./gradlew lintRelease --no-daemon || true
+          ./gradlew lintRelease --no-daemon
 
       # =========================================================================
       # Stage 2: Signed Release Build & Verification Gate
@@ -49,31 +49,19 @@ jobs:
       - name: Stage 2 - Setup Release Keystore & Environment
         run: |
           echo "[*] Stage 2: Setting up release signing keystore..."
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
-            echo "AGENTDESK_KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
-            echo "AGENTDESK_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
-            echo "AGENTDESK_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
-            echo "AGENTDESK_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
-            echo "KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
-            echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
-            echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
-          else
-            echo "[*] Generating secure CI release keystore..."
-            keytool -genkeypair -v -keystore ci-release.keystore -alias agentdesk \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "agentdesk_release_password" -keypass "agentdesk_release_password" \
-              -dname "CN=AgentDesk Release, O=AgentDesk, C=US"
-            echo "AGENTDESK_KEYSTORE_PATH=$(pwd)/ci-release.keystore" >> $GITHUB_ENV
-            echo "AGENTDESK_KEYSTORE_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
-            echo "AGENTDESK_KEY_ALIAS=agentdesk" >> $GITHUB_ENV
-            echo "AGENTDESK_KEY_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
-            echo "KEYSTORE_PATH=$(pwd)/ci-release.keystore" >> $GITHUB_ENV
-            echo "KEYSTORE_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
-            echo "KEY_ALIAS=agentdesk" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=agentdesk_release_password" >> $GITHUB_ENV
+          if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "[!] ERROR: KEYSTORE_BASE64 secret is not set. Refusing to sign release with an ephemeral keystore."
+            exit 1
           fi
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+          echo "AGENTDESK_KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
+          echo "AGENTDESK_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+          echo "AGENTDESK_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
+          echo "AGENTDESK_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
+          echo "KEYSTORE_PATH=$(pwd)/release.keystore" >> $GITHUB_ENV
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
 
       - name: Stage 2 - Execute Strict Release Gate Verification Script
         run: |
@@ -91,12 +79,17 @@ jobs:
       - name: Stage 3 - apksigner Cryptographic Verification
         run: |
           echo "[*] Stage 3: Verifying APK signatures via apksigner..."
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "[!] ERROR: apksigner binary not found in ANDROID_HOME/build-tools!"
+            exit 1
+          fi
           FOUND_APK=false
           for apk in app/build/outputs/apk/release/*.apk; do
             if [ -f "$apk" ]; then
               FOUND_APK=true
               echo "Verifying cryptographic signature on $apk..."
-              ${ANDROID_HOME}/build-tools/35.0.0/apksigner verify --verbose --print-certs "$apk"
+              "$APKSIGNER" verify --verbose --print-certs "$apk"
               echo "[✓] APK signature verified successfully: $apk"
             fi
           done
@@ -111,10 +104,15 @@ jobs:
       - name: Stage 4 - Zero-Network Permissions Audit
         run: |
           echo "[*] Stage 4: Auditing binary AndroidManifest.xml for network permissions..."
+          AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -1)
+          if [ -z "$AAPT2" ]; then
+            echo "[!] ERROR: aapt2 binary not found in ANDROID_HOME/build-tools!"
+            exit 1
+          fi
           for apk in app/build/outputs/apk/release/*.apk; do
             if [ -f "$apk" ]; then
               echo "Inspecting permissions for $apk..."
-              if ${ANDROID_HOME}/build-tools/35.0.0/aapt2 dump badging "$apk" | grep -E "uses-permission.*(android\.permission\.INTERNET|ACCESS_NETWORK_STATE)"; then
+              if "$AAPT2" dump badging "$apk" | grep -E "uses-permission.*(android\.permission\.INTERNET|ACCESS_NETWORK_STATE)"; then
                 echo "[!] CRITICAL VIOLATION: Network permission detected in release APK!"
                 exit 1
               fi
@@ -154,7 +152,7 @@ jobs:
           for apk in app/build/outputs/apk/release/*.apk; do
             if [ -f "$apk" ]; then
               echo "Scanning dex strings in $apk..."
-              if unzip -p "$apk" "classes*.dex" | strings | grep -i "agentdesk-static-audit-key"; then
+              if unzip -p "$apk" "classes*.dex" | strings | grep -iE "AGENTDESK_AUDIT_CHAIN_HMAC_KEY|agentdesk-static-audit-key"; then
                 echo "[!] CRITICAL ERROR: Static audit key string found inside release dex!"
                 exit 1
               fi

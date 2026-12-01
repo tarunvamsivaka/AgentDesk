@@ -216,4 +216,43 @@ class SettingsViewModelTest {
         delay(150)
         assertTrue(fakeUserDataCleaner.clearCalled)
     }
+
+    @Test
+    fun testVaultExportAndImportPreservesCustomRuleDefaultParameters() = runBlocking {
+        val ruleWithParams = RuleEngine.CustomRule(
+            id = "rule-params-1",
+            triggerPhrase = "morning briefing",
+            intentName = "NOTE_CREATE",
+            targetAppOrPackage = "com.agentdesk.notes",
+            defaultParameters = mapOf("title" to "Morning", "tag" to "daily")
+        )
+        ruleEngine.registerCustomRule(ruleWithParams)
+
+        val baos = java.io.ByteArrayOutputStream()
+        var exportSuccess = false
+        val exportLatch = CompletableDeferred<Unit>()
+        viewModel.exportVault("StrongPass!234", baos) { success, _ ->
+            exportSuccess = success
+            exportLatch.complete(Unit)
+        }
+        exportLatch.await()
+        assertTrue("Vault export should succeed", exportSuccess)
+
+        ruleEngine.clearCustomRules()
+        assertEquals(0, ruleEngine.getCustomRules().size)
+
+        val bais = java.io.ByteArrayInputStream(baos.toByteArray())
+        var importSuccess = false
+        val importLatch = CompletableDeferred<Unit>()
+        viewModel.importVault("StrongPass!234", bais) { success, _ ->
+            importSuccess = success
+            importLatch.complete(Unit)
+        }
+        importLatch.await()
+        assertTrue("Vault import should succeed", importSuccess)
+
+        val restored = ruleEngine.getCustomRules().single()
+        assertEquals("rule-params-1", restored.id)
+        assertEquals(mapOf("title" to "Morning", "tag" to "daily"), restored.defaultParameters)
+    }
 }
