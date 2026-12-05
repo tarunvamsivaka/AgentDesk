@@ -264,4 +264,20 @@ class AuditKeyProviderTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testFailsClosedWithSecurityExceptionWhenAndroidKeyStoreIsPresentAndFails() {
+        val failingAndroidProvider = object : DefaultAuditKeyProvider() {
+            override fun hasAndroidKeyStore(): Boolean = true
+            override fun loadKeyStore(): java.security.KeyStore {
+                throw java.security.KeyStoreException("Simulated hardware KeyStore failure")
+            }
+        }
+        try {
+            failingAndroidProvider.getOrCreateHmacKey()
+            org.junit.Assert.fail("Expected SecurityException when AndroidKeyStore fails on Android device")
+        } catch (expected: SecurityException) {
+            assertTrue(expected.message.orEmpty().contains("Fail-closed"))
+        }
+    }
 }

@@ -74,10 +74,14 @@ class ManifestSanitizationTest {
     fun testZeroCloudReferencesInManifest() {
         val manifest = getAppManifestFile()
         val content = manifest.readText()
+        val uncommented = content.replace(Regex("<!--[\\s\\S]*?-->"), "")
+        val internetTags = Regex("<uses-permission\\b[^>]*android\\.permission\\.INTERNET[^>]*>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(uncommented)
+            .toList()
 
-        assertFalse(
-            "Manifest must not contain any reference to android.permission.INTERNET (even in comments)",
-            content.contains("android.permission.INTERNET")
+        assertTrue(
+            "INTERNET must be stripped via tools:node=\"remove\" to block transitive ML AAR leakage",
+            internetTags.isNotEmpty() && internetTags.all { it.value.contains("""tools:node="remove"""") }
         )
         assertFalse(
             "Manifest must not contain comments hinting at future cloud features",

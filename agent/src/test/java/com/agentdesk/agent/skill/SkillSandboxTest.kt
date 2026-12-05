@@ -487,6 +487,24 @@ class SkillSandboxTest {
         assertFalse(auditEvent.summary.contains("john.doe@example.com"))
     }
 
+    @Test
+    fun testSandbox_readDocumentSummary_delegatesToProviderAndRedactsContent() = runBlocking {
+        val sandbox = SkillSandbox(
+            manifest = validManifest,
+            grantedPermissions = setOf(SkillPermission.READ_DOCUMENTS),
+            policyEngine = policyEngine,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = Dispatchers.Unconfined,
+            documentSummaryProvider = { hint -> "Summary for $hint: contact alice@example.com for Q4." }
+        )
+
+        val summary = sandbox.readDocumentSummary("Q4")
+        assertNotNull(summary)
+        assertTrue(summary!!.contains("[EMAIL]"))
+        assertFalse(summary.contains("alice@example.com"))
+    }
+
     // =========================================================================
     // SkillRegistry Lifecycle Tests
     // =========================================================================

@@ -370,11 +370,15 @@ class Tier1FeatureCoverageTest {
 
         assertTrue("Must discover at least 10 module manifests", manifests.size >= 10)
 
+        val internetTagRegex = Regex("<uses-permission\\b[^>]*android\\.permission\\.INTERNET[^>]*>", RegexOption.DOT_MATCHES_ALL)
         for (manifest in manifests) {
             val content = manifest.readText().replace(Regex("<!--[\\s\\S]*?-->"), "")
+            val tags = internetTagRegex.findAll(content).toList()
+            val hasActive = tags.any { !it.value.contains("""tools:node="remove"""") } ||
+                (tags.isEmpty() && content.contains("android.permission.INTERNET"))
             assertFalse(
                 "Zero Cloud Egress Invariant Violation in ${manifest.path}",
-                content.contains("android.permission.INTERNET")
+                hasActive
             )
         }
     }

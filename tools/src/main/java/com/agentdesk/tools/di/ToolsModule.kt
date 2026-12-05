@@ -8,6 +8,12 @@ import com.agentdesk.tools.impl.CalendarEventTool
 import com.agentdesk.tools.impl.CommunicationTool
 import com.agentdesk.tools.impl.QuickNoteTool
 import com.agentdesk.tools.impl.SystemSettingsTool
+import com.agentdesk.tools.multimodal.AndroidVoiceAudioEngine
+import com.agentdesk.tools.multimodal.DocumentScanProcessor
+import com.agentdesk.tools.multimodal.DocumentScannerTool
+import com.agentdesk.tools.multimodal.MlKitDocumentScanProcessor
+import com.agentdesk.tools.multimodal.VoiceAudioEngine
+import com.agentdesk.tools.multimodal.VoiceAudioTool
 import com.agentdesk.tools.registry.Tool
 import dagger.Module
 import dagger.Provides
@@ -112,6 +118,30 @@ object ToolsModule {
     @IntoMap
     @StringKey("open_settings")
     fun provideOpenSettingsTool(tool: SystemSettingsTool): Tool = tool
+
+    @Provides
+    @Singleton
+    fun provideDocumentScanProcessor(
+        impl: MlKitDocumentScanProcessor
+    ): DocumentScanProcessor = impl
+
+    @Provides
+    @IntoMap
+    @StringKey("document_scanner")
+    fun provideDocumentScannerTool(processor: DocumentScanProcessor): Tool =
+        DocumentScannerTool(processor)
+
+    @Provides
+    @Singleton
+    fun provideVoiceAudioEngine(
+        impl: AndroidVoiceAudioEngine
+    ): VoiceAudioEngine = impl
+
+    @Provides
+    @IntoMap
+    @StringKey("voice_audio")
+    fun provideVoiceAudioTool(engine: VoiceAudioEngine): Tool =
+        VoiceAudioTool(engine)
 
     @Provides
     @Singleton

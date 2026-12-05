@@ -62,7 +62,8 @@ class SkillSandbox(
     private val policyEngine: PolicyEngine,
     private val auditDao: AuditDao,
     private val redactor: Redactor,
-    private val ioDispatcher: CoroutineDispatcher
+    private val ioDispatcher: CoroutineDispatcher,
+    private val documentSummaryProvider: (suspend (String) -> String?)? = null
 ) {
 
     /**
@@ -204,15 +205,18 @@ class SkillSandbox(
                 )
                 return@withContext null
             }
+            val safeHint = redactor.redact(documentHint)
             audit(
                 eventType = "SKILL_DOCUMENT_READ",
                 risk = RiskLevel.LOW,
-                summary = "Skill '${manifest.skillId}' read document summary for hint '${redactor.redact(documentHint)}'"
+                summary = "Skill '${manifest.skillId}' read document summary for hint '$safeHint'"
             )
-            // Actual document retrieval is orchestrated by the knowledge layer, which applies
-            // its own redaction before returning a summary string. Here we return a marker
-            // so the calling orchestration layer knows to inject the real summary.
-            "[[DOCUMENT_SUMMARY:${redactor.redact(documentHint)}]]"
+            val rawSummary = documentSummaryProvider?.invoke(documentHint)?.takeIf { it.isNotBlank() }
+            if (rawSummary != null) {
+                redactor.redact(rawSummary)
+            } else {
+                "No matching local documents found for '$safeHint'."
+            }
         }
 
     /**

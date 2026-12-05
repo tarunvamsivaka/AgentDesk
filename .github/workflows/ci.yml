@@ -36,11 +36,20 @@ jobs:
       - name: Verify Merged Manifest Export & Permissions Gate
         run: |
           echo "[*] Auditing manifests for unauthorized permissions..."
-          if grep -rn "android.permission.INTERNET" **/src/main/AndroidManifest.xml; then
-            echo "[!] VIOLATION: android.permission.INTERNET found in manifest!"
-            exit 1
-          fi
-          echo "[✓] Zero internet permissions confirmed across all module manifests."
+          python3 - <<'EOF'
+          import glob, re, sys
+          violations = []
+          for path in glob.glob("**/src/main/AndroidManifest.xml", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = re.sub(r"<!--[\s\S]*?-->", "", f.read())
+              tags = re.findall(r"<uses-permission\b[^>]*android\.permission\.INTERNET[^>]*>", content, flags=re.DOTALL)
+              if any('tools:node="remove"' not in t for t in tags):
+                  violations.append(path)
+          if violations:
+              print("[!] VIOLATION: active android.permission.INTERNET found in:", violations)
+              sys.exit(1)
+          print("[✓] Zero active internet permissions confirmed across all module manifests.")
+          EOF
 
       - name: Dependency Graph Verification
         run: ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > /dev/null
@@ -112,6 +121,24 @@ jobs:
 
       - name: Assemble Debug & Release APK
         run: ./gradlew assembleDebug assembleRelease
+
+      - name: Verify Merged APK Permissions (Zero Cloud Egress)
+        run: |
+          AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -1)
+          if [ -z "$AAPT2" ]; then
+            echo "ERROR: aapt2 binary not found in ANDROID_HOME"
+            exit 1
+          fi
+          for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            [ -f "$apk" ] || continue
+            PERMS=$("$AAPT2" dump permissions "$apk")
+            if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
+              echo "[!] VIOLATION: Network permission found in merged APK $apk"
+              echo "$PERMS"
+              exit 1
+            fi
+          done
+          echo "[✓] Zero INTERNET / ACCESS_NETWORK_STATE in merged APKs."
 
       - name: Verify Release APK Signature
         if: env.KEYSTORE_PATH != ''
@@ -193,7 +220,7 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: ./gradlew :knowledge:connectedDebugAndroidTest
+          script: ./gradlew :knowledge:connectedDebugAndroidTest :core:persistence:connectedDebugAndroidTest :app:connectedDebugAndroidTest
 
       - name: Upload Test Reports
         if: always()

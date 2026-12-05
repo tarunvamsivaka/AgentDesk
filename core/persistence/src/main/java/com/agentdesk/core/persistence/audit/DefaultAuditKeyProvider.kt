@@ -160,10 +160,19 @@ open class DefaultAuditKeyProvider(
     override fun getOrCreateHmacKey(): SecretKey {
         return try {
             getOrCreateKeyStoreKey()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (hasAndroidKeyStore()) {
+                throw SecurityException(
+                    "Fail-closed: AndroidKeyStore audit HMAC key initialization failed on Android device",
+                    e
+                )
+            }
             getOrCreateSoftwareFallbackKey()
         }
     }
+
+    protected open fun hasAndroidKeyStore(): Boolean =
+        java.security.Security.getProvider(ANDROID_KEYSTORE_PROVIDER) != null
 
     private fun getOrCreateKeyStoreKey(): SecretKey {
         val keyStore = loadKeyStore()
