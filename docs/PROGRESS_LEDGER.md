@@ -246,4 +246,22 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
   - Signed Release AAB SHA-256: `39f61fa8735b816a85e1e6d984099180c32232da2a03fa6b88a58c4e4cd8f792  app/build/outputs/bundle/release/app-release.aab` (15,003,633 bytes / ~14.31 MB)
   - Constitution integrity: Constitution intact (`tools/verify-constitution.ps1` exit code 0).
 
+---
+
+## 12. Production Redemption Record (R0 → R3) — COMPLETED (2026-12-06)
+
+- **Branch**: `main` (`v2.0.0`, `versionCode = 15`, `AgentDeskDatabase` v14 with 28 entities, 14 Gradle modules)
+- **R0 (Baseline Consolidation)**: Reconciled `main` with `fix/post-audit-remediation` (`d2bc1200`), preserved `backup/pre-audit-stash`, dropped `stash@{0}`, configured `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
+- **R1 (Real On-Device AI & Embeddings)**:
+  - Integrated `com.google.mlkit:genai-prompt:1.0.0-alpha1` (`AiCoreClient` / `MlKitGenAiPromptClient`), `com.google.mediapipe:tasks-genai:0.10.35` (`LocalLlmRuntime` / `MediaPipeLlmRuntime`), and `com.google.ai.edge.litert:litert:1.0.1` (`LiteRtInterpreterRunner` / `AndroidLiteRtInterpreterRunner`).
+  - Removed all substring-heuristic LLM/embedding stubs; sideloaded `.tflite` / `.task` / `.bin` weights live in `filesDir/models/` with SHA-256 + license validation and honest fallback (`HEURISTIC_FALLBACK` / Tier 0).
+- **R2 (Multimodal, Security & CI Hardening)**:
+  - Replaced `NoOp*` production DI bindings in `ToolsModule.kt` with `MlKitDocumentScanProcessor` (`com.google.mlkit:text-recognition:16.0.1` + `PdfRenderer`) and `AndroidVoiceAudioEngine` (offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`).
+  - Wired `documentSummaryProvider` in `SkillSandbox.kt` and fail-closed `AndroidKeyStore` enforcement in `DefaultAuditKeyProvider.kt`.
+  - Hardened `.github/workflows/ci.yml` with `aapt2 dump permissions` zero-egress verification, expanded `connectedDebugAndroidTest` across `:knowledge`, `:core:persistence`, and `:app`, and guarded Semgrep auth.
+- **R3 (R8 Release Verification & Truthful Docs)**:
+  - R8 release APK (`app-release-unsigned.apk`: `197,709,991` bytes, SHA-256 `596D227906C8A48EDF6FC5276AE6865ADCF7F44DBE7BE4155B7D0D8635F2E168`) and AAB (`app-release.aab`: `83,142,616` bytes, SHA-256 `D1986E8015AC97D245B82594DDF079749A57301B3F23BAE6DD905644BB437A08`) built with **0** `INTERNET` / `ACCESS_NETWORK_STATE` permissions, **0** `DebugProbesKt.bin` entries, and `libsqlcipher.so` + `libtensorflowlite_jni.so` + `libllm_inference_engine_jni.so` + `libmlkit_google_ocr_pipeline.so` across all 4 ABIs.
+  - **Pending User/Device Actions**: Air-gapped PKCS#12 release keystore generation & signing (`scripts/generate_release_keystore.bat`) and physical-device hardware benchmarks (`docs/DEVICE_BENCHMARK_PROTOCOL.md`).
+
+
 

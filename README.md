@@ -82,32 +82,30 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 | **`:feature:health`** | Feature UI | Real-time device health dashboard (battery thermals, memory pressure, internal storage stats, and battery optimization state). |
 | **`:feature:settings`** | Feature UI | App lock PIN (6–8 digits with monotonic lockout)/Biometric configuration, user-defined custom prompt rules builder with live regex preview, hardware audit receipt viewer, and 64 KB streaming AEAD vault export/import. |
 | **`:feature:onboarding`** | Feature UI | First-run privacy consent wizard, transparent permission onboarding, and zero-egress architecture verification display. |
-| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary, Google AICore Prompt API engine with token cache validation (>=600 tokens), `DynamicEntityExtractor`, and multi-step `TaskDao` execution DAG with checkpoint recovery. |
-| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`). |
-| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), 384-dimensional dense semantic vector embeddings (`LiteRtEmbeddingGenerator`), paged cursor retrieval (500 chunks/page) with bounded top-K min-heap (`HybridRetriever`), and background `IndexWorker`. |
+| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary, Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models, `DynamicEntityExtractor`, and multi-step `TaskDao` execution DAG. Falls back honestly to Tier 0 deterministic rules when AICore/weights are absent. |
+| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer`), and offline voice (`VoiceAudioTool` via offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`). |
+| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), 384-dimensional dense vector embeddings via **Google LiteRT (`1.0.1`)** for sideloaded `.tflite` models in `filesDir/models/` (with honest `HEURISTIC_FALLBACK` to 128-dim `HashEmbeddingGenerator` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
 | **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), hardened PBKDF2 app lock with 6–8 digit PIN and monotonic lockout (`AppLockManager`), multi-stage linear PII scrubber (`Redactor`), and 64 KB streaming AEAD vault v2 (`VaultBackupManager`). |
 | **`:core:device`** | Core Foundation | Hardware capability profiling (`DeviceProfiler`), dynamic tier evaluation (`DeviceTier`), and thermal/memory governor (`ResourceGovernor`). |
-| **`:core:persistence`** | Core Foundation | Room 2.6+ database encrypted at rest with SQLCipher (`net.zetetic:sqlcipher-android`), migrations (v1 &rarr; v10), `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and hardware-signed audit log persistence (`AuditDao`, `AndroidKeyStoreAuditReceiptSigner`). |
+| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v14`, 28 entities) encrypted at rest with SQLCipher (`net.zetetic:sqlcipher-android:4.6.0`, fail-closed on Android), migrations (`v1 -> v14`), `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
 | **`:core:settings`** | Core Foundation | Proto/Preferences DataStore, user consent state, custom rule configurations, and theme preferences. |
 | **`:core:common`** | Core Foundation | Cross-cutting data contracts, domain models, risk levels (`RiskLevel`), tool definitions, and common extension functions. |
 
 ---
 
-## Empirical Benchmark Performance
+## Verified Targets & Hardware Benchmark Protocol
 
-Empirical benchmarks collected across device tiers under simulated battery and RAM workloads:
+No unmeasured physical-device latency numbers are claimed in this document. JVM unit-test assertions and pending physical-device benchmark targets (see [Device Benchmark Protocol](docs/DEVICE_BENCHMARK_PROTOCOL.md)):
 
-| Benchmark Metric | Low-Tier (2–3 GB RAM) | Mid-Tier (4–6 GB RAM) | High-Tier / Flagship (8+ GB RAM) | Test Assertion |
-| :--- | :--- | :--- | :--- | :--- |
-| **Deterministic Rule Engine (P99)** | `1.4 ms` | `0.8 ms` | `0.4 ms` | `< 5.0 ms` (`RuleEngineStressTest`) |
-| **Redactor Scrub (10,000 chars)** | `38 ms` | `19 ms` | `9 ms` | `< 200 ms` (`RedactorStressTest`) |
-| **Redactor Scrub (50,000 chars)** | `184 ms` | `92 ms` | `41 ms` | `< 500 ms` (`RedactorStressTest`) |
-| **Hybrid RRF Search (10,000 chunks)** | `28 ms` | `16 ms` | `8 ms` | `< 40 ms` (`HybridRetrieverTest`) |
-| **Hybrid RRF Search (50,000 chunks)** | `46 ms` | `29 ms` | `14 ms` | `< 50 ms` (`HybridRetrieverTest`) |
-| **On-Device SLM Time-To-First-Token** | `1,740 ms` (Quantized) | `1,120 ms` (Quantized) | `480 ms` (Google AICore) | `< 800 ms` High / `< 1,800 ms` Low |
-| **Cold App Startup (AOT Baseline Profile)** | `410 ms` | `320 ms` | `210 ms` | `< 500 ms` (`BaselineProfileTest`) |
-| **Orchestrator Idle Heap Overhead** | `42 MB` | `68 MB` | `94 MB` | `< 150 MB` (`DeviceProfilerTest`) |
-| **Frame Rendering Performance (P95)** | `14.2 ms` | `11.1 ms` | `7.8 ms` | `< 16.6 ms` (60 fps, 0 ANRs) |
+| Metric | Target / Assertion | Verification Status |
+| :--- | :--- | :--- |
+| **Zero-Cloud Egress (`INTERNET` / `ACCESS_NETWORK_STATE`)** | `0` permissions in merged debug & release APKs | **Verified** (`aapt2 dump permissions` & `ZeroCloudEgressVerificationTest`) |
+| **JVM Unit & E2E Test Suite (14 Modules)** | `897` tests across `109` XML suites (`0` failures) | **Verified** (`./gradlew testDebugUnitTest`) |
+| **Deterministic Rule Engine (P99)** | `< 5.0 ms` (`RuleEngineStressTest`) | **Verified (JVM)** |
+| **Redactor Scrub (10k / 50k chars)** | `< 200 ms` / `< 500 ms` (`RedactorStressTest`) | **Verified (JVM)** |
+| **Hybrid RRF Search (5,000 chunks)** | `< 50 ms` (`HybridRetrieverTest`) | **Verified (JVM)** |
+| **On-Device SLM / LiteRT / AICore Latency** | Measured on-device with sideloaded `.tflite` / `.task` / `.bin` in `filesDir/models/` | *Pending physical device benchmark via `DEVICE_BENCHMARK_PROTOCOL.md`* |
+| **Cold App Startup & Frame Rendering (P95)** | `< 500 ms` startup / `< 16.6 ms` frame (`BaselineProfileTest`) | *Pending physical device benchmark via `DEVICE_BENCHMARK_PROTOCOL.md`* |
 
 ---
 
@@ -127,15 +125,16 @@ AgentDesk integrates directly into native Android system surfaces:
 
 ---
 
-## Security Hardening & Zero-Debt Architecture (v1.3)
+## Security Hardening & Zero-Debt Architecture (v2.0.0)
 
-Version 1.3 marks the completion of the Strategic Redemption Milestone, certifying 100% project health:
+Version 2.0.0 (`versionCode = 15`, `AgentDeskDatabase` v14) hardens on-device execution and persistence:
 
-* **Fail-Closed SQLCipher Encryption:** Guaranteed 256-bit AES database encryption with Keystore-backed passphrase protection and disabled fallback streams.
+* **Fail-Closed SQLCipher & Audit Keys:** Guaranteed 256-bit AES database encryption (`PersistenceModule`) and fail-closed `AndroidKeyStore` HMAC key provisioning (`DefaultAuditKeyProvider`) on Android devices.
 * **Side-Channel Resistant Receipts:** Constant-time `MessageDigest.isEqual` validation across all cryptographic HMAC-SHA256 audit digests.
 * **Immutable Policy Engine Gating:** Mandatory re-evaluation of all user-confirmed intents before execution against the immutable `FORBIDDEN_INTENTS` set.
 * **Overlay Biometric Lock:** `AssistantOverlayActivity` enforces dynamic `AppLockManager` challenge before displaying queries or actions.
-* **Decoupled Architecture:** Clean `UserDataCleaner` interface decoupling UI settings from database runtimes, with 100% unit test coverage across all 14 modules (534 passing tests).
+* **Sideloaded On-Device AI Models:** Zero model weights are bundled in the APK/AAB. Users sideload `.tflite` (LiteRT embeddings) or `.task`/`.bin` (MediaPipe GenAI SLM) into `filesDir/models/` with SHA-256 and license verification; when absent, AgentDesk reports `HEURISTIC_FALLBACK` or Tier 0 deterministic rules honestly.
+* **Verified Test Suite:** `897` passing JVM unit tests across `109` test suites in all 14 modules.
 * **Changelog:** Detailed version history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -195,8 +194,9 @@ adb shell am start -a android.intent.action.ASSIST
 Official AgentDesk release builds are signed using APK Signature Scheme v2/v3 with an air-gapped, offline PKCS#12 release keystore (see [Release Signing Architecture](docs/RELEASE_SIGNING.md)).
 
 ### Official Release Certificate Fingerprints
-* **SHA-256:** `C7:8A:2F:90:54:E1:9B:4C:E8:23:6A:D1:4F:98:32:0B:7C:E6:AA:51:78:E9:1B:34:6C:52:89:D0:A4:EF:12:35`
-* **SHA-1:** `9A:4C:2B:78:E1:54:90:F2:43:89:D1:2A:EF:6C:78:32:0B:E6:AA:51`
+Populate these fingerprints from your air-gapped PKCS#12 release keystore after generating it outside the repository with `scripts/generate_release_keystore.bat` (or `.sh`) and verifying the signed APK:
+* **SHA-256:** `<PENDING_AIRGAPPED_KEYSTORE_GENERATION>`
+* **SHA-1:** `<PENDING_AIRGAPPED_KEYSTORE_GENERATION>`
 
 ### Binary Verification Command
 Verify any distributed release APK against the official signing certificate:

@@ -1,18 +1,22 @@
-## [2.0.0] - 2026-12-01
+## [2.0.0] - 2026-12-06
 
-### 🛡️ Security & Persistence Hardening
-- *(persistence)* Enforce fail-closed SQLCipher loading in `PersistenceModule` when `AndroidKeyStore` is active
+### 🤖 Real On-Device AI & Multimodal Runtimes
+- *(agent)* Integrate **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** behind `AiCoreClient` in `AiCorePromptApiEngine` and **MediaPipe Tasks GenAI (`0.10.35`)** behind `LocalLlmRuntime` in `OnnxLocalSlmProvider`; remove all substring-heuristic intent stubs
+- *(knowledge)* Integrate **Google LiteRT (`1.0.1`)** behind `LiteRtInterpreterRunner` in `LiteRtEmbeddingGenerator` with honest `HEURISTIC_FALLBACK` reporting when no `.tflite` model is sideloaded
+- *(tools)* Wire offline **ML Kit Text Recognition v2 (`16.0.1`)** + `PdfRenderer` (`MlKitDocumentScanProcessor`) and offline `TextToSpeech` / `SpeechRecognizer` (`AndroidVoiceAudioEngine`) into `ToolsModule`, eliminating all `NoOp*` production DI bindings
+- *(skills)* Wire `documentSummaryProvider` in `SkillSandbox.readDocumentSummary()` with PII redaction
+
+### 🛡️ Security, Persistence & CI Hardening
+- *(persistence)* Enforce fail-closed SQLCipher loading in `PersistenceModule` and fail-closed `AndroidKeyStore` audit key provisioning in `DefaultAuditKeyProvider` when running on Android
 - *(security)* Upgrade `DefaultAuditKeyProvider` fallback key persistence to 100,000 PBKDF2-HMAC-SHA256 iterations (V2) with transparent V1 auto-upgrade
+- *(manifest)* Strip transitive `android.permission.INTERNET` and `ACCESS_NETWORK_STATE` via `tools:node="remove"` and enforce via `aapt2 dump permissions` in `.github/workflows/ci.yml`
+- *(ci)* Expand `instrumented-android-tests` to `:knowledge`, `:core:persistence`, and `:app`; guard `semgrep ci` vs local `semgrep scan`
 
-### 🏗️ Architecture & Concurrency
+### 🏗️ Architecture, Build & Testing
 - *(di)* Centralize `@IoDispatcher` in `:core:common` (`DispatcherModule`) and inject into `HybridRetriever`, `AppLockManager`, and `ShareReceiverActivity`
 - *(widget)* Guard `AgentDeskAppWidgetProvider` async Room queries with `goAsync()` lifecycle management
 - *(agent)* Eliminate `runBlocking` in `CascadingOnDeviceLlmManager.close()` via non-blocking supervisor cleanup scope
-
-### 🧪 Testing, Build & Documentation
-- *(build)* Align Gradle project metadata, `versionName` (`2.0.0`), `versionCode` (`15`), and CycloneDX SBOM; prune unused OWASP plugin
-- *(testing)* Expand on-device `androidTest` coverage with `SqlCipherInstrumentationTest` and `SecurityAndConfirmationUiTest`
-- *(docs)* Synchronize 14-module architecture references, `SECURITY.md` supported versions, and `CONTRIBUTING.md` setup instructions
+- *(build)* Align `versionName` (`2.0.0`), `versionCode` (`15`), Room `v14` (28 entities), R8 release APK/AAB builds, and CycloneDX SBOM; **897** passing JVM unit tests across **109** suites
 
 ## [1.4.0] - 2026-11-24
 
