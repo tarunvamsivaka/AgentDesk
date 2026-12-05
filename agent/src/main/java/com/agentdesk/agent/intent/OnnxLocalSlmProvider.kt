@@ -2,11 +2,25 @@ package com.agentdesk.agent.intent
 
 import android.content.Context
 import com.agentdesk.agent.policy.PolicyEngine
-import com.agentdesk.agent.rule.Intents
+import com.agentdesk.agent.prompt.PromptPrefixCatalog
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
+import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.ProgressListener
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -21,22 +35,133 @@ data class ModelLoadResult(
 )
 
 /**
+ * Injectable local LLM runtime boundary (implemented by [MediaPipeLlmRuntime] on Android)
+ * so [OnnxLocalSlmProvider] executes genuine on-device SLM inference while remaining
+ * 100% unit-testable on desktop JVM.
+ */
+interface LocalLlmRuntime : AutoCloseable {
+    suspend fun loadModel(modelFile: File): Boolean
+    suspend fun generateResponse(prompt: String): String?
+    fun streamResponse(prompt: String): Flow<String>
+    override fun close()
+}
+
+/**
+ * Production [LocalLlmRuntime] backed by MediaPipe Tasks GenAI ([LlmInference]).
+ * Supports offline quantized `.task` and `.bin` models sideloaded into `filesDir/models/`.
+ */
+class MediaPipeLlmRuntime(
+    private val context: Context?
+) : LocalLlmRuntime {
+
+    @Volatile
+    private var llmInference: LlmInference? = null
+
+    @Volatile
+    private var loadedModelPath: String? = null
+
+    override suspend fun loadModel(modelFile: File): Boolean = withContext(Dispatchers.IO) {
+        val ctx = context ?: return@withContext false
+        if (!modelFile.exists() || !modelFile.canRead()) return@withContext false
+        if (llmInference != null && loadedModelPath == modelFile.absolutePath) {
+            return@withContext true
+        }
+        close()
+        return@withContext try {
+            val options = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelFile.absolutePath)
+                .setMaxTokens(512)
+                .build()
+            llmInference = LlmInference.createFromOptions(ctx, options)
+            loadedModelPath = modelFile.absolutePath
+            true
+        } catch (_: Throwable) {
+            llmInference = null
+            loadedModelPath = null
+            false
+        }
+    }
+
+    override suspend fun generateResponse(prompt: String): String? = withContext(Dispatchers.IO) {
+        val engine = llmInference ?: return@withContext null
+        return@withContext try {
+            engine.generateResponse(prompt)?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    override fun streamResponse(prompt: String): Flow<String> = callbackFlow {
+        val engine = llmInference
+        if (engine == null) {
+            close()
+            return@callbackFlow
+        }
+        try {
+            val listener = ProgressListener<String> { partialResult, done ->
+                if (!partialResult.isNullOrEmpty()) {
+                    trySend(partialResult)
+                }
+                if (done) {
+                    close()
+                }
+            }
+            engine.generateResponseAsync(prompt, listener)
+        } catch (t: Throwable) {
+            close(t)
+        }
+        awaitClose { }
+    }
+
+    override fun close() {
+        synchronized(this) {
+            try {
+                llmInference?.close()
+            } catch (_: Throwable) {
+                // Ignore close failures during teardown
+            } finally {
+                llmInference = null
+                loadedModelPath = null
+            }
+        }
+    }
+}
+
+/**
  * Tier 2 — Universal Local SLM for devices where Google AICore is unavailable.
- * Supports 4-bit quantized models (.onnx, .tflite, .gguf) imported locally by the user
- * via Storage Access Framework (SAF) into context.filesDir/models/.
+ * Supports quantized models (`.task`, `.bin`, `.tflite`, `.onnx`, `.gguf`) imported locally
+ * by the user via Storage Access Framework (SAF) into `context.filesDir/models/` and
+ * executed via [LocalLlmRuntime] (MediaPipe Tasks GenAI on Android).
  *
  * Adheres strictly to Zero-Cloud Egress and Zero-Binary-Bloat:
  * No model weights are committed to version control.
  */
 @Singleton
-class OnnxLocalSlmProvider @Inject constructor(
+class OnnxLocalSlmProvider(
     private val context: Context?,
     private val resourceGovernor: ResourceGovernor,
-    private val customModelsDir: File? = null
-) : OnDeviceInferenceProvider {
+    private val customModelsDir: File? = null,
+    private val runtime: LocalLlmRuntime? = if (context != null) MediaPipeLlmRuntime(context) else null
+) : OnDeviceInferenceProvider, AutoCloseable {
 
-    constructor() : this(null, ResourceGovernor(DeviceProfiler()), null)
-    constructor(context: Context?) : this(context, if (context != null) ResourceGovernor(DeviceProfiler(context)) else ResourceGovernor(DeviceProfiler()), null)
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        resourceGovernor: ResourceGovernor
+    ) : this(
+        context = context,
+        resourceGovernor = resourceGovernor,
+        customModelsDir = null,
+        runtime = MediaPipeLlmRuntime(context)
+    )
+
+    constructor() : this(null, ResourceGovernor(DeviceProfiler()), null, null)
+    constructor(context: Context?) : this(
+        context = context,
+        resourceGovernor = if (context != null) ResourceGovernor(DeviceProfiler(context)) else ResourceGovernor(DeviceProfiler()),
+        customModelsDir = null,
+        runtime = if (context != null) MediaPipeLlmRuntime(context) else null
+    )
 
     override val providerId: String = "onnx_local_slm"
 
@@ -47,11 +172,12 @@ class OnnxLocalSlmProvider @Inject constructor(
 
     companion object {
         private const val MAX_MODEL_SIZE_BYTES = 4L * 1024L * 1024L * 1024L // 4GB cap
-        private val SUPPORTED_EXTENSIONS = listOf(".onnx", ".tflite", ".gguf")
+        private val SUPPORTED_EXTENSIONS = listOf(".task", ".bin", ".tflite", ".onnx", ".gguf")
         private val VALID_LICENSE_TERMS = listOf(
             "apache", "mit", "bsd", "llama", "gemma", "openrail",
             "permissive", "copyright", "free software", "creative commons"
         )
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     }
 
     fun getModelsDirectory(): File {
@@ -299,6 +425,7 @@ class OnnxLocalSlmProvider @Inject constructor(
         if (!resourceGovernor.canRunLlm()) {
             return false
         }
+        val activeRuntime = runtime ?: return false
         val model = findLocalModelBundle() ?: return false
         val shaFile = File(model.parentFile, "${model.name}.sha256")
         if (shaFile.exists() || userSuppliedChecksums.containsKey(model.name)) {
@@ -308,7 +435,7 @@ class OnnxLocalSlmProvider @Inject constructor(
         if (licenseFile.exists() || validatedLicenses.contains(model.name)) {
             if (!validateLicense(model, strict = true)) return false
         }
-        return true
+        return activeRuntime.loadModel(model)
     }
 
     override suspend fun classifyIntent(prompt: String, prefixKey: String): ClassifiedIntent? {
@@ -318,12 +445,14 @@ class OnnxLocalSlmProvider @Inject constructor(
             return null
         }
 
+        val activeRuntime = runtime ?: return null
         if (!isAvailable()) return null
+        val model = findLocalModelBundle() ?: return null
         val normalized = prompt.trim().lowercase()
         if (normalized.isBlank()) return null
 
         isLoaded = true
-        activeModelFile = findLocalModelBundle()
+        activeModelFile = model
 
         // 1. Forbidden intent check: immediate rejection routing to protect zero-cloud egress and user privacy
         for (forbidden in PolicyEngine.FORBIDDEN_INTENTS) {
@@ -341,130 +470,78 @@ class OnnxLocalSlmProvider @Inject constructor(
             )
         }
 
-        // 2. Dynamic semantic classification across supported AgentDesk intents
-        return classifySemanticIntent(prompt, normalized)
+        // 2. Real on-device SLM inference via LocalLlmRuntime (MediaPipe GenAI on Android)
+        val systemPrefix = prefixKey.ifBlank { PromptPrefixCatalog.SYSTEM_PROMPT_PREFIX }
+        val slmPrompt = buildString {
+            append(systemPrefix)
+            append("\n\nClassify the user request and respond ONLY with a JSON object containing ")
+            append("\"intent\", \"confidence\", \"requiresConfirmation\", and \"slots\".\n")
+            append("User request: ")
+            append(prompt.trim())
+        }
+        val rawOutput = activeRuntime.generateResponse(slmPrompt) ?: return null
+        return parseJsonClassification(rawOutput)
     }
 
-    private fun classifySemanticIntent(prompt: String, normalized: String): ClassifiedIntent {
-        return when {
-            // Alarm & Timer Domain
-            normalized.contains("alarm") || normalized.contains("wake") || normalized.contains("snooze") -> {
-                ClassifiedIntent(
-                    intentName = Intents.SET_ALARM,
-                    confidence = 0.95f,
-                    entities = DynamicEntityExtractor.extractAlarmEntities(prompt),
-                    requiresConfirmation = false
-                )
+    private fun parseJsonClassification(rawOutput: String): ClassifiedIntent? {
+        val start = rawOutput.indexOf('{')
+        val end = rawOutput.lastIndexOf('}')
+        if (start == -1 || end <= start) return null
+        return try {
+            val obj = json.parseToJsonElement(rawOutput.substring(start, end + 1)).jsonObject
+            val intentName = obj["intent"]?.jsonPrimitive?.content ?: return null
+            val confidence = obj["confidence"]?.jsonPrimitive?.floatOrNull ?: 0.7f
+            val requiresConfirmation = obj["requiresConfirmation"]?.jsonPrimitive?.booleanOrNull ?: false
+            val entities = mutableMapOf<String, String>()
+            val slotsObj = obj["slots"]
+            if (slotsObj is JsonObject) {
+                for ((k, v) in slotsObj) {
+                    val str = v.jsonPrimitive.content
+                    if (str.isNotBlank()) entities[k] = str
+                }
             }
-            normalized.contains("timer") || normalized.contains("countdown") -> {
-                ClassifiedIntent(
-                    intentName = Intents.SET_TIMER,
-                    confidence = 0.94f,
-                    entities = DynamicEntityExtractor.extractAlarmEntities(prompt),
-                    requiresConfirmation = false
-                )
-            }
-
-            // Messaging / SMS Domain
-            normalized.contains("text") || normalized.contains("sms") || normalized.contains("message") || normalized.contains("ping") -> {
-                ClassifiedIntent(
-                    intentName = Intents.SMS_DRAFT,
-                    confidence = 0.92f,
-                    entities = DynamicEntityExtractor.extractSmsEntities(prompt),
-                    requiresConfirmation = true
-                )
-            }
-
-            // Email Domain
-            normalized.contains("email") || normalized.contains("mail") -> {
-                ClassifiedIntent(
-                    intentName = Intents.EMAIL_DRAFT,
-                    confidence = 0.91f,
-                    entities = DynamicEntityExtractor.extractSmsEntities(prompt),
-                    requiresConfirmation = true
-                )
-            }
-
-            // Telephony / Dialer Domain
-            normalized.contains("call") || normalized.contains("dial") || normalized.contains("phone") || normalized.contains("ring") -> {
-                ClassifiedIntent(
-                    intentName = Intents.DIAL_NUMBER,
-                    confidence = 0.94f,
-                    entities = DynamicEntityExtractor.extractDialEntities(prompt),
-                    requiresConfirmation = true
-                )
-            }
-
-            // Notes Domain
-            normalized.contains("note") || normalized.contains("jot") || normalized.contains("remember") || normalized.contains("memo") -> {
-                val isAppend = normalized.contains("append") || normalized.contains("add to note")
-                ClassifiedIntent(
-                    intentName = if (isAppend) Intents.NOTE_APPEND else Intents.NOTE_CREATE,
-                    confidence = 0.90f,
-                    entities = mapOf("text" to prompt),
-                    requiresConfirmation = false
-                )
-            }
-
-            // Calendar Domain
-            normalized.contains("calendar") || normalized.contains("schedule") || normalized.contains("meeting") || normalized.contains("appointment") -> {
-                ClassifiedIntent(
-                    intentName = Intents.CALENDAR_CREATE,
-                    confidence = 0.90f,
-                    entities = mapOf("title" to prompt),
-                    requiresConfirmation = true
-                )
-            }
-
-            // Document & Library Search Domain
-            normalized.contains("look up") || normalized.contains("search") || normalized.contains("find in") ||
-            normalized.contains("library") || normalized.contains("document") || normalized.contains("what does my note say") -> {
-                ClassifiedIntent(
-                    intentName = Intents.LIBRARY_SEARCH,
-                    confidence = 0.89f,
-                    entities = DynamicEntityExtractor.extractLibrarySearchEntities(prompt)
-                )
-            }
-
-            // Device Health & Diagnostics Domain
-            normalized.contains("battery") || normalized.contains("device health") || normalized.contains("system status") ||
-            normalized.contains("hot is the phone") || normalized.contains("temperature") || normalized.contains("ram") -> {
-                ClassifiedIntent(
-                    intentName = Intents.DEVICE_HEALTH,
-                    confidence = 0.98f
-                )
-            }
-
-            // Maps & Navigation Domain
-            normalized.contains("navigate") || normalized.contains("map") || normalized.contains("directions") -> {
-                ClassifiedIntent(
-                    intentName = Intents.NAVIGATE_MAP,
-                    confidence = 0.91f,
-                    entities = mapOf("destination" to prompt.substringAfter("to").trim())
-                )
-            }
-
-            // Fallback for Ambiguous / Unknown Input
-            else -> {
-                ClassifiedIntent(
-                    intentName = "unknown",
-                    confidence = 0.35f,
-                    clarificationChips = listOf("Search Library", "Set Alarm", "Create Note")
-                )
-            }
+            val chips = (obj["clarificationChips"] as? JsonArray)
+                ?.mapNotNull { it.jsonPrimitive.content }
+                ?: emptyList()
+            ClassifiedIntent(
+                intentName = intentName,
+                confidence = confidence,
+                entities = entities,
+                requiresConfirmation = requiresConfirmation,
+                clarificationChips = chips
+            )
+        } catch (_: Throwable) {
+            null
         }
     }
 
     override fun streamResponse(prompt: String, contextChunks: List<String>): Flow<String> = flow {
-        val model = activeModelFile
-        if (model == null || !isAvailable()) {
+        val activeRuntime = runtime
+        val model = activeModelFile ?: findLocalModelBundle()
+        if (activeRuntime == null || model == null || !isAvailable()) {
             emit("Error: No active verified local SLM loaded.")
+            return@flow
+        }
+        val fullPrompt = if (contextChunks.isEmpty()) {
+            prompt
         } else {
-            emit("[${model.name}]: Processed on-device response for '$prompt'")
+            buildString {
+                append("Context:\n")
+                contextChunks.forEach { append("- ").append(it).append('\n') }
+                append("\nQuestion: ").append(prompt)
+            }
+        }
+        activeRuntime.streamResponse(fullPrompt).collect { chunk ->
+            emit(chunk)
         }
     }
 
     override suspend fun releaseResources() {
+        close()
+    }
+
+    override fun close() {
+        runtime?.close()
         isLoaded = false
         activeModelFile = null
     }

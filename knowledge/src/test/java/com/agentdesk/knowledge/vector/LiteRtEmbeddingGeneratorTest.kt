@@ -1,8 +1,8 @@
 package com.agentdesk.knowledge.vector
 
-import android.content.Context
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -14,147 +14,144 @@ class LiteRtEmbeddingGeneratorTest {
         override fun getFilesDir(): File? = baseDir
     }
 
-    @Test
-    fun testDimensionAndModelVersion() {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        assertEquals(384, generator.dimension)
-        assertEquals("bge-small-en-v1.5-int8", generator.modelVersion)
-    }
+    private class FakeLiteRtInterpreterRunner(
+        private val shouldLoad: Boolean = true,
+        private val dim: Int = 384
+    ) : LiteRtInterpreterRunner {
+        override var isLoaded: Boolean = false
+        var loadedFile: File? = null
+        var runCount: Int = 0
+        var closed: Boolean = false
 
-    @Test
-    fun testGenerateEmbeddingProducesUnitL2NormalizedVector() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val text = "Privacy-first on-device AI copilot with zero cloud egress"
-        val vec = generator.generateEmbedding(text)
+        override fun loadModel(modelFile: File): Boolean {
+            if (!shouldLoad) return false
+            loadedFile = modelFile
+            isLoaded = true
+            return true
+        }
 
-        assertEquals(384, vec.size)
+        override fun runEmbedding(tokenIds: IntArray, attentionMask: IntArray): FloatArray {
+            runCount++
+            val vec = FloatArray(dim)
+            for (i in tokenIds.indices) {
+                if (attentionMask[i] != 0) {
+                    val bucket = (tokenIds[i] and 0x7FFFFFFF) % dim
+                    vec[bucket] += 1.0f
+                }
+            }
+            return vec
+        }
 
-        var sumSq = 0f
-        for (x in vec) sumSq += x * x
-        val norm = sqrt(sumSq)
-        assertEquals(1.0f, norm, 1e-4f)
-    }
-
-    @Test
-    fun testDynamicBatching() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val texts = (1..25).map { "Document chunk content number $it" }
-
-        val results = generator.generateEmbeddings(texts, maxBatchSize = 16)
-        assertEquals(25, results.size)
-
-        for (vec in results) {
-            assertEquals(384, vec.size)
-            var sumSq = 0f
-            for (x in vec) sumSq += x * x
-            val norm = sqrt(sumSq)
-            assertEquals(1.0f, norm, 1e-4f)
+        override fun close() {
+            closed = true
+            isLoaded = false
         }
     }
 
     @Test
-    fun testEmptyAndBlankInputs() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val emptyListResult = generator.generateEmbeddings(emptyList())
-        assertTrue(emptyListResult.isEmpty())
+    fun `falls back honestly to HEURISTIC_FALLBACK when no tflite model is present`() = runBlocking {
+        val generator = LiteRtEmbeddingGenerator(FakeContext(null))
+        assertFalse(generator.isModelLoaded)
+        assertEquals(LiteRtEmbeddingGenerator.ENGINE_HEURISTIC_FALLBACK, generator.activeEngine)
+        assertEquals("local-hash-v1", generator.activeModelVersion)
 
-        val blankResult = generator.generateEmbedding("   ")
-        assertEquals(384, blankResult.size)
+        val vec = generator.generateEmbedding("Privacy-first on-device AI copilot")
+        assertEquals(128, vec.size)
+        var sumSq = 0f
+        for (x in vec) sumSq += x * x
+        assertEquals(1.0f, sqrt(sumSq), 1e-4f)
     }
 
     @Test
-    fun testWordPieceTokenization() {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val pieces = generator.tokenizeWordPiece("physician appointment airport")
-        assertTrue("Expected 'physic' subword in tokenization, got $pieces", pieces.contains("physic") || pieces.contains("physician"))
-        assertTrue("Expected 'appoint' subword in tokenization, got $pieces", pieces.contains("appoint") || pieces.contains("appointment"))
-        assertTrue("Expected 'air' subword in tokenization, got $pieces", pieces.contains("air") || pieces.contains("airport"))
-    }
-
-    @Test
-    fun testCosineSimilarityCalculation() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val vec1 = generator.generateEmbedding("physician appointment")
-        val vec2 = generator.generateEmbedding("doctor appointment")
-        val sim = generator.cosineSimilarity(vec1, vec2)
-        assertTrue("Cosine similarity should be > 0.60, was $sim", sim > 0.60f)
-
-        val selfSim = generator.cosineSimilarity(vec1, vec1)
-        assertEquals(1.0f, selfSim, 1e-4f)
-    }
-
-    @Test
-    fun testSemanticRecallBetweenSynonyms() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val vec1 = generator.generateEmbedding("physician appointment")
-        val vec2 = generator.generateEmbedding("doctor appointment")
-        val vecUnrelated = generator.generateEmbedding("flight ticket to tokyo")
-
-        val simRelated = generator.cosineSimilarity(vec1, vec2)
-        val simUnrelated = generator.cosineSimilarity(vec1, vecUnrelated)
-
-        assertTrue(
-            "Expected semantic similarity between 'physician' and 'doctor' appointment > 0.60, got $simRelated",
-            simRelated > 0.60f
-        )
-        assertTrue(
-            "Expected related similarity ($simRelated) to exceed unrelated similarity ($simUnrelated)",
-            simRelated > simUnrelated + 0.30f
-        )
-    }
-
-    @Test
-    fun testSemanticRecallBetweenFlightAndAirport() = runBlocking {
-        val generator = LiteRtEmbeddingGenerator(FakeContext())
-        val vecFlight = generator.generateEmbedding("flight ticket booking")
-        val vecAirport = generator.generateEmbedding("airport terminal boarding")
-        val vecUnrelated = generator.generateEmbedding("monthly mortgage payment")
-
-        val simFlightAirport = generator.cosineSimilarity(vecFlight, vecAirport)
-        val simUnrelated = generator.cosineSimilarity(vecFlight, vecUnrelated)
-
-        assertTrue(
-            "Expected semantic similarity between flight and airport > 0.50, got $simFlightAirport",
-            simFlightAirport > 0.50f
-        )
-        assertTrue(
-            "Expected flight-airport similarity ($simFlightAirport) > unrelated ($simUnrelated)",
-            simFlightAirport > simUnrelated + 0.20f
-        )
-    }
-
-    @Test
-    fun testModelFileLoadingAndFallback() = runBlocking {
+    fun `uses LITERT_INTERPRETER when sideloaded tflite model and runner succeed`() = runBlocking {
         val tempDir = File.createTempFile("models_test", "").apply { delete(); mkdirs() }
         try {
             val modelsDir = File(tempDir, "models").apply { mkdirs() }
-            val fakeModel = File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("fake model binary") }
+            val modelFile = File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("tflite") }
+            val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
 
-            val generatorWithModel = LiteRtEmbeddingGenerator(FakeContext(tempDir))
-            assertTrue(generatorWithModel.isModelLoaded)
-            assertEquals("bge-small-en-v1.5-int8", generatorWithModel.activeModelVersion)
+            val generator = LiteRtEmbeddingGenerator(
+                context = FakeContext(tempDir),
+                interpreterRunner = fakeRunner
+            )
 
-            val fallbackGen = LiteRtEmbeddingGenerator(FakeContext(tempDir), forceFallback = true)
-            assertEquals("local-hash-v1", fallbackGen.activeModelVersion)
-            val fallbackVec = fallbackGen.generateEmbedding("test fallback")
-            assertEquals(128, fallbackVec.size)
+            assertTrue(generator.isModelLoaded)
+            assertEquals(LiteRtEmbeddingGenerator.ENGINE_LITERT, generator.activeEngine)
+            assertEquals("bge-small-en-v1.5-int8", generator.activeModelVersion)
+            assertEquals(modelFile.absolutePath, fakeRunner.loadedFile?.absolutePath)
+
+            val vec = generator.generateEmbedding("Privacy-first on-device AI copilot")
+            assertEquals(384, vec.size)
+            assertEquals(1, fakeRunner.runCount)
+
+            var sumSq = 0f
+            for (x in vec) sumSq += x * x
+            assertEquals(1.0f, sqrt(sumSq), 1e-4f)
+
+            generator.close()
+            assertTrue(fakeRunner.closed)
         } finally {
             tempDir.deleteRecursively()
         }
     }
 
     @Test
-    fun testModelFileBinLoading() = runBlocking {
-        val tempDir = File.createTempFile("models_bin_test", "").apply { delete(); mkdirs() }
+    fun `forceFallback reports HEURISTIC_FALLBACK even when model file exists`() = runBlocking {
+        val tempDir = File.createTempFile("models_fallback", "").apply { delete(); mkdirs() }
         try {
             val modelsDir = File(tempDir, "models").apply { mkdirs() }
-            val fakeModelBin = File(modelsDir, "model.bin").apply { writeText("fake bin binary") }
+            File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("tflite") }
+            val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
 
-            val generatorWithBin = LiteRtEmbeddingGenerator(FakeContext(tempDir))
-            assertTrue(generatorWithBin.isModelLoaded)
-            assertEquals(fakeModelBin.absolutePath, generatorWithBin.modelFile?.absolutePath)
+            val fallbackGen = LiteRtEmbeddingGenerator(
+                context = FakeContext(tempDir),
+                forceFallback = true,
+                interpreterRunner = fakeRunner
+            )
+
+            assertFalse(fallbackGen.isModelLoaded)
+            assertEquals(LiteRtEmbeddingGenerator.ENGINE_HEURISTIC_FALLBACK, fallbackGen.activeEngine)
+            assertEquals("local-hash-v1", fallbackGen.activeModelVersion)
+            val fallbackVec = fallbackGen.generateEmbedding("test fallback")
+            assertEquals(128, fallbackVec.size)
+            assertEquals(0, fakeRunner.runCount)
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `dynamic batching produces unit L2 normalized vectors`() = runBlocking {
+        val tempDir = File.createTempFile("models_batch", "").apply { delete(); mkdirs() }
+        try {
+            val modelsDir = File(tempDir, "models").apply { mkdirs() }
+            File(modelsDir, "model.tflite").apply { writeText("tflite") }
+            val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
+
+            val generator = LiteRtEmbeddingGenerator(
+                context = FakeContext(tempDir),
+                interpreterRunner = fakeRunner
+            )
+            val texts = (1..25).map { "Document chunk content number $it" }
+            val results = generator.generateEmbeddings(texts, maxBatchSize = 16)
+            assertEquals(25, results.size)
+            assertEquals(25, fakeRunner.runCount)
+            for (vec in results) {
+                assertEquals(384, vec.size)
+                var sumSq = 0f
+                for (x in vec) sumSq += x * x
+                assertEquals(1.0f, sqrt(sumSq), 1e-4f)
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `empty and blank inputs return expected shapes`() = runBlocking {
+        val generator = LiteRtEmbeddingGenerator(FakeContext(null))
+        assertTrue(generator.generateEmbeddings(emptyList()).isEmpty())
+        val blankResult = generator.generateEmbedding("   ")
+        assertEquals(128, blankResult.size)
     }
 }

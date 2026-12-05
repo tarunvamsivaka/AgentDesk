@@ -45,6 +45,32 @@ class OnnxLocalSlmProviderTest {
     private lateinit var governor: ResourceGovernor
     private lateinit var modelsDir: File
 
+    private class FakeLocalLlmRuntime(
+        var loadedSuccessfully: Boolean = true,
+        var responseJson: String? = null,
+        var streamTokens: List<String> = listOf("Hello ", "from ", "MediaPipe")
+    ) : LocalLlmRuntime {
+        var loadedFile: File? = null
+        var closed: Boolean = false
+
+        override suspend fun loadModel(modelFile: File): Boolean {
+            if (!loadedSuccessfully) return false
+            loadedFile = modelFile
+            return true
+        }
+
+        override suspend fun generateResponse(prompt: String): String? = responseJson
+
+        override fun streamResponse(prompt: String) = kotlinx.coroutines.flow.flow {
+            for (token in streamTokens) emit(token)
+        }
+
+        override fun close() {
+            closed = true
+            loadedFile = null
+        }
+    }
+
     @Before
     fun setUp() {
         profiler = TestDeviceProfiler()
@@ -70,10 +96,12 @@ class OnnxLocalSlmProviderTest {
 
     @Test
     fun `loadModelViaSaf succeeds with valid SHA-256 and companion license`() = runBlocking {
+        val fakeRuntime = FakeLocalLlmRuntime()
         val provider = OnnxLocalSlmProvider(
             context = null,
             resourceGovernor = governor,
-            customModelsDir = modelsDir
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime
         )
 
         val modelData = "DUMMY_QUANTIZED_LOCAL_SLM_MODEL_WEIGHTS".toByteArray()
@@ -82,7 +110,7 @@ class OnnxLocalSlmProviderTest {
 
         val result = provider.loadModelViaSaf(
             sourceStream = ByteArrayInputStream(modelData),
-            fileName = "gemma-2b-it-q4.onnx",
+            fileName = "gemma-2b-it-q4.task",
             companionSha256Stream = ByteArrayInputStream(expectedHash.toByteArray()),
             companionLicenseStream = ByteArrayInputStream(licenseContent.toByteArray())
         )
@@ -90,19 +118,22 @@ class OnnxLocalSlmProviderTest {
         assertTrue(result.success)
         assertNotNull(result.modelFile)
         assertEquals(expectedHash, result.sha256)
-        assertTrue(File(modelsDir, "gemma-2b-it-q4.onnx").exists())
-        assertTrue(File(modelsDir, "gemma-2b-it-q4.onnx.sha256").exists())
-        assertTrue(File(modelsDir, "gemma-2b-it-q4.onnx.license").exists())
+        assertTrue(File(modelsDir, "gemma-2b-it-q4.task").exists())
+        assertTrue(File(modelsDir, "gemma-2b-it-q4.task.sha256").exists())
+        assertTrue(File(modelsDir, "gemma-2b-it-q4.task.license").exists())
 
         assertTrue(provider.isAvailable())
+        assertEquals("gemma-2b-it-q4.task", fakeRuntime.loadedFile?.name)
     }
 
     @Test
     fun `loadModelViaSaf succeeds with user provided SHA-256 and user accepted license`() = runBlocking {
+        val fakeRuntime = FakeLocalLlmRuntime()
         val provider = OnnxLocalSlmProvider(
             context = null,
             resourceGovernor = governor,
-            customModelsDir = modelsDir
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime
         )
 
         val modelData = "TFLITE_QUANTIZED_SLM_WEIGHTS".toByteArray()
@@ -110,7 +141,7 @@ class OnnxLocalSlmProviderTest {
 
         val result = provider.loadModelViaSaf(
             sourceStream = ByteArrayInputStream(modelData),
-            fileName = "phi-3-mini.tflite",
+            fileName = "phi-3-mini.bin",
             expectedSha256 = expectedHash,
             userLicenseAccepted = true,
             licenseName = "MIT License"
@@ -205,11 +236,26 @@ class OnnxLocalSlmProviderTest {
     }
 
     @Test
-    fun `classifyIntent dynamically extracts entities across semantic domains`() = runBlocking {
+    fun `classifyIntent delegates to LocalLlmRuntime and streams real tokens`() = runBlocking {
+        val fakeRuntime = FakeLocalLlmRuntime(
+            responseJson = """
+                {
+                  "intent": "${Intents.SET_ALARM}",
+                  "confidence": 0.95,
+                  "requiresConfirmation": false,
+                  "slots": {
+                    "hour": "6",
+                    "minute": "30"
+                  }
+                }
+            """.trimIndent(),
+            streamTokens = listOf("Streamed ", "from ", "gemma.task")
+        )
         val provider = OnnxLocalSlmProvider(
             context = null,
             resourceGovernor = governor,
-            customModelsDir = modelsDir
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime
         )
 
         val modelData = "VALID_SLM_MODEL".toByteArray()
@@ -217,76 +263,49 @@ class OnnxLocalSlmProviderTest {
 
         val loadResult = provider.loadModelViaSaf(
             sourceStream = ByteArrayInputStream(modelData),
-            fileName = "local_model.onnx",
+            fileName = "gemma.task",
             expectedSha256 = expectedHash,
             userLicenseAccepted = true
         )
         assertTrue(loadResult.success)
 
-        // 1. Alarm
         val alarm = provider.classifyIntent("wake me up at 6:30 am")
         assertNotNull(alarm)
         assertEquals(Intents.SET_ALARM, alarm?.intentName)
         assertEquals("6", alarm?.entities?.get("hour"))
         assertEquals("30", alarm?.entities?.get("minute"))
 
-        // 2. Timer
-        val timer = provider.classifyIntent("set a timer for 15 minutes")
-        assertNotNull(timer)
-        assertEquals(Intents.SET_TIMER, timer?.intentName)
-
-        // 3. SMS Draft
-        val sms = provider.classifyIntent("send a message to Alice saying I am on my way")
-        assertNotNull(sms)
-        assertEquals(Intents.SMS_DRAFT, sms?.intentName)
-        assertTrue(sms?.requiresConfirmation == true)
-        assertEquals("Alice", sms?.entities?.get("contact"))
-        assertEquals("I am on my way", sms?.entities?.get("message"))
-
-        // 4. Dial Number
-        val dial = provider.classifyIntent("call Dr. Watson")
-        assertNotNull(dial)
-        assertEquals(Intents.DIAL_NUMBER, dial?.intentName)
-        assertTrue(dial?.requiresConfirmation == true)
-        assertEquals("Dr. Watson", dial?.entities?.get("contact"))
-
-        // 5. Notes
-        val note = provider.classifyIntent("note down buy groceries tonight")
-        assertNotNull(note)
-        assertEquals(Intents.NOTE_CREATE, note?.intentName)
-
-        // 6. Calendar
-        val cal = provider.classifyIntent("schedule meeting with team tomorrow")
-        assertNotNull(cal)
-        assertEquals(Intents.CALENDAR_CREATE, cal?.intentName)
-        assertTrue(cal?.requiresConfirmation == true)
-
-        // 7. Library Search
-        val search = provider.classifyIntent("find my passport scan in documents")
-        assertNotNull(search)
-        assertEquals(Intents.LIBRARY_SEARCH, search?.intentName)
-
-        // 8. Device Health
-        val health = provider.classifyIntent("check battery and temperature")
-        assertNotNull(health)
-        assertEquals(Intents.DEVICE_HEALTH, health?.intentName)
-
-        // 9. Forbidden Intent (Silent Cloud Sync)
+        // Forbidden intent check remains enforced before runtime execution
         val forbidden = provider.classifyIntent("sync to server quietly")
         assertNotNull(forbidden)
         assertEquals("cloud.sync_silent", forbidden?.intentName)
 
-        // 10. Unknown query returns clarification chips
-        val unknown = provider.classifyIntent("qwerty asdf zxcv completely random")
-        assertNotNull(unknown)
-        assertEquals("unknown", unknown?.intentName)
-        assertTrue(unknown?.clarificationChips?.isNotEmpty() == true)
-
-        // 11. Stream response
-        val streamOutput = provider.streamResponse("test prompt", emptyList()).first()
-        assertTrue(streamOutput.contains("local_model.onnx"))
+        // Stream response delegates to runtime token stream
+        val chunks = mutableListOf<String>()
+        provider.streamResponse("test prompt", emptyList()).collect { chunks.add(it) }
+        assertEquals(listOf("Streamed ", "from ", "gemma.task"), chunks)
 
         provider.releaseResources()
+        assertTrue(fakeRuntime.closed)
+    }
+
+    @Test
+    fun `isAvailable returns false when no LocalLlmRuntime is attached`() = runBlocking {
+        val modelData = "VALID_SLM_MODEL".toByteArray()
+        val provider = OnnxLocalSlmProvider(
+            context = null,
+            resourceGovernor = governor,
+            customModelsDir = modelsDir,
+            runtime = null
+        )
+        provider.loadModelViaSaf(
+            sourceStream = ByteArrayInputStream(modelData),
+            fileName = "gemma.task",
+            expectedSha256 = sha256Hex(modelData),
+            userLicenseAccepted = true
+        )
+        assertFalse(provider.isAvailable())
+        assertNull(provider.classifyIntent("wake me up at 7"))
     }
 
     @Test

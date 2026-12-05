@@ -46,12 +46,15 @@ class ZeroCloudEgressVerificationTest {
 
         val violations = mutableListOf<String>()
 
+        val usesPermissionRegex = Regex("<uses-permission\\b[^>]*android\\.permission\\.INTERNET[^>]*>", RegexOption.DOT_MATCHES_ALL)
         for (manifest in manifests) {
             val content = manifest.readText()
             // Strip out XML comments <!-- ... --> so commented-out documentation does not trigger false positives
             val uncommentedContent = content.replace(Regex("<!--[\\s\\S]*?-->"), "")
 
-            if (uncommentedContent.contains("android.permission.INTERNET")) {
+            val matches = usesPermissionRegex.findAll(uncommentedContent).toList()
+            val hasActiveDeclaration = matches.any { !it.value.contains("""tools:node="remove"""") }
+            if (hasActiveDeclaration || (matches.isEmpty() && uncommentedContent.contains("android.permission.INTERNET"))) {
                 violations.add(manifest.relativeTo(root).path)
             }
         }

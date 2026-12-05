@@ -34,5 +34,8 @@ dependencies {
     ksp(libs.hilt.work.compiler)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mediapipe.tasks.genai)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

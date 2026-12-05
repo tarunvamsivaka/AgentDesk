@@ -15,38 +15,86 @@ import org.junit.Test
 
 class AiCorePromptApiEngineTest {
 
+    private class FakeAiCoreClient(
+        var status: FeatureStatus = FeatureStatus.AVAILABLE,
+        var responseToReturn: String? = null
+    ) : AiCoreClient {
+        var warmupCalled = false
+        var closed = false
+        var lastPrompt: String? = null
+
+        override suspend fun checkStatus(): FeatureStatus = status
+
+        override suspend fun warmup(): Boolean {
+            warmupCalled = true
+            return status == FeatureStatus.AVAILABLE
+        }
+
+        override suspend fun generateStructuredContent(systemPrefix: String, userInput: String): String? {
+            lastPrompt = userInput
+            return responseToReturn
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
     @Test
-    fun `AiCorePromptApiEngine returns UNAVAILABLE when context or package is missing`() = runBlocking {
-        val engine = AiCorePromptApiEngine(context = null)
+    fun `AiCorePromptApiEngine returns UNAVAILABLE when context and client are missing`() = runBlocking {
+        val engine = AiCorePromptApiEngine(context = null, aiCoreClient = null)
         assertEquals(FeatureStatus.UNAVAILABLE, engine.checkStatus())
         assertNull(engine.generateStructuredIntent("wake me up at 7"))
     }
 
     @Test
     fun `warmup requires minimum 600 tokens for prefix cache pre-compilation`() = runBlocking {
-        val engine = AiCorePromptApiEngine(context = null)
+        val client = FakeAiCoreClient(status = FeatureStatus.AVAILABLE)
+        val engine = AiCorePromptApiEngine(context = null, aiCoreClient = client)
 
-        // 1. Short prefix (< 600 tokens ~ 2400 chars) must fail cache validation
         val shortPrefix = "You are AgentDesk. Short prompt."
-        val shortSuccess = engine.warmup(shortPrefix)
-        assertFalse(shortSuccess)
+        assertFalse(engine.warmup(shortPrefix))
         assertFalse(engine.isPrefixCacheValid())
 
-        // 2. Canonical catalog prefix (>= 600 tokens) must succeed
-        val catalogSuccess = engine.warmup(PromptPrefixCatalog.SYSTEM_PROMPT_PREFIX)
-        assertTrue(catalogSuccess)
+        assertTrue(engine.warmup(PromptPrefixCatalog.SYSTEM_PROMPT_PREFIX))
         assertTrue(engine.isPrefixCacheValid())
+        assertTrue(client.warmupCalled)
 
         engine.close()
         assertFalse(engine.isPrefixCacheValid())
+        assertTrue(client.closed)
     }
 
     @Test
-    fun `generateStructuredIntent generates valid JSON conforming to ClassifiedIntent schema`() = runBlocking {
-        // Subclass to simulate available AICore service
-        val engine = object : AiCorePromptApiEngine(context = null) {
-            override suspend fun checkStatus(): FeatureStatus = FeatureStatus.AVAILABLE
-        }
+    fun `generateStructuredIntent delegates to AiCoreClient and never fakes TIER_1_AICORE on null`() = runBlocking {
+        val client = FakeAiCoreClient(
+            status = FeatureStatus.AVAILABLE,
+            responseToReturn = null
+        )
+        val engine = AiCorePromptApiEngine(context = null, aiCoreClient = client)
+
+        // When client returns null, engine must return null instead of heuristic fallback
+        assertNull(engine.generateStructuredIntent("wake me up at 7am"))
+        assertEquals("wake me up at 7am", client.lastPrompt)
+    }
+
+    @Test
+    fun `generateStructuredIntent parses real JSON response from AiCoreClient`() = runBlocking {
+        val client = FakeAiCoreClient(
+            status = FeatureStatus.AVAILABLE,
+            responseToReturn = """
+                {
+                  "intent": "${Intents.SMS_DRAFT}",
+                  "confidence": 0.94,
+                  "requiresConfirmation": true,
+                  "slots": {
+                    "contact": "Bob",
+                    "message": "lunch at 12"
+                  }
+                }
+            """.trimIndent()
+        )
+        val engine = AiCorePromptApiEngine(context = null, aiCoreClient = client)
 
         assertTrue(engine.warmup(PromptPrefixCatalog.SYSTEM_PROMPT_PREFIX))
 
@@ -57,8 +105,11 @@ class AiCorePromptApiEngineTest {
         val root = json.parseToJsonElement(jsonString!!).jsonObject
 
         assertEquals(Intents.SMS_DRAFT, root["intent"]?.jsonPrimitive?.content)
-        assertTrue(root["requiresConfirmation"]?.jsonPrimitive?.content == "true")
+        assertEquals("true", root["requiresConfirmation"]?.jsonPrimitive?.content)
         assertEquals("TIER_1_AICORE", root["executionTier"]?.jsonPrimitive?.content)
+        assertEquals("true", root["prefixCached"]?.jsonPrimitive?.content)
+        val tokens = root["cachedPrefixTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        assertTrue("Tokens must be >= 600, was $tokens", tokens >= 600)
 
         val slots = root["slots"]?.jsonObject
         assertNotNull(slots)
@@ -66,26 +117,6 @@ class AiCorePromptApiEngineTest {
         assertEquals("lunch at 12", slots?.get("message")?.jsonPrimitive?.content)
 
         engine.close()
-    }
-
-    @Test
-    fun `generateStructuredIntent automatically validates and enforces prefix cache tokens`() = runBlocking {
-        val engine = object : AiCorePromptApiEngine(context = null) {
-            override suspend fun checkStatus(): FeatureStatus = FeatureStatus.AVAILABLE
-        }
-
-        // Without manual warmup, generateStructuredIntent must enforce warmup >= 600 tokens
-        val jsonString = engine.generateStructuredIntent("wake me up at 7am")
-        assertNotNull(jsonString)
-        assertTrue(engine.isPrefixCacheValid())
-
-        val json = Json { ignoreUnknownKeys = true }
-        val root = json.parseToJsonElement(jsonString!!).jsonObject
-        assertEquals(Intents.SET_ALARM, root["intent"]?.jsonPrimitive?.content)
-        assertEquals("true", root["prefixCached"]?.jsonPrimitive?.content)
-        val tokens = root["cachedPrefixTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-        assertTrue("Tokens must be >= 600, was $tokens", tokens >= 600)
-
-        engine.close()
+        assertTrue(client.closed)
     }
 }

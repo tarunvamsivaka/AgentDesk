@@ -113,16 +113,25 @@ class OnDeviceInferenceProviderTest {
     @Test
     fun `OnnxLocalSlmProvider discovers local model bundle in models directory`() = runBlocking {
         val modelsDir = tempFolder.newFolder("models")
-        val onnxFile = File(modelsDir, "agentdesk-slm-4bit.onnx")
-        onnxFile.writeText("MOCK_ONNX_MODEL_BINARY_DATA")
+        val taskFile = File(modelsDir, "agentdesk-slm-4bit.task")
+        taskFile.writeText("MOCK_TASK_MODEL_BINARY_DATA")
+
+        val fakeRuntime = object : LocalLlmRuntime {
+            override suspend fun loadModel(modelFile: File): Boolean = modelFile.exists()
+            override suspend fun generateResponse(prompt: String): String =
+                """{"intent":"${Intents.SET_ALARM}","confidence":0.95}"""
+            override fun streamResponse(prompt: String) = kotlinx.coroutines.flow.flowOf("ok")
+            override fun close() {}
+        }
 
         val provider = OnnxLocalSlmProvider(
             context = null,
             resourceGovernor = governor,
-            customModelsDir = modelsDir
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime
         )
 
-        assertTrue("Provider must be available when valid model file exists", provider.isAvailable())
+        assertTrue("Provider must be available when valid model file and runtime exist", provider.isAvailable())
         val result = provider.classifyIntent("wake me up at 7am")
         assertNotNull(result)
         assertEquals(Intents.SET_ALARM, result?.intentName)
