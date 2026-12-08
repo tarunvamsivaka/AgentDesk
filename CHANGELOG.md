@@ -1,3 +1,10 @@
+### 🧭 Super-Agent Layer & Runtime Hardening (Sprints 1–3)
+- *(knowledge)* Load real companion WordPiece `vocab.txt` in `LiteRtEmbeddingGenerator`, inspect `INT32`/`INT64` input tensors, synchronize `Interpreter` calls, and fall back honestly to `HEURISTIC_FALLBACK` when `vocab.txt` is missing
+- *(persistence)* Upgrade `net.zetetic:sqlcipher-android` to `4.6.1` achieving **6/6** 16 KB ELF page-size alignment (`PT_LOAD p_align >= 0x4000`) across `lib/arm64-v8a/*.so`; bump `AgentDeskDatabase` to `v15` (29 entities, `CapturedMessageEntity`/`CapturedMessageDao`, `MIGRATION_14_15`, `15.json`)
+- *(agent)* Cache verified model SHA-256 by `(canonicalPath, lastModified, length)`, synchronize `MediaPipeLlmRuntime`, add 120s idle-unload timer + `onTrimMemory` native eviction, route `SkillSandbox.audit()` through `AuditReceiptSigner`, and add `ChatViewModel` `SecurityException` recovery
+- *(super-agent)* Add opt-in `AgentDeskNotificationListenerService` (`NotificationMessageIngestor` + in-memory `NotificationReplyRegistry` LRU/TTL), `PolicyEngine`-gated `NotificationReplyTool` (`RemoteInput` + HITL `commandHash`), `MessageSearchTool`, `AgentDeskCallScreeningService` (`VISIBILITY_PRIVATE` local caller context), and Settings opt-in toggles
+- *(packaging & docs)* Add `-PenableAbiSplits=true` lean per-ABI APKs (`app-arm64-v8a-release-unsigned.apk` ~55.38 MB, universal `.aab` ~79.32 MB), `docs/MODEL_SETUP.md`, and `scripts/verify_device_install.ps1`; **976** passing JVM unit tests across **123** suites with **0** `INTERNET`/`ACCESS_NETWORK_STATE`/`READ_SMS`/`READ_CALL_LOG`/`CALL_PHONE`/`BIND_ACCESSIBILITY_SERVICE` permissions
+
 ## [2.0.0] - 2026-12-06
 
 ### 🤖 Real On-Device AI & Multimodal Runtimes

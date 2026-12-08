@@ -76,19 +76,19 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 
 | Module | Architectural Layer | Key Responsibilities & Capabilities |
 | :--- | :--- | :--- |
-| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), AppWidget, and dynamic launcher shortcuts. |
+| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, `onTrimMemory` native ML eviction, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), opt-in `AgentDeskNotificationListenerService`, opt-in `AgentDeskCallScreeningService`, guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), AppWidget, and dynamic launcher shortcuts. |
 | **`:feature:chat`** | Feature UI | Conversational UI, active inference tier chip (`Tier 0: Rules`, `Tier 1: Gemini Nano`, `Tier 2: Local SLM`), multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
 | **`:feature:library`** | Feature UI | Document import center, index synchronization status, semantic document viewer, and local knowledge search. |
 | **`:feature:health`** | Feature UI | Real-time device health dashboard (battery thermals, memory pressure, internal storage stats, and battery optimization state). |
 | **`:feature:settings`** | Feature UI | App lock PIN (6–8 digits with monotonic lockout)/Biometric configuration, user-defined custom prompt rules builder with live regex preview, hardware audit receipt viewer, and 64 KB streaming AEAD vault export/import. |
 | **`:feature:onboarding`** | Feature UI | First-run privacy consent wizard, transparent permission onboarding, and zero-egress architecture verification display. |
-| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary, Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models, `DynamicEntityExtractor`, and multi-step `TaskDao` execution DAG. Falls back honestly to Tier 0 deterministic rules when AICore/weights are absent. |
-| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer`), and offline voice (`VoiceAudioTool` via offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`). |
-| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), 384-dimensional dense vector embeddings via **Google LiteRT (`1.0.1`)** for sideloaded `.tflite` models in `filesDir/models/` (with honest `HEURISTIC_FALLBACK` to 128-dim `HashEmbeddingGenerator` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
+| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary (including `TIER_3_INTENTS` HITL confirmation for `REPLY_NOTIFICATION`), Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models with cached SHA-256 & 120s idle eviction, `SkillSandbox` with signed audit chaining, and multi-step `TaskDao` execution DAG. |
+| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), `NotificationReplyTool` (`RemoteInput` + `NotificationReplyRegistry` LRU/TTL), `MessageSearchTool`, offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer` with 2048px downsampling), and offline voice (`VoiceAudioTool` via offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`). |
+| **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), `NotificationMessageIngestor` (zero-ML-load Room ingestion), 384-dim dense embeddings via **Google LiteRT (`1.0.1`)** with real WordPiece `vocab.txt` tokenization (`INT32`/`INT64`, honest `HEURISTIC_FALLBACK` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
 | **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), hardened PBKDF2 app lock with 6–8 digit PIN and monotonic lockout (`AppLockManager`), multi-stage linear PII scrubber (`Redactor`), and 64 KB streaming AEAD vault v2 (`VaultBackupManager`). |
 | **`:core:device`** | Core Foundation | Hardware capability profiling (`DeviceProfiler`), dynamic tier evaluation (`DeviceTier`), and thermal/memory governor (`ResourceGovernor`). |
-| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v14`, 28 entities) encrypted at rest with SQLCipher (`net.zetetic:sqlcipher-android:4.6.0`, fail-closed on Android), migrations (`v1 -> v14`), `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
-| **`:core:settings`** | Core Foundation | Proto/Preferences DataStore, user consent state, custom rule configurations, and theme preferences. |
+| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v15`, 29 entities) encrypted at rest with 16 KB ELF-aligned SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android), continuous migrations (`v1 -> v15`), `CapturedMessageDao`, `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
+| **`:core:settings`** | Core Foundation | Proto/Preferences DataStore (`ConsentRepository`, `SuperAgentPreferencesRepository` opt-in messaging/call toggles), user consent state, custom rule configurations, and theme preferences. |
 | **`:core:common`** | Core Foundation | Cross-cutting data contracts, domain models, risk levels (`RiskLevel`), tool definitions, and common extension functions. |
 
 ---
@@ -99,8 +99,9 @@ No unmeasured physical-device latency numbers are claimed in this document. JVM 
 
 | Metric | Target / Assertion | Verification Status |
 | :--- | :--- | :--- |
-| **Zero-Cloud Egress (`INTERNET` / `ACCESS_NETWORK_STATE`)** | `0` permissions in merged debug & release APKs | **Verified** (`aapt2 dump permissions` & `ZeroCloudEgressVerificationTest`) |
-| **JVM Unit & E2E Test Suite (14 Modules)** | `897` tests across `109` XML suites (`0` failures) | **Verified** (`./gradlew testDebugUnitTest`) |
+| **Zero-Cloud Egress & Privacy Permissions** | `0` `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_SMS`, `READ_CALL_LOG`, `CALL_PHONE`, `BIND_ACCESSIBILITY_SERVICE` | **Verified** (`aapt2 dump permissions` on split `arm64-v8a` release APK) |
+| **16 KB Page-Size & Lean Binary Footprint** | `6/6` `arm64-v8a` `.so` libs `PT_LOAD p_align >= 0x4000`; `~55.38 MB` split APK / `~79.32 MB` AAB | **Verified** (`-PenableAbiSplits=true`, `SQLCipher 4.6.1`, `bundleRelease`) |
+| **JVM Unit & E2E Test Suite (14 Modules)** | `976` tests across `123` XML suites (`0` failures, `0` errors, `0` skipped) | **Verified** (`./gradlew testDebugUnitTest`) |
 | **Deterministic Rule Engine (P99)** | `< 5.0 ms` (`RuleEngineStressTest`) | **Verified (JVM)** |
 | **Redactor Scrub (10k / 50k chars)** | `< 200 ms` / `< 500 ms` (`RedactorStressTest`) | **Verified (JVM)** |
 | **Hybrid RRF Search (5,000 chunks)** | `< 50 ms` (`HybridRetrieverTest`) | **Verified (JVM)** |
@@ -210,6 +211,7 @@ Ensure the printed `Signer #1 certificate SHA-256 digest` matches the fingerprin
 ## Documentation Index
 
 Detailed architectural and verification specifications:
+* [Offline Model & Super-Agent Setup Guide](docs/MODEL_SETUP.md)
 * [Security Policy & Responsible Disclosure](SECURITY.md)
 * [Threat Model & Capability Architecture](docs/THREAT_MODEL.md)
 * [Release Signing & Key Management](docs/RELEASE_SIGNING.md)

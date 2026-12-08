@@ -3,7 +3,7 @@
 > **Persistent Execution Memory & Milestone Tracking**  
 > Managed under the `loop-engineering` autonomous agent control standard.
 > Baseline: static security audit of `app-release-unsigned.apk` (v0.1.0-mvp).
-> Current Release Alignment: `v2.0.0` (`versionCode = 15`, `AgentDeskDatabase` v14).
+> Current Release Alignment: `v2.0.0` (`versionCode = 15`, `AgentDeskDatabase` v15, 29 entities).
 
 ---
 
@@ -262,6 +262,23 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
 - **R3 (R8 Release Verification & Truthful Docs)**:
   - R8 release APK (`app-release-unsigned.apk`: `197,709,991` bytes, SHA-256 `596D227906C8A48EDF6FC5276AE6865ADCF7F44DBE7BE4155B7D0D8635F2E168`) and AAB (`app-release.aab`: `83,142,616` bytes, SHA-256 `D1986E8015AC97D245B82594DDF079749A57301B3F23BAE6DD905644BB437A08`) built with **0** `INTERNET` / `ACCESS_NETWORK_STATE` permissions, **0** `DebugProbesKt.bin` entries, and `libsqlcipher.so` + `libtensorflowlite_jni.so` + `libllm_inference_engine_jni.so` + `libmlkit_google_ocr_pipeline.so` across all 4 ABIs.
   - **Pending User/Device Actions**: Air-gapped PKCS#12 release keystore generation & signing (`scripts/generate_release_keystore.bat`) and physical-device hardware benchmarks (`docs/DEVICE_BENCHMARK_PROTOCOL.md`).
+
+---
+
+## 13. Super-Agent & Core Runtime Hardening (Sprints 1–3) — COMPLETED (2026-12-08)
+
+- **Branch**: `main` (`v2.0.0`, `versionCode = 15`, `AgentDeskDatabase` v15 with 29 entities, `SQLCipher 4.6.1`)
+- **Sprint 1 (`59497796` — Core Runtime Hardening & 16 KB Alignment)**:
+  - Fixed `LiteRtEmbeddingGenerator` with real WordPiece `vocab.txt` lookup, `INT32`/`INT64` tensor support, synchronized `Interpreter`, and honest `HEURISTIC_FALLBACK` when `vocab.txt` is absent.
+  - Upgraded `sqlcipher-android` to `4.6.1`: verified **6/6** `lib/arm64-v8a/*.so` libraries pass `PT_LOAD p_align >= 0x4000` (`16KB_OK=True`).
+  - Added `(canonicalPath, lastModified, length)` SHA-256 caching + 120s idle eviction in `OnnxLocalSlmProvider`, `onTrimMemory()` native eviction in `AgentDeskApplication`, signed `SkillSandbox` audit chaining, `ChatViewModel` `SecurityException` recovery, 2048px bitmap downsampling in `MlKitDocumentScanProcessor`, `Mutex`-guarded `TextToSpeech` + `close()` in `AndroidVoiceAudioEngine`, and optional `-PenableAbiSplits=true` (`app-arm64-v8a-release-unsigned.apk` ~55.38 MB; universal `app-release.aab` ~79.32 MB).
+- **Sprint 2 (`10c26efe` — Offline Cross-App Super-Agent Layer)**:
+  - Added Room `v15` (`CapturedMessageEntity`, `CapturedMessageDao`, `MIGRATION_14_15`, `15.json`), `RetentionCleanupWorker` expiration, and `clearAllUserData()` coverage.
+  - Implemented opt-in `AgentDeskNotificationListenerService`, zero-ML `NotificationMessageIngestor` (`Redactor` + `DataProvenance.UNTRUSTED_EXTERNAL`), ephemeral `NotificationReplyRegistry` (LRU 50, 30-min TTL), `PolicyEngine`-gated `NotificationReplyTool` (`RemoteInput`), `MessageSearchTool`, `AgentDeskCallScreeningService` (`VISIBILITY_PRIVATE` local context), and `SuperAgentPreferencesRepository` + Settings UI.
+  - Verified **976** passing JVM unit tests across **123** XML suites (`0` failures) and **0** `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_SMS`, `READ_CALL_LOG`, `CALL_PHONE`, or `BIND_ACCESSIBILITY_SERVICE` permissions via `aapt2 dump permissions`.
+- **Sprint 3 (Physical-Device Readiness & Docs Sync)**:
+  - Authored `docs/MODEL_SETUP.md` and `scripts/verify_device_install.ps1`, built `app-arm64-v8a-debug.apk`, and synced `README.md`, `CHANGELOG.md`, and `docs/PROGRESS_LEDGER.md`.
+
 
 
 
