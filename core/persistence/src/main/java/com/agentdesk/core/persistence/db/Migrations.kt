@@ -159,6 +159,31 @@ object Migrations {
         override fun migrate(db: SupportSQLiteDatabase) = ensureCustomRulesAndCommandHash(db)
     }
 
+    val MIGRATION_14_15 = object : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `captured_messages` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `package_name` TEXT NOT NULL,
+                    `app_label` TEXT NOT NULL,
+                    `thread_key` TEXT NOT NULL,
+                    `sender_name` TEXT NOT NULL,
+                    `redacted_text` TEXT NOT NULL,
+                    `timestamp_millis` INTEGER NOT NULL,
+                    `provenance` TEXT NOT NULL,
+                    `is_indexed` INTEGER NOT NULL,
+                    `retention_expires_at` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_captured_messages_thread_key` ON `captured_messages` (`thread_key`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_captured_messages_package_name` ON `captured_messages` (`package_name`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_captured_messages_timestamp_millis` ON `captured_messages` (`timestamp_millis`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_captured_messages_retention_expires_at` ON `captured_messages` (`retention_expires_at`)")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -176,6 +201,7 @@ object Migrations {
         MIGRATION_7_8,
         MIGRATION_8_9,
         MIGRATION_9_10,
-        MIGRATION_7_10
+        MIGRATION_7_10,
+        MIGRATION_14_15
     )
 }

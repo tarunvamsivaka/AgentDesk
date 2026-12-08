@@ -12,6 +12,7 @@ import com.agentdesk.core.persistence.dao.CustomRuleDao
 import com.agentdesk.core.persistence.entity.CustomRuleEntity
 import com.agentdesk.core.persistence.worker.RetentionCleanupWorker
 import com.agentdesk.knowledge.vector.EmbeddingGenerator
+import com.agentdesk.tools.notification.NotificationReplyRegistry
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,9 @@ class AgentDeskApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var embeddingGenerator: EmbeddingGenerator
 
+    @Inject
+    lateinit var notificationReplyRegistry: NotificationReplyRegistry
+
     private val trimScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -80,6 +84,13 @@ class AgentDeskApplication : Application(), Configuration.Provider {
             }
             if (::embeddingGenerator.isInitialized) {
                 (embeddingGenerator as? AutoCloseable)?.close()
+            }
+            if (::notificationReplyRegistry.isInitialized &&
+                (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+            ) {
+                notificationReplyRegistry.clear()
             }
         }
     }

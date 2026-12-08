@@ -6,6 +6,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.room.withTransaction
 import androidx.work.*
 import com.agentdesk.core.persistence.dao.AuditDao
+import com.agentdesk.core.persistence.dao.CapturedMessageDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
 import com.agentdesk.core.persistence.dao.FtsSearchDao
@@ -39,7 +40,8 @@ class RetentionCleanupWorker @AssistedInject constructor(
     private val confirmationDao: ConfirmationDao,
     private val conversationDao: ConversationDao,
     private val knowledgeDao: KnowledgeDao,
-    private val ftsSearchDao: FtsSearchDao
+    private val ftsSearchDao: FtsSearchDao,
+    private val capturedMessageDao: CapturedMessageDao? = null
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -56,6 +58,7 @@ class RetentionCleanupWorker @AssistedInject constructor(
                 conversationDao.deleteArchivedOlderThan(thirtyDaysAgoMs)
                 knowledgeDao.deleteSharedItemsOlderThan(sevenDaysAgoMs)
                 knowledgeDao.deleteExpiredEntities(nowMs = now, cutoffMs = sevenDaysAgoMs)
+                capturedMessageDao?.deleteExpired(now)
             }
             val chunkCount = ftsSearchDao.countChunks()
             Log.i(TAG, "Retention cleanup done. FTS chunks: $chunkCount")

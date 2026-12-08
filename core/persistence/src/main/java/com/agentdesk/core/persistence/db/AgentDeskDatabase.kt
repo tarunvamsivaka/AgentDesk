@@ -38,8 +38,9 @@ import com.agentdesk.core.persistence.entity.*
         NoteEntity::class,
         UserHabitEntity::class,
         CustomRuleEntity::class,
+        CapturedMessageEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true
 )
 @TypeConverters(AppConverters::class)
@@ -58,6 +59,7 @@ abstract class AgentDeskDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun userHabitDao(): UserHabitDao
     abstract fun customRuleDao(): CustomRuleDao
+    abstract fun capturedMessageDao(): CapturedMessageDao
 
     /**
      * Atomically clears all local user data across all tables in a single transaction.
@@ -80,6 +82,7 @@ abstract class AgentDeskDatabase : RoomDatabase() {
             policyDecisionDao().deleteAll()
             taskDao().deleteAll()
             customRuleDao().deleteAll()
+            capturedMessageDao().deleteAll()
         }
     }
 }

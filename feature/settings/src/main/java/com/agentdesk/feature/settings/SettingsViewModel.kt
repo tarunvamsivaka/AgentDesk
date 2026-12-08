@@ -9,6 +9,7 @@ import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.dao.AuditDao
+import com.agentdesk.core.persistence.dao.CapturedMessageDao
 import com.agentdesk.core.persistence.dao.ConsentDao
 import com.agentdesk.core.persistence.dao.CustomRuleDao
 import com.agentdesk.core.persistence.dao.KnowledgeDao
@@ -19,13 +20,17 @@ import com.agentdesk.core.persistence.entity.CustomRuleEntity
 import com.agentdesk.core.persistence.entity.NoteEntity
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.core.security.VaultBackupManager
+import com.agentdesk.core.settings.repository.SuperAgentPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -90,7 +95,9 @@ class SettingsViewModel @Inject constructor(
     private val vaultBackupManager: VaultBackupManager?,
     private val ruleEngine: RuleEngine,
     private val userDataCleaner: UserDataCleaner? = null,
-    private val customRuleDao: CustomRuleDao? = null
+    private val customRuleDao: CustomRuleDao? = null,
+    private val superAgentPreferencesRepository: SuperAgentPreferencesRepository? = null,
+    private val capturedMessageDao: CapturedMessageDao? = null
 ) : ViewModel() {
 
     @Suppress("UNUSED_PARAMETER")
@@ -119,6 +126,18 @@ class SettingsViewModel @Inject constructor(
 
     private val _testRuleResult = MutableStateFlow<RuleTestResult?>(null)
     val testRuleResult: StateFlow<RuleTestResult?> = _testRuleResult.asStateFlow()
+
+    val notificationCaptureEnabled: StateFlow<Boolean> =
+        (superAgentPreferencesRepository?.notificationCaptureEnabled ?: flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val enabledMessagingPackages: StateFlow<Set<String>> =
+        (superAgentPreferencesRepository?.enabledMessagingPackages ?: flowOf(emptySet()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val callScreeningEnabled: StateFlow<Boolean> =
+        (superAgentPreferencesRepository?.callScreeningEnabled ?: flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     init {
         if (customRuleDao != null) {
@@ -185,6 +204,33 @@ class SettingsViewModel @Inject constructor(
                 ruleEngine.clearCustomRules()
                 _customRules.value = emptyList()
             }
+        }
+    }
+
+    fun setNotificationCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            superAgentPreferencesRepository?.setNotificationCaptureEnabled(enabled)
+        }
+    }
+
+    fun setMessagingPackageEnabled(packageName: String, enabled: Boolean) {
+        viewModelScope.launch {
+            superAgentPreferencesRepository?.setMessagingPackageEnabled(packageName, enabled)
+        }
+    }
+
+    fun setCallScreeningEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            superAgentPreferencesRepository?.setCallScreeningEnabled(enabled)
+        }
+    }
+
+    fun purgeCapturedMessages() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                capturedMessageDao?.deleteAll()
+            }
+            _vaultStatusMessage.value = "Captured notification messages purged."
         }
     }
 

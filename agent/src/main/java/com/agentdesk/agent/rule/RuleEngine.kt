@@ -144,6 +144,20 @@ class RuleEngine @Inject constructor() {
             // Communication drafting: EMAIL_DRAFT and body-bearing SMS_DRAFT must precede contact-only
             // SMS_DRAFT and NOTE_CREATE so "saying/that/:" isn't consumed as part of the recipient/note.
             Rule(
+                intentName = Intents.REPLY_NOTIFICATION,
+                pattern = Regex("""(?:reply\s+to|respond\s+to)\s+([^:\n\r]+?)\s+(?:saying|with|that|:)\s+(.+)""", RegexOption.IGNORE_CASE),
+                extractor = { m ->
+                    val target = m.groupValues[1].trim()
+                    val body = m.groupValues[2].trim()
+                    mapOf("senderName" to target, "threadKey" to target, "replyBody" to body)
+                }
+            ),
+            Rule(
+                intentName = Intents.MESSAGE_SEARCH,
+                pattern = Regex("""(?:what\s+did|messages?\s+from|check\s+messages?\s+from)\s+([^?\n\r]+?)(?:\s+say(?:\s+on\s+\w+)?)?\??$""", RegexOption.IGNORE_CASE),
+                extractor = { m -> mapOf("query" to m.groupValues[1].trim()) }
+            ),
+            Rule(
                 intentName = Intents.EMAIL_DRAFT,
                 pattern = Regex("""(?:email|mail|send\s+email\s+to)\s+([^:\n\r]+?)\s+(?:saying|about|with\s+subject|that|:)\s+(.+)"""),
                 extractor = { m -> mapOf("recipient" to m.groupValues[1].trim(), "body" to m.groupValues[2].trim()) }

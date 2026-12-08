@@ -1,8 +1,12 @@
 package com.agentdesk.feature.settings
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import com.agentdesk.core.settings.repository.SuperAgentPreferencesRepository
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -73,6 +77,9 @@ fun SettingsScreen(
     val vaultStatusMessage by viewModel.vaultStatusMessage.collectAsState()
     val testRulePhrase by viewModel.testRulePhrase.collectAsState()
     val testRuleResult by viewModel.testRuleResult.collectAsState()
+    val notificationCaptureEnabled by viewModel.notificationCaptureEnabled.collectAsState()
+    val enabledMessagingPackages by viewModel.enabledMessagingPackages.collectAsState()
+    val callScreeningEnabled by viewModel.callScreeningEnabled.collectAsState()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -446,6 +453,41 @@ fun SettingsScreen(
                     .heightIn(max = 450.dp)
             )
         }
+
+        SuperAgentOptInCard(
+            notificationCaptureEnabled = notificationCaptureEnabled,
+            enabledMessagingPackages = enabledMessagingPackages,
+            callScreeningEnabled = callScreeningEnabled,
+            onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
+            onToggleMessagingPackage = viewModel::setMessagingPackageEnabled,
+            onToggleCallScreening = viewModel::setCallScreeningEnabled,
+            onPurgeCapturedMessages = viewModel::purgeCapturedMessages,
+            onOpenNotificationAccessSettings = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            },
+            onOpenCallScreeningSettings = {
+                runCatching {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val roleManager = context.getSystemService(RoleManager::class.java)
+                        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                            roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                        } else {
+                            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                        }
+                    } else {
+                        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }
+            }
+        )
 
         // In-App Help & Trust Guide — expandable trust architecture overview
         Card(
@@ -1047,6 +1089,134 @@ fun RuleTestPreviewCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuperAgentOptInCard(
+    notificationCaptureEnabled: Boolean,
+    enabledMessagingPackages: Set<String>,
+    callScreeningEnabled: Boolean,
+    onToggleNotificationCapture: (Boolean) -> Unit,
+    onToggleMessagingPackage: (String, Boolean) -> Unit,
+    onToggleCallScreening: (Boolean) -> Unit,
+    onPurgeCapturedMessages: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onOpenCallScreeningSettings: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Cross-App Message & Call Context (Opt-In)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "All capture is local-only, scrubbed by Redactor, and disabled by default.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Capture opt-in messaging notifications",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = notificationCaptureEnabled,
+                    onCheckedChange = onToggleNotificationCapture,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Toggle opt-in messaging notification capture"
+                    }
+                )
+            }
+
+            if (notificationCaptureEnabled) {
+                SuperAgentPreferencesRepository.SUPPORTED_MESSAGING_PACKAGES.forEach { appOption ->
+                    val checked = appOption.packageName in enabledMessagingPackages
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                onToggleMessagingPackage(appOption.packageName, isChecked)
+                            },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        )
+                        Text(
+                            text = appOption.displayName,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Offline caller context (Call Screening)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = callScreeningEnabled,
+                    onCheckedChange = onToggleCallScreening,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Toggle offline caller context"
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenNotificationAccessSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Notification Access", style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = onOpenCallScreeningSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Call Screening Role", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            OutlinedButton(
+                onClick = onPurgeCapturedMessages,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Purge Captured Messages")
             }
         }
     }

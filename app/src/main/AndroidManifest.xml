@@ -133,6 +133,28 @@
             </intent-filter>
         </service>
 
+        <!-- Opt-in Notification Listener Service (on-device messaging ingestion) -->
+        <service
+            android:name=".service.AgentDeskNotificationListenerService"
+            android:label="AgentDesk Message Context"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Opt-in Call Screening Service (zero-egress local caller context) -->
+        <service
+            android:name=".service.AgentDeskCallScreeningService"
+            android:label="AgentDesk Caller Context"
+            android:permission="android.permission.BIND_SCREENING_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Home Screen AppWidget Provider -->
         <receiver
             android:name=".widget.AgentDeskAppWidgetProvider"

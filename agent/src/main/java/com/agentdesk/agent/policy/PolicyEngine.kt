@@ -100,10 +100,16 @@ class PolicyEngine @Inject constructor(
     }
 
     private fun confirmationPromptFor(intent: String, command: Command): String = when (intent) {
-        Intents.SMS_DRAFT       -> "Open SMS draft to ${command.entities["contact"].orEmpty()}?"
-        Intents.DIAL_NUMBER     -> "Open dialer for ${command.entities["contact"].orEmpty()}?"
-        Intents.EMAIL_DRAFT     -> "Open email draft to ${command.entities["recipient"].orEmpty().ifEmpty { command.entities["contact"].orEmpty() }}?"
-        Intents.CALENDAR_CREATE -> "Add calendar event '${command.entities["title"].orEmpty()}'?"
+        Intents.SMS_DRAFT          -> "Open SMS draft to ${command.entities["contact"].orEmpty()}?"
+        Intents.DIAL_NUMBER        -> "Open dialer for ${command.entities["contact"].orEmpty()}?"
+        Intents.EMAIL_DRAFT        -> "Open email draft to ${command.entities["recipient"].orEmpty().ifEmpty { command.entities["contact"].orEmpty() }}?"
+        Intents.REPLY_NOTIFICATION -> {
+            val recipient = command.entities["senderName"].orEmpty()
+                .ifBlank { command.entities["threadKey"].orEmpty() }
+            val body = command.entities["replyBody"].orEmpty()
+            "Send reply to $recipient: \"$body\"?"
+        }
+        Intents.CALENDAR_CREATE    -> "Add calendar event '${command.entities["title"].orEmpty()}'?"
         Intents.SET_ALARM       -> "Set alarm for ${command.entities["time"].orEmpty()}?"
         Intents.SET_TIMER       -> "Set timer for ${command.entities["length"].orEmpty()}s?"
         else                    -> "Proceed with this action?"
@@ -188,6 +194,7 @@ class PolicyEngine @Inject constructor(
             Intents.SMS_DRAFT,
             Intents.DIAL_NUMBER,
             Intents.EMAIL_DRAFT,
+            Intents.REPLY_NOTIFICATION,
             Intents.CALENDAR_CREATE,
             Intents.SET_ALARM,
             Intents.SET_TIMER
@@ -205,10 +212,12 @@ class PolicyEngine @Inject constructor(
         ): RiskLevel {
             if (intent in FORBIDDEN_INTENTS) return RiskLevel.HIGH
             val baseRisk = when (intent) {
-                Intents.SMS_DRAFT        -> RiskLevel.HIGH
-                Intents.DIAL_NUMBER      -> RiskLevel.HIGH
-                Intents.EMAIL_DRAFT      -> RiskLevel.HIGH
-                Intents.CALENDAR_CREATE  -> RiskLevel.MEDIUM
+                Intents.SMS_DRAFT          -> RiskLevel.HIGH
+                Intents.DIAL_NUMBER        -> RiskLevel.HIGH
+                Intents.EMAIL_DRAFT        -> RiskLevel.HIGH
+                Intents.REPLY_NOTIFICATION -> RiskLevel.HIGH
+                Intents.MESSAGE_SEARCH     -> RiskLevel.LOW
+                Intents.CALENDAR_CREATE    -> RiskLevel.MEDIUM
                 Intents.SET_ALARM        -> if (entities["skip_ui"] == "true" || entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
                 Intents.SET_TIMER        -> if (entities["skip_ui"] == "true" || entities["skipUi"] == "true") RiskLevel.MEDIUM else RiskLevel.LOW
                 Intents.NOTE_CREATE      -> RiskLevel.LOW

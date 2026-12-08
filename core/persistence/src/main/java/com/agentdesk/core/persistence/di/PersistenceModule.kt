@@ -122,4 +122,7 @@ object PersistenceModule {
 
     @Provides
     fun provideCustomRuleDao(db: AgentDeskDatabase): CustomRuleDao = db.customRuleDao()
+
+    @Provides
+    fun provideCapturedMessageDao(db: AgentDeskDatabase): CapturedMessageDao = db.capturedMessageDao()
 }

@@ -6,6 +6,8 @@ import com.agentdesk.tools.impl.AlarmTimerTool
 import com.agentdesk.tools.impl.AppLaunchTool
 import com.agentdesk.tools.impl.CalendarEventTool
 import com.agentdesk.tools.impl.CommunicationTool
+import com.agentdesk.tools.impl.MessageSearchTool
+import com.agentdesk.tools.impl.NotificationReplyTool
 import com.agentdesk.tools.impl.QuickNoteTool
 import com.agentdesk.tools.impl.SystemSettingsTool
 import com.agentdesk.tools.multimodal.AndroidVoiceAudioEngine
@@ -142,6 +144,16 @@ object ToolsModule {
     @StringKey("voice_audio")
     fun provideVoiceAudioTool(engine: VoiceAudioEngine): Tool =
         VoiceAudioTool(engine)
+
+    @Provides
+    @IntoMap
+    @StringKey("reply_notification")
+    fun provideNotificationReplyTool(tool: NotificationReplyTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("search_messages")
+    fun provideMessageSearchTool(tool: MessageSearchTool): Tool = tool
 
     @Provides
     @Singleton

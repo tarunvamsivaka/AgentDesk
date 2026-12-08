@@ -25,7 +25,7 @@ class MigrationUnitTest {
     @Test
     fun testAllMigrationsDefinedInSequence() {
         val migrations = Migrations.ALL_MIGRATIONS
-        assertEquals(17, migrations.size)
+        assertEquals(18, migrations.size)
 
         assertEquals(1, migrations[0].startVersion)
         assertEquals(2, migrations[0].endVersion)
@@ -77,6 +77,9 @@ class MigrationUnitTest {
 
         assertEquals(7, migrations[16].startVersion)
         assertEquals(10, migrations[16].endVersion)
+
+        assertEquals(14, migrations[17].startVersion)
+        assertEquals(15, migrations[17].endVersion)
     }
 
     @Test
@@ -197,6 +200,18 @@ class MigrationUnitTest {
             1,
             db.columns("confirmation_record").count { it == "commandHash" }
         )
+
+        // Running 14->15 must create captured_messages with all required columns
+        Migrations.MIGRATION_14_15.migrate(db)
+        assertTrue("captured_messages table must exist after 14->15", db.hasTable("captured_messages"))
+        listOf(
+            "id", "package_name", "app_label", "thread_key", "sender_name",
+            "redacted_text", "timestamp_millis", "provenance", "is_indexed", "retention_expires_at"
+        ).forEach { col ->
+            assertTrue("captured_messages must have column $col", db.hasColumn("captured_messages", col))
+        }
+        // Idempotent re-run of 14->15 must not fail
+        Migrations.MIGRATION_14_15.migrate(db)
     }
 
     /**

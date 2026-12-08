@@ -41,7 +41,7 @@ sealed class Resolution {
  *   friendly error pointing the user to Settings -> Permissions.
  */
 @Singleton
-class ContactResolver @Inject constructor(
+open class ContactResolver @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
@@ -56,6 +56,35 @@ class ContactResolver @Inject constructor(
         }
         if (!hasContactsPermission()) return@withContext Resolution.None
         queryContactsByName(trimmed)
+    }
+
+    /**
+     * Reverse-looks up a contact's display name from an incoming phone number
+     * strictly via local `ContactsContract.PhoneLookup` (zero network).
+     */
+    open suspend fun resolveDisplayNameForNumber(phoneNumber: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = phoneNumber.trim()
+        if (trimmed.isEmpty() || !hasContactsPermission()) return@withContext null
+        try {
+            val uri = android.net.Uri.withAppendedPath(
+                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                android.net.Uri.encode(trimmed)
+            )
+            context.contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(ContactsContract.PhoneLookup.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun queryContactsByName(name: String): Resolution {

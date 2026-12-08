@@ -9,5 +9,6 @@ enum class KnowledgeSourceType {
     PDF_FILE,
     SHARED_TEXT,
     SHARED_FILE,
-    NOTE
+    NOTE,
+    NOTIFICATION_MESSAGE
 }

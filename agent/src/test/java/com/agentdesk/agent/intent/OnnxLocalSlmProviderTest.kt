@@ -375,7 +375,11 @@ class OnnxLocalSlmProviderTest {
         assertTrue(provider.isAvailable())
         assertFalse(fakeRuntime.closed)
 
-        kotlinx.coroutines.delay(250L)
+        var waited = 0
+        while (!fakeRuntime.closed && waited < 20) {
+            kotlinx.coroutines.delay(100L)
+            waited++
+        }
         assertTrue(fakeRuntime.closed)
     }
 }

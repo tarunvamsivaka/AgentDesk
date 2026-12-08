@@ -350,6 +350,7 @@ class ClearAllUserDataTest {
         val fakeConversationDao = FakeConversationDao()
         val fakeUserHabitDao = FakeUserHabitDao()
         val fakeCustomRuleDao = FakeCustomRuleDao()
+        val fakeCapturedMessageDao = FakeCapturedMessageDao()
 
         override fun consentDao(): ConsentDao = fakeConsentDao
         override fun permissionDao(): PermissionDao = fakePermissionDao
@@ -365,6 +366,7 @@ class ClearAllUserDataTest {
         override fun conversationDao(): ConversationDao = fakeConversationDao
         override fun userHabitDao(): UserHabitDao = fakeUserHabitDao
         override fun customRuleDao(): CustomRuleDao = fakeCustomRuleDao
+        override fun capturedMessageDao(): CapturedMessageDao = fakeCapturedMessageDao
 
         private val directExecutor = Executor { it.run() }
         override val transactionExecutor: Executor = directExecutor
@@ -726,6 +728,28 @@ class ClearAllUserDataTest {
             tasks.clear()
             steps.clear()
         }
+    }
+
+    class FakeCapturedMessageDao : CapturedMessageDao {
+        val items = mutableListOf<CapturedMessageEntity>()
+        override suspend fun insert(message: CapturedMessageEntity): Long {
+            items.add(message)
+            return items.size.toLong()
+        }
+        override fun observeRecent(limit: Int): Flow<List<CapturedMessageEntity>> = kotlinx.coroutines.flow.emptyFlow()
+        override suspend fun findRecentBySenderOrThread(query: String, limit: Int): List<CapturedMessageEntity> = emptyList()
+        override suspend fun existsDuplicate(
+            packageName: String,
+            threadKey: String,
+            senderName: String,
+            redactedText: String,
+            sinceMillis: Long
+        ): Boolean = false
+        override suspend fun getUnindexed(limit: Int): List<CapturedMessageEntity> = emptyList()
+        override suspend fun markIndexed(ids: List<Long>) {}
+        override suspend fun deleteExpired(nowMs: Long): Int = 0
+        override suspend fun count(): Int = items.size
+        override suspend fun deleteAll() { items.clear() }
     }
 
     class FakeCustomRuleDao : CustomRuleDao {
