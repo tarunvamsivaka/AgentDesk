@@ -3,7 +3,7 @@
 > **Persistent Execution Memory & Milestone Tracking**  
 > Managed under the `loop-engineering` autonomous agent control standard.
 > Baseline: static security audit of `app-release-unsigned.apk` (v0.1.0-mvp).
-> Current Release Alignment: `v2.0.0` (`versionCode = 15`, `AgentDeskDatabase` v15, 29 entities).
+> Current Release Alignment: `v3.0.0-rc1` (`versionCode = 16`, `AgentDeskDatabase` v15, 29 entities).
 
 ---
 
@@ -17,6 +17,7 @@
 | **Phase 3** | **Public Launch (v1.0)** | Play Store Data Safety, external security audit, reproducible builds, compliance | Months 6–9 | **COMPLETED & VERIFIED** |
 | **Phase 4** | **Intelligence & Ecosystem** | Hybrid vector+lexical RRF retrieval, multimodal, sandboxed plugin/skill architecture | Months 9–15 | **COMPLETED & VERIFIED** |
 | **Phase 5** | **Scale & Sustain** | Optional E2E encrypted sync, multi-device form factors, open-core sustainability | Months 15+ | **COMPLETED & VERIFIED** |
+| **v3.0 RC1** | **Action-First Pivot** | Prune bloat, 4-tier RAM engine, `AccessibilityService` actuator, `TYPE_ACCESSIBILITY_OVERLAY` pill, R8 hardening | v3.0.0-rc1 | **COMPLETED & VERIFIED** |
 
 ---
 

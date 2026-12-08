@@ -1,3 +1,12 @@
+## [3.0.0-rc1] - 2026-12-08
+
+### ⚡ Action-First Mobile Agent & 4-Tier RAM Engine
+- *(prune)* Remove premature skill/plugin subsystem (`SkillSandbox`, `SkillRegistry`, `Ed25519Verifier`, `SkillManifest`, `MeetingSummarizerSkill`) and speculative background habit worker (`AmbientHabitWorker`, `HabitPredictionEngine`, `UsageStatsProvider`); move `EvaluationHarness` to `agent/src/test`
+- *(ram-engine)* Add 4-tier `RamCapabilityTier` / `RamCapabilityProfile` (`TIER_4GB_LITE`, `TIER_6GB_MODEST`, `TIER_8GB_EXPANDED`, `TIER_12GB_PLUS_SUPER`) wired through `DeviceProfiler`, `ResourceGovernor` (sequential SLM eviction before LiteRT on `< 10 GB`), `OnnxLocalSlmProvider` (dynamic `idleUnloadMs`), and `HealthScreen`
+- *(action-core)* Add `AgentAction`, `AgentStepState`, `AgentTaskTrace`, `ActionTraceBus`, `ActionIntentDetector`, strict `ActionPlanParser` (markdown fence stripping, trailing-comma repair, `nodeId` validation), and `FastPathMessageRouter` (`RemoteInput` -> deep-link -> `REQUIRES_UI_AUTOMATION`)
+- *(ui-actuator)* Add opt-in `AgentDeskAccessibilityService`, `AccessibilityTreeSerializer` (skips `isPassword == true`, `Redactor` scrub, 60-node cap), `ActionOverlayController` (`TYPE_ACCESSIBILITY_OVERLAY` pill with **STOP** / **Approve** / **Reject**, `0` `SYSTEM_ALERT_WINDOW`), and `ActionLoopOrchestrator` (1-shot self-correction, screen-diff stuck guard, sensitive system package block)
+- *(release)* Bump `versionCode = 16`, `versionName = "3.0.0-rc1"`, harden R8 rules, and sync `MODEL_SETUP.md` + `verify_device_install.ps1`; `0` `INTERNET`, `0` `ACCESS_NETWORK_STATE`, `0` `READ_SMS`, `0` `READ_CALL_LOG`, `0` `CALL_PHONE`, `0` `SYSTEM_ALERT_WINDOW`
+
 ### 🧭 Super-Agent Layer & Runtime Hardening (Sprints 1–3)
 - *(knowledge)* Load real companion WordPiece `vocab.txt` in `LiteRtEmbeddingGenerator`, inspect `INT32`/`INT64` input tensors, synchronize `Interpreter` calls, and fall back honestly to `HEURISTIC_FALLBACK` when `vocab.txt` is missing
 - *(persistence)* Upgrade `net.zetetic:sqlcipher-android` to `4.6.1` achieving **6/6** 16 KB ELF page-size alignment (`PT_LOAD p_align >= 0x4000`) across `lib/arm64-v8a/*.so`; bump `AgentDeskDatabase` to `v15` (29 entities, `CapturedMessageEntity`/`CapturedMessageDao`, `MIGRATION_14_15`, `15.json`)

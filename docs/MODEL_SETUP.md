@@ -51,18 +51,20 @@ adb shell "rm -f /data/local/tmp/bge-small-en-v1.5-int8.tflite /data/local/tmp/v
   2. **License check:** Either a companion `<model>.license` / `LICENSE` containing recognized open/permissive terms (`apache`, `mit`, `bsd`, `llama`, `gemma`, `openrail`, `permissive`, etc.) or explicit user license acceptance in the UI.
   3. **SHA-256 integrity check:** Companion `<model>.sha256` file or user-supplied 64-char hex digest. Verified results are cached in memory by `(canonicalPath, lastModified, length)` so multi-GB models are not re-hashed on every prompt.
 
-### Phone RAM Tier Guidance (`DeviceProfiler` & `ResourceGovernor`)
-`ResourceGovernor.canRunLlm()` enforces `MIN_RAM_FOR_LLM_MB = 1024 MB` available RAM, `THERMAL_STATUS < SEVERE (3)`, and `battery >= 20%` (unless charging):
+### v3.0 4-Tier RAM Model & Capability Matrix (`RamCapabilityTier`)
+`DeviceProfiler` and `ResourceGovernor` classify devices into 4 physical RAM tiers, dynamically tuning model budgets, context windows, UI step limits, SLM idle-unload TTL, and concurrent embedding eviction:
 
-| Phone Total RAM | `DeviceTier` | Recommended Local SLM | Notes |
-| :--- | :--- | :--- | :--- |
-| **4 GB** | `BALANCED` | Tier 0 Rules + Tier 1 AICore (if Pixel/supported) or **Gemma 1B INT4** (`.task`) | Close background apps; expect idle eviction under memory pressure. |
-| **6 GB** | `FULL` | **Gemma 1B / 2B INT4** (`.task` / `.bin`) | Smooth local intent classification and streaming. |
-| **8+ GB** | `FULL` | **Gemma 2B+ INT4** (`.task` / `.bin`) | Best headroom for concurrent LiteRT embeddings + SLM. |
+| Physical RAM | `RamCapabilityTier` | Recommended Model | Max Context | Max Steps | Idle Unload | UI Automation | Concurrent Embedding | Offline OCR |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **<= 4.5 GB** (`4 GB`) | `TIER_4GB_LITE` | `0.5B INT4` (`<= 450 MB`) | 1,024 | 2 | 30s (`30_000 ms`) | Fast-Path only (`false`) | `false` (evicts SLM) | `false` |
+| **4.5–6.5 GB** (`6 GB`) | `TIER_6GB_MODEST` | `1B–1.5B INT4` (`<= 1.1 GB`) | 2,048 | 4 | 60s (`60_000 ms`) | Single-app UI (max 4 steps) | `false` (evicts SLM) | `true` |
+| **6.5–10 GB** (`8 GB`) | `TIER_8GB_EXPANDED` | `2B–3B INT4` (`<= 2.2 GB`) or AICore | 4,096 | 8 | 120s (`120_000 ms`) | Cross-app UI + LiteRT RAG (max 8 steps) | `false` (evicts SLM) | `true` |
+| **>= 10 GB** (`12/16/24 GB`) | `TIER_12GB_PLUS_SUPER` | `3B–8B INT4` | 8,192+ | 15 | 180s (`180_000 ms`) | Cross-app UI (max 15 steps) | `true` (SLM + LiteRT) | `true` |
 
 ### Automatic Memory Eviction
-- **Idle TTL:** `OnnxLocalSlmProvider` automatically unloads the native `LlmInference` runtime after **120 seconds (`120,000 ms`)** of inactivity.
-- **OS Memory Pressure:** `AgentDeskApplication.onTrimMemory()` immediately releases `OnnxLocalSlmProvider`, closes `LiteRtEmbeddingGenerator`, and clears the ephemeral `NotificationReplyRegistry` on `TRIM_MEMORY_UI_HIDDEN`, `TRIM_MEMORY_BACKGROUND`, `TRIM_MEMORY_RUNNING_LOW`, and `TRIM_MEMORY_RUNNING_CRITICAL`.
+- **Dynamic Idle TTL:** `OnnxLocalSlmProvider` reads `RamCapabilityProfile.idleUnloadMs` (30s / 60s / 120s / 180s) and automatically unloads `LlmInference` after inactivity.
+- **Sequential Embedding Eviction:** On `< 10 GB` devices (`allowConcurrentEmbedding = false`), `ResourceGovernor.prepareForEmbedding()` evicts any loaded SLM before LiteRT indexing starts.
+- **OS Memory Pressure:** `AgentDeskApplication.onTrimMemory()` immediately releases `OnnxLocalSlmProvider`, closes `LiteRtEmbeddingGenerator`, and clears the ephemeral `NotificationReplyRegistry`.
 
 ---
 
@@ -91,3 +93,21 @@ All cross-app messaging and call-context features are **disabled by default** an
    - Incoming calls are never blocked (`respondToCall` returns immediately); if local contacts + captured messages/notes match, AgentDesk posts a `VISIBILITY_PRIVATE` notification opening `AssistantOverlayActivity` (still protected by `AppLockManager` and `FLAG_SECURE`).
 4. **1-Tap Purge:**
    - Tap **Purge Captured Messages** in Settings (or **Delete all local data**) at any time to wipe `captured_messages` from SQLCipher Room storage.
+
+---
+
+## 4. Cross-App UI Automation (Accessibility Service — v3.0)
+
+On devices with **6 GB+ RAM** (`TIER_6GB_MODEST` and above), AgentDesk v3.0 can execute multi-step cross-app tasks via an opt-in `AgentDeskAccessibilityService` (disabled by default):
+
+1. **Enable Accessibility Service:**
+   - Open **Settings → Cross-App Message & Call Context (Opt-In) → Cross-App UI Automation (Accessibility)**.
+   - Verify your device shows `Eligible (6 GB+ required)` and tap **Open Accessibility Settings**.
+   - Enable **AgentDesk Action Agent** in Android Accessibility Settings.
+2. **Privacy & Password Protection:**
+   - `AccessibilityTreeSerializer` **strictly skips all `isPassword == true` nodes**, prunes invisible/decorative containers, caps snapshots at 60 nodes, and scrubs text through `Redactor`.
+   - Sensitive system screens (`com.android.packageinstaller`, `com.google.android.packageinstaller`, credential/biometric dialogs, and Accessibility/Security Settings sub-screens) are hard-blocked.
+3. **Floating `TYPE_ACCESSIBILITY_OVERLAY` Action Pill:**
+   - Requires **0** `SYSTEM_ALERT_WINDOW` permissions (rendered via `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY`).
+   - **Running:** Displays your active RAM badge (`6GB` / `8GB` / `12GB+`), step counter (`Step 2/4 • ...`), and a high-contrast red **STOP** button to abort immediately.
+   - **Safety Gate (`AWAITING_CONFIRMATION`):** Before any irreversible action (`SendDirectMessage`, `ReplyNotification`, or tapping `Send`, `Pay`, `Purchase`, `Delete`, `Transfer`, `Confirm`), the pill expands over WhatsApp/SMS with **Approve** and **Reject** buttons so nothing is ever sent without your explicit tap.

@@ -1,7 +1,7 @@
 # AgentDesk
 
 [![AgentDesk CI](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-blue.svg)](https://github.com/tarunvamsivaka/AgentDesk/releases)
+[![Release](https://img.shields.io/badge/Release-v3.0.0--rc1-blue.svg)](https://github.com/tarunvamsivaka/AgentDesk/releases)
 [![Security Policy](https://img.shields.io/badge/Security-Policy%20(SECURITY.md)-red.svg)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
@@ -9,8 +9,8 @@
 [![Database Encryption](https://img.shields.io/badge/Database-SQLCipher%20AES--256-blue.svg)](docs/ARCHITECTURE.md)
 [![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-AndroidKeyStore%20HMAC-blueviolet.svg)](docs/ARCHITECTURE.md)
 
-> **Adaptive, privacy-first, on-device AI copilot for Android (v2.0.0 Production Release).**
-> AgentDesk provides an offline-native personal assistant that parses personal files, completes everyday device actions, schedules events, monitors hardware health, and drafts communications — running entirely on-device with mathematical zero cloud egress.
+> **Lean, offline, RAM-adaptive on-device Action Agent for Android (v3.0.0-rc1).**
+> AgentDesk transforms from a chat-centric assistant into a local-first mobile Action Agent that operates apps via opt-in `AccessibilityService` + `TYPE_ACCESSIBILITY_OVERLAY` floating controls, fast-path messaging (`RemoteInput` / deep-link), and 4-tier RAM-adaptive SLM budgets — with mathematical zero cloud egress.
 
 ---
 
