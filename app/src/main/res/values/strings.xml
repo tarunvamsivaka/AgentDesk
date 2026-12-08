@@ -5,6 +5,7 @@
     <string name="app_motto">Your private, local-first copilot</string>
     <string name="tile_name">AgentDesk</string>
     <string name="widget_name">AgentDesk Quick Assistant</string>
+    <string name="accessibility_service_description">Opt-in offline UI automation for AgentDesk v3.0 Action Agent. Reads interactive screen elements (never password fields) only while executing your explicit task.</string>
 
     <!-- General / Navigation -->
     <string name="settings_screen_title">Settings</string>

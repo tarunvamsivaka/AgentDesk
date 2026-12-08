@@ -3,11 +3,14 @@ package com.agentdesk.feature.chat
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.agentdesk.agent.action.ActionLoopOrchestrator
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
+import com.agentdesk.core.common.agent.AgentTaskTrace
 import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.RamCapabilityTier
 import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
@@ -70,18 +73,90 @@ data class PendingConfirmation(
 // ---------------------------------------------------------------------------
 
 @HiltViewModel
-class ChatViewModel @Inject constructor(
+class ChatViewModel private constructor(
     private val commandGateway: CommandGateway,
     private val confirmationDao: ConfirmationDao,
     private val conversationDao: ConversationDao,
     private val auditDao: AuditDao,
     private val redactor: Redactor,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)
+    private val ioDispatcher: CoroutineDispatcher,
+    private val auditReceiptSigner: AuditReceiptSigner,
+    private val actionLoopOrchestrator: ActionLoopOrchestrator?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        commandGateway: CommandGateway,
+        confirmationDao: ConfirmationDao,
+        conversationDao: ConversationDao,
+        auditDao: AuditDao,
+        redactor: Redactor,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+        auditReceiptSigner: AuditReceiptSigner,
+        actionLoopOrchestrator: ActionLoopOrchestrator
+    ) : this(
+        commandGateway = commandGateway,
+        confirmationDao = confirmationDao,
+        conversationDao = conversationDao,
+        auditDao = auditDao,
+        redactor = redactor,
+        ioDispatcher = ioDispatcher,
+        auditReceiptSigner = auditReceiptSigner,
+        actionLoopOrchestrator = actionLoopOrchestrator,
+        marker = Unit
+    )
+
+    constructor(
+        commandGateway: CommandGateway,
+        confirmationDao: ConfirmationDao,
+        conversationDao: ConversationDao,
+        auditDao: AuditDao,
+        redactor: Redactor,
+        ioDispatcher: CoroutineDispatcher,
+        auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null)
+    ) : this(
+        commandGateway = commandGateway,
+        confirmationDao = confirmationDao,
+        conversationDao = conversationDao,
+        auditDao = auditDao,
+        redactor = redactor,
+        ioDispatcher = ioDispatcher,
+        auditReceiptSigner = auditReceiptSigner,
+        actionLoopOrchestrator = null,
+        marker = Unit
+    )
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    val activeActionTrace: StateFlow<AgentTaskTrace?> =
+        actionLoopOrchestrator?.activeTrace ?: MutableStateFlow(null)
+
+    val activeRamTier: RamCapabilityTier?
+        get() = actionLoopOrchestrator?.activeRamTier
+
+    val activeRamMaxSteps: Int
+        get() = actionLoopOrchestrator?.activeRamProfile?.let { minOf(it.maxUiSteps, it.maxStepsPerTask) } ?: 0
+
+    fun stopActionAgent() {
+        actionLoopOrchestrator?.stop()
+    }
+
+    fun approveActionStep() {
+        actionLoopOrchestrator?.approvePendingStep()
+    }
+
+    fun rejectActionStep() {
+        actionLoopOrchestrator?.rejectPendingStep()
+    }
+
+    fun runActionGoal(goal: String) {
+        val orchestrator = actionLoopOrchestrator ?: return
+        viewModelScope.launch {
+            orchestrator.executeGoal(goal)
+        }
+    }
 
     private val threadMutex = Mutex()
     private var currentThreadId: Long = 0L

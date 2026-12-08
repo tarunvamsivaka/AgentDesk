@@ -6,6 +6,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import com.agentdesk.agent.action.ActionPromptBuilder
+import com.agentdesk.core.common.agent.AgentStepState
+import com.agentdesk.core.common.agent.AgentTaskTrace
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -35,6 +39,7 @@ fun ChatScreen(
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val activeTrace by viewModel.activeActionTrace.collectAsState()
     val listState = rememberLazyListState()
 
     // Auto-scroll to newest message
@@ -66,6 +71,20 @@ fun ChatScreen(
                 .align(Alignment.CenterHorizontally)
                 .padding(top = 8.dp, bottom = 4.dp)
         )
+
+        activeTrace?.let { trace ->
+            LiveActionExecutionCard(
+                trace = trace,
+                ramTierLabel = viewModel.activeRamTier?.name ?: "UNKNOWN",
+                maxSteps = viewModel.activeRamMaxSteps,
+                onStop = { viewModel.stopActionAgent() },
+                onApprove = { viewModel.approveActionStep() },
+                onReject = { viewModel.rejectActionStep() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
 
         // Message list
         LazyColumn(
@@ -145,6 +164,104 @@ private fun InferenceTierChip(
         },
         modifier = modifier
     )
+}
+
+@Composable
+private fun LiveActionExecutionCard(
+    trace: AgentTaskTrace,
+    ramTierLabel: String,
+    maxSteps: Int,
+    onStop: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isTerminal = trace.currentState == AgentStepState.COMPLETED ||
+        trace.currentState == AgentStepState.FAILED ||
+        trace.currentState == AgentStepState.STOPPED
+
+    Card(
+        modifier = modifier.semantics {
+            contentDescription = "Live Action Execution Tracker: ${trace.currentState.name}"
+        },
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = ramTierLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Step ${trace.steps.size}/$maxSteps • ${trace.currentState.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isTerminal) {
+                    OutlinedButton(
+                        onClick = onStop,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text("Stop Agent", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            if (trace.steps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    trace.steps.takeLast(4).forEach { step ->
+                        val label = ActionPromptBuilder.formatActionShort(step.action)
+                        Text(
+                            text = "${step.stepIndex}. $label (${step.state.name})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (trace.currentState == AgentStepState.AWAITING_CONFIRMATION) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onApprove,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Approve")
+                    }
+                    OutlinedButton(
+                        onClick = onReject,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Reject")
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

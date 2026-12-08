@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -51,6 +52,7 @@ interface OnDeviceLlmManager {
         get() = ModelExecutionTier.TIER_2_LITERT
     suspend fun warmup(): Boolean = true
     suspend fun classifyIntent(userInput: String, thermalThrottled: Boolean = false): ClassifiedIntent
+    suspend fun generateActionPlan(prompt: String): String? = null
     fun close() {}
 }
 
@@ -138,6 +140,33 @@ class CascadingOnDeviceLlmManager @Inject constructor(
         // Tier 0: Deterministic Rule Fallback
         lastExecutedTier = ModelExecutionTier.TIER_0_REGEX
         return ruleFallback.classifyIntent(normalized)
+    }
+
+    override suspend fun generateActionPlan(prompt: String): String? {
+        if (prompt.isBlank() || !resourceGovernor.canRunLlm()) return null
+        if (mlKitProvider.isAvailable()) {
+            val response = try {
+                mlKitProvider.streamResponse(prompt, emptyList()).toList().joinToString("").trim()
+            } catch (_: Exception) {
+                ""
+            }
+            if (response.isNotEmpty()) {
+                lastExecutedTier = ModelExecutionTier.TIER_1_AICORE
+                return response
+            }
+        }
+        if (onnxProvider.isAvailable()) {
+            val response = try {
+                onnxProvider.streamResponse(prompt, emptyList()).toList().joinToString("").trim()
+            } catch (_: Exception) {
+                ""
+            }
+            if (response.isNotEmpty()) {
+                lastExecutedTier = ModelExecutionTier.TIER_2_LITERT
+                return response
+            }
+        }
+        return null
     }
 
     override fun close() {

@@ -77,7 +77,6 @@
          - READ_CALL_LOG
          - CALL_PHONE
          - SEND_SMS
-         - BIND_ACCESSIBILITY_SERVICE
          - REQUEST_INSTALL_PACKAGES
          - DELETE_PACKAGES
     -->
@@ -153,6 +152,20 @@
             <intent-filter>
                 <action android:name="android.telecom.CallScreeningService" />
             </intent-filter>
+        </service>
+
+        <!-- Opt-in Accessibility Service (v3.0 cross-app UI automation; disabled by default) -->
+        <service
+            android:name=".service.AgentDeskAccessibilityService"
+            android:label="AgentDesk Action Agent"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/agentdesk_accessibility_config" />
         </service>
 
         <!-- Home Screen AppWidget Provider -->

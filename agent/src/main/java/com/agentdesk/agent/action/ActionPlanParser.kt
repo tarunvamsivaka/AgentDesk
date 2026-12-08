@@ -104,12 +104,16 @@ class ActionPlanParser @Inject constructor() {
                 AgentAction.ReplyNotification(threadKey = threadKey, senderName = senderName, text = text)
             }
             "ui_tap" -> {
-                val nodeId = params.nonBlankString("nodeId", "node_id") ?: return null
+                val nodeId = params.nonBlankString("nodeId", "node_id")
+                    ?: params.intField("nodeId", "node_id")?.toString()
+                    ?: return null
                 val label = params.nonBlankString("label") ?: ""
                 AgentAction.UiTap(nodeId = nodeId, label = label)
             }
             "ui_type_text" -> {
-                val nodeId = params.nonBlankString("nodeId", "node_id") ?: return null
+                val nodeId = params.nonBlankString("nodeId", "node_id")
+                    ?: params.intField("nodeId", "node_id")?.toString()
+                    ?: return null
                 val text = params.nonBlankString("text") ?: return null
                 AgentAction.UiTypeText(nodeId = nodeId, text = text)
             }
