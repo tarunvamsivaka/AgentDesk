@@ -8,11 +8,16 @@ import com.agentdesk.core.device.ResourceGovernor
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.ProgressListener
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +29,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,30 +68,34 @@ class MediaPipeLlmRuntime(
     @Volatile
     private var loadedModelPath: String? = null
 
+    private val lock = Any()
+
     override suspend fun loadModel(modelFile: File): Boolean = withContext(Dispatchers.IO) {
         val ctx = context ?: return@withContext false
         if (!modelFile.exists() || !modelFile.canRead()) return@withContext false
-        if (llmInference != null && loadedModelPath == modelFile.absolutePath) {
-            return@withContext true
-        }
-        close()
-        return@withContext try {
-            val options = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(512)
-                .build()
-            llmInference = LlmInference.createFromOptions(ctx, options)
-            loadedModelPath = modelFile.absolutePath
-            true
-        } catch (_: Throwable) {
-            llmInference = null
-            loadedModelPath = null
-            false
+        synchronized(lock) {
+            if (llmInference != null && loadedModelPath == modelFile.absolutePath) {
+                return@synchronized true
+            }
+            closeLocked()
+            return@synchronized try {
+                val options = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelFile.absolutePath)
+                    .setMaxTokens(512)
+                    .build()
+                llmInference = LlmInference.createFromOptions(ctx, options)
+                loadedModelPath = modelFile.absolutePath
+                true
+            } catch (_: Throwable) {
+                llmInference = null
+                loadedModelPath = null
+                false
+            }
         }
     }
 
     override suspend fun generateResponse(prompt: String): String? = withContext(Dispatchers.IO) {
-        val engine = llmInference ?: return@withContext null
+        val engine = synchronized(lock) { llmInference } ?: return@withContext null
         return@withContext try {
             engine.generateResponse(prompt)?.takeIf { it.isNotBlank() }
         } catch (_: Throwable) {
@@ -92,13 +104,15 @@ class MediaPipeLlmRuntime(
     }
 
     override fun streamResponse(prompt: String): Flow<String> = callbackFlow {
-        val engine = llmInference
+        val engine = synchronized(lock) { llmInference }
         if (engine == null) {
             close()
             return@callbackFlow
         }
+        val cancelled = AtomicBoolean(false)
         try {
             val listener = ProgressListener<String> { partialResult, done ->
+                if (cancelled.get()) return@ProgressListener
                 if (!partialResult.isNullOrEmpty()) {
                     trySend(partialResult)
                 }
@@ -110,19 +124,25 @@ class MediaPipeLlmRuntime(
         } catch (t: Throwable) {
             close(t)
         }
-        awaitClose { }
+        awaitClose {
+            cancelled.set(true)
+        }
     }
 
     override fun close() {
-        synchronized(this) {
-            try {
-                llmInference?.close()
-            } catch (_: Throwable) {
-                // Ignore close failures during teardown
-            } finally {
-                llmInference = null
-                loadedModelPath = null
-            }
+        synchronized(lock) {
+            closeLocked()
+        }
+    }
+
+    private fun closeLocked() {
+        try {
+            llmInference?.close()
+        } catch (_: Throwable) {
+            // Ignore close failures during teardown
+        } finally {
+            llmInference = null
+            loadedModelPath = null
         }
     }
 }
@@ -141,7 +161,8 @@ class OnnxLocalSlmProvider(
     private val context: Context?,
     private val resourceGovernor: ResourceGovernor,
     private val customModelsDir: File? = null,
-    private val runtime: LocalLlmRuntime? = if (context != null) MediaPipeLlmRuntime(context) else null
+    private val runtime: LocalLlmRuntime? = if (context != null) MediaPipeLlmRuntime(context) else null,
+    private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS
 ) : OnDeviceInferenceProvider, AutoCloseable {
 
     @Inject
@@ -165,14 +186,32 @@ class OnnxLocalSlmProvider(
 
     override val providerId: String = "onnx_local_slm"
 
+    private data class CachedChecksum(
+        val canonicalPath: String,
+        val lastModified: Long,
+        val length: Long,
+        val expectedSha256: String,
+        val verified: Boolean
+    )
+
+    @Volatile
     private var isLoaded: Boolean = false
+    @Volatile
     private var activeModelFile: File? = null
-    private val userSuppliedChecksums = mutableMapOf<String, String>()
-    private val validatedLicenses = mutableSetOf<String>()
+    private val userSuppliedChecksums = ConcurrentHashMap<String, String>()
+    private val validatedLicenses = ConcurrentHashMap.newKeySet<String>()
+    private val verifiedChecksumCache = ConcurrentHashMap<String, CachedChecksum>()
+    private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val idleLock = Any()
+    @Volatile
+    private var idleUnloadJob: Job? = null
+
+    internal val sha256ComputeCount = AtomicInteger(0)
 
     companion object {
+        const val DEFAULT_IDLE_TIMEOUT_MS = 120_000L
         private const val MAX_MODEL_SIZE_BYTES = 4L * 1024L * 1024L * 1024L // 4GB cap
-        private val SUPPORTED_EXTENSIONS = listOf(".task", ".bin", ".tflite", ".onnx", ".gguf")
+        private val SUPPORTED_EXTENSIONS = listOf(".task", ".bin")
         private val VALID_LICENSE_TERMS = listOf(
             "apache", "mit", "bsd", "llama", "gemma", "openrail",
             "permissive", "copyright", "free software", "creative commons"
@@ -214,6 +253,7 @@ class OnnxLocalSlmProvider(
     }
 
     fun calculateSha256(file: File): String {
+        sha256ComputeCount.incrementAndGet()
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(8192)
@@ -227,6 +267,7 @@ class OnnxLocalSlmProvider(
 
     fun registerUserChecksum(fileName: String, sha256: String) {
         userSuppliedChecksums[fileName] = sha256.trim().lowercase()
+        verifiedChecksumCache.clear()
     }
 
     fun registerUserLicenseApproval(fileName: String) {
@@ -234,7 +275,9 @@ class OnnxLocalSlmProvider(
     }
 
     /**
-     * Verifies SHA-256 integrity using companion file or user supplied hash.
+     * Verifies SHA-256 integrity using companion file or user supplied hash,
+     * caching verified results by `(canonicalPath, lastModified, length)` so multi-GB
+     * model files are not re-hashed on every prompt.
      */
     fun verifyChecksum(modelFile: File, userProvidedSha256: String? = null, strict: Boolean = false): Boolean {
         val shaFile = File(modelFile.parentFile, "${modelFile.name}.sha256")
@@ -252,10 +295,31 @@ class OnnxLocalSlmProvider(
             return !strict
         }
 
+        val canonical = try { modelFile.canonicalPath } catch (_: Exception) { modelFile.absolutePath }
+        val mod = modelFile.lastModified()
+        val len = modelFile.length()
+        val cached = verifiedChecksumCache[canonical]
+        if (cached != null &&
+            cached.lastModified == mod &&
+            cached.length == len &&
+            cached.expectedSha256 == expectedHash
+        ) {
+            return cached.verified
+        }
+
         return try {
             val actualHash = calculateSha256(modelFile)
-            expectedHash.equals(actualHash, ignoreCase = true)
+            val matched = expectedHash.equals(actualHash, ignoreCase = true)
+            verifiedChecksumCache[canonical] = CachedChecksum(
+                canonicalPath = canonical,
+                lastModified = mod,
+                length = len,
+                expectedSha256 = expectedHash,
+                verified = matched
+            )
+            matched
         } catch (_: Exception) {
+            verifiedChecksumCache.remove(canonical)
             false
         }
     }
@@ -435,7 +499,24 @@ class OnnxLocalSlmProvider(
         if (licenseFile.exists() || validatedLicenses.contains(model.name)) {
             if (!validateLicense(model, strict = true)) return false
         }
-        return activeRuntime.loadModel(model)
+        val loaded = activeRuntime.loadModel(model)
+        if (loaded) {
+            isLoaded = true
+            activeModelFile = model
+            resetIdleTimer()
+        }
+        return loaded
+    }
+
+    private fun resetIdleTimer() {
+        if (idleTimeoutMs <= 0L) return
+        synchronized(idleLock) {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = idleScope.launch {
+                delay(idleTimeoutMs)
+                releaseResources()
+            }
+        }
     }
 
     override suspend fun classifyIntent(prompt: String, prefixKey: String): ClassifiedIntent? {
@@ -480,6 +561,7 @@ class OnnxLocalSlmProvider(
             append(prompt.trim())
         }
         val rawOutput = activeRuntime.generateResponse(slmPrompt) ?: return null
+        resetIdleTimer()
         return parseJsonClassification(rawOutput)
     }
 
@@ -541,6 +623,10 @@ class OnnxLocalSlmProvider(
     }
 
     override fun close() {
+        synchronized(idleLock) {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = null
+        }
         runtime?.close()
         isLoaded = false
         activeModelFile = null

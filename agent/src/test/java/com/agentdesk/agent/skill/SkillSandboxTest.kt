@@ -560,4 +560,32 @@ class SkillSandboxTest {
         assertTrue(result.summary.contains("Product Roadmap Sync"))
         assertTrue(result.sandboxResult is SandboxResult.Approved)
     }
+
+    @Test
+    fun testSkillSandbox_auditEventsAreCryptographicallySignedAndChained() = runBlocking {
+        val sandbox = SkillSandbox(
+            manifest = validManifest,
+            grantedPermissions = setOf(SkillPermission.TRIGGER_ALERTS, SkillPermission.ACCESS_HEALTH),
+            policyEngine = policyEngine,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertTrue(sandbox.triggerAlert("Notice", "First alert"))
+        val healthSummary = sandbox.readHealthSummary()
+        assertNotNull(healthSummary)
+        assertFalse(healthSummary!!.contains("[[DEVICE_HEALTH_SUMMARY]]"))
+        assertTrue(healthSummary.contains("Tier:"))
+        assertTrue(healthSummary.contains("RAM:"))
+
+        assertEquals(2, fakeAuditDao.events.size)
+        val first = fakeAuditDao.events[0]
+        val second = fakeAuditDao.events[1]
+        assertEquals(1L, first.sequenceNumber)
+        assertEquals(2L, second.sequenceNumber)
+        assertTrue(first.receiptDigest.isNotBlank())
+        assertTrue(second.receiptDigest.isNotBlank())
+        assertEquals(first.receiptDigest, second.prevDigest)
+    }
 }

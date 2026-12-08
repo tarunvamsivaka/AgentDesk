@@ -1,7 +1,9 @@
 package com.agentdesk.tools.multimodal
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -11,9 +13,12 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -33,26 +38,29 @@ import kotlin.coroutines.resumeWithException
 @Singleton
 class AndroidVoiceAudioEngine @Inject constructor(
     @ApplicationContext private val context: Context
-) : VoiceAudioEngine {
+) : VoiceAudioEngine, AutoCloseable {
 
     private var tts: TextToSpeech? = null
+    private val ttsInitMutex = Mutex()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private suspend fun getOrInitTts(): TextToSpeech? = withContext(Dispatchers.Main) {
-        tts?.let { return@withContext it }
-        suspendCancellableCoroutine<TextToSpeech?> { cont ->
-            var instance: TextToSpeech? = null
-            instance = TextToSpeech(context) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts = instance
-                    if (cont.isActive) cont.resume(instance)
-                } else {
-                    instance?.shutdown()
-                    if (cont.isActive) cont.resume(null)
+    private suspend fun getOrInitTts(): TextToSpeech? = ttsInitMutex.withLock {
+        withContext(Dispatchers.Main) {
+            tts?.let { return@withContext it }
+            suspendCancellableCoroutine<TextToSpeech?> { cont ->
+                var instance: TextToSpeech? = null
+                instance = TextToSpeech(context) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts = instance
+                        if (cont.isActive) cont.resume(instance)
+                    } else {
+                        instance?.shutdown()
+                        if (cont.isActive) cont.resume(null)
+                    }
                 }
-            }
-            cont.invokeOnCancellation {
-                instance?.shutdown()
+                cont.invokeOnCancellation {
+                    instance?.shutdown()
+                }
             }
         }
     }
@@ -96,6 +104,11 @@ class AndroidVoiceAudioEngine @Inject constructor(
     }
 
     override suspend fun transcribe(locale: String, maxSeconds: Int): TranscriptionResult {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return TranscriptionResult(transcript = "", confidence = 0f)
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
         ) {
@@ -166,5 +179,22 @@ class AndroidVoiceAudioEngine @Inject constructor(
             }
             ?.map { VoiceInfo(name = it.name, locale = it.locale.toLanguageTag()) }
             .orEmpty()
+    }
+
+    fun shutdown() {
+        mainHandler.post {
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Throwable) {
+                // Ignore shutdown errors
+            } finally {
+                tts = null
+            }
+        }
+    }
+
+    override fun close() {
+        shutdown()
     }
 }

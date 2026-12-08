@@ -4,6 +4,7 @@ import android.content.Context
 import com.agentdesk.core.device.ResourceGovernor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.File
 
@@ -33,14 +34,16 @@ class AndroidLiteRtInterpreterRunner(
     @Volatile
     private var loadedPath: String? = null
 
+    private val lock = Any()
+
     override val isLoaded: Boolean
         get() = interpreter != null
 
-    override fun loadModel(modelFile: File): Boolean {
-        if (!modelFile.exists() || !modelFile.canRead()) return false
-        if (interpreter != null && loadedPath == modelFile.absolutePath) return true
+    override fun loadModel(modelFile: File): Boolean = synchronized(lock) {
+        if (!modelFile.exists() || !modelFile.canRead()) return@synchronized false
+        if (interpreter != null && loadedPath == modelFile.absolutePath) return@synchronized true
         close()
-        return try {
+        return@synchronized try {
             val options = Interpreter.Options().setNumThreads(numThreads)
             interpreter = Interpreter(modelFile, options)
             loadedPath = modelFile.absolutePath
@@ -52,9 +55,9 @@ class AndroidLiteRtInterpreterRunner(
         }
     }
 
-    override fun runEmbedding(tokenIds: IntArray, attentionMask: IntArray): FloatArray? {
-        val tflite = interpreter ?: return null
-        return try {
+    override fun runEmbedding(tokenIds: IntArray, attentionMask: IntArray): FloatArray? = synchronized(lock) {
+        val tflite = interpreter ?: return@synchronized null
+        return@synchronized try {
             val inputCount = tflite.inputTensorCount
             val inputShape = tflite.getInputTensor(0).shape()
             val seqLen = if (inputShape.size >= 2 && inputShape[1] > 0) inputShape[1] else tokenIds.size
@@ -67,10 +70,13 @@ class AndroidLiteRtInterpreterRunner(
                 paddedMask[i] = if (i < attentionMask.size) attentionMask[i] else 1
             }
 
-            val inputs: Array<Any> = when {
-                inputCount >= 3 -> arrayOf(arrayOf(paddedIds), arrayOf(paddedMask), arrayOf(paddedTypes))
-                inputCount == 2 -> arrayOf(arrayOf(paddedIds), arrayOf(paddedMask))
-                else -> arrayOf(arrayOf(paddedIds))
+            val rawArrays = listOf(paddedIds, paddedMask, paddedTypes)
+            val inputs: Array<Any> = Array(inputCount.coerceAtMost(3)) { idx ->
+                val arr = rawArrays[idx]
+                when (tflite.getInputTensor(idx).dataType()) {
+                    DataType.INT64 -> arrayOf(LongArray(seqLen) { pos -> arr[pos].toLong() })
+                    else -> arrayOf(arr)
+                }
             }
 
             val outShape = tflite.getOutputTensor(0).shape()
@@ -88,7 +94,7 @@ class AndroidLiteRtInterpreterRunner(
                     tflite.runForMultipleInputsOutputs(inputs, mapOf(0 to out))
                     meanPool(out[0], paddedMask, dim)
                 }
-                else -> return null
+                else -> return@synchronized null
             }
             FastVectorMath.normalize(rawEmbedding)
         } catch (_: Throwable) {
@@ -118,7 +124,7 @@ class AndroidLiteRtInterpreterRunner(
     }
 
     override fun close() {
-        synchronized(this) {
+        synchronized(lock) {
             try {
                 interpreter?.close()
             } catch (_: Throwable) {
@@ -153,10 +159,15 @@ class LiteRtEmbeddingGenerator(
         const val ENGINE_LITERT = "LITERT_INTERPRETER"
         const val ENGINE_HEURISTIC_FALLBACK = "HEURISTIC_FALLBACK"
         private const val MAX_SEQ_LEN = 128
-        private const val CLS_TOKEN_ID = 101
-        private const val SEP_TOKEN_ID = 102
+        private const val DEFAULT_PAD_TOKEN_ID = 0
+        private const val DEFAULT_UNK_TOKEN_ID = 100
+        private const val DEFAULT_CLS_TOKEN_ID = 101
+        private const val DEFAULT_SEP_TOKEN_ID = 102
+        private const val TOKEN_PAD = "[PAD]"
+        private const val TOKEN_UNK = "[UNK]"
+        private const val TOKEN_CLS = "[CLS]"
+        private const val TOKEN_SEP = "[SEP]"
         private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
-        private val WORDPIECE_VOCAB: Set<String> = emptySet()
     }
 
     /**
@@ -180,9 +191,55 @@ class LiteRtEmbeddingGenerator(
         }
     }
 
+    /**
+     * Resolves a companion WordPiece `vocab.txt` file alongside [modelFile].
+     */
+    val vocabFile: File? by lazy {
+        val model = modelFile ?: return@lazy null
+        val parent = model.parentFile ?: return@lazy null
+        listOf(
+            File(parent, "${model.nameWithoutExtension}.vocab.txt"),
+            File(parent, "${model.name}.vocab.txt"),
+            File(parent, "vocab.txt")
+        ).firstOrNull { it.exists() && it.canRead() && it.isFile }
+    }
+
+    private val wordPieceVocab: Map<String, Int> by lazy {
+        val vf = vocabFile ?: return@lazy emptyMap()
+        try {
+            val map = LinkedHashMap<String, Int>()
+            vf.bufferedReader().useLines { lines ->
+                var index = 0
+                for (line in lines) {
+                    val token = line.trimEnd('\r', '\n')
+                    if (token.isNotEmpty() && !map.containsKey(token)) {
+                        map[token] = index
+                    }
+                    index++
+                }
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private val padTokenId: Int
+        get() = wordPieceVocab[TOKEN_PAD] ?: DEFAULT_PAD_TOKEN_ID
+
+    private val unkTokenId: Int
+        get() = wordPieceVocab[TOKEN_UNK] ?: DEFAULT_UNK_TOKEN_ID
+
+    private val clsTokenId: Int
+        get() = wordPieceVocab[TOKEN_CLS] ?: DEFAULT_CLS_TOKEN_ID
+
+    private val sepTokenId: Int
+        get() = wordPieceVocab[TOKEN_SEP] ?: DEFAULT_SEP_TOKEN_ID
+
     private fun ensureRuntimeLoaded(): Boolean {
         if (forceFallback) return false
         val file = modelFile ?: return false
+        if (wordPieceVocab.isEmpty()) return false
         return interpreterRunner.isLoaded || interpreterRunner.loadModel(file)
     }
 
@@ -228,20 +285,22 @@ class LiteRtEmbeddingGenerator(
         }
     }
 
-    private fun encodeForTransformer(text: String): Pair<IntArray, IntArray> {
+    internal fun encodeForTransformer(text: String): Pair<IntArray, IntArray> {
         val pieces = tokenizeWordPiece(text)
-        val ids = IntArray(MAX_SEQ_LEN)
+        val padId = padTokenId
+        val unkId = unkTokenId
+        val ids = IntArray(MAX_SEQ_LEN) { padId }
         val mask = IntArray(MAX_SEQ_LEN)
-        ids[0] = CLS_TOKEN_ID
+        ids[0] = clsTokenId
         mask[0] = 1
         var idx = 1
         for (piece in pieces) {
             if (idx >= MAX_SEQ_LEN - 1) break
-            ids[idx] = 1000 + ((piece.hashCode() and 0x7FFFFFFF) % 29000)
+            ids[idx] = wordPieceVocab[piece] ?: unkId
             mask[idx] = 1
             idx++
         }
-        ids[idx] = SEP_TOKEN_ID
+        ids[idx] = sepTokenId
         mask[idx] = 1
         return ids to mask
     }
@@ -264,34 +323,41 @@ class LiteRtEmbeddingGenerator(
             .split(TOKEN_SPLIT_REGEX)
             .filter { it.isNotBlank() }
 
+        val vocab = wordPieceVocab
         val wordPieces = mutableListOf<String>()
         for (token in rawTokens) {
-            if (WORDPIECE_VOCAB.contains(token)) {
+            if (vocab.containsKey(token)) {
                 wordPieces.add(token)
                 continue
             }
             var start = 0
             val len = token.length
+            var isBad = false
+            val subTokens = mutableListOf<String>()
             while (start < len) {
                 var end = len
                 var match: String? = null
                 while (start < end) {
                     val sub = token.substring(start, end)
                     val piece = if (start == 0) sub else "##$sub"
-                    if (WORDPIECE_VOCAB.contains(piece)) {
+                    if (vocab.containsKey(piece)) {
                         match = piece
                         break
                     }
                     end--
                 }
                 if (match != null) {
-                    wordPieces.add(match)
+                    subTokens.add(match)
                     start = end
                 } else {
-                    val piece = if (start == 0) token.substring(start, start + 1) else "##${token.substring(start, start + 1)}"
-                    wordPieces.add(piece)
-                    start++
+                    isBad = true
+                    break
                 }
+            }
+            if (isBad) {
+                wordPieces.add(TOKEN_UNK)
+            } else {
+                wordPieces.addAll(subTokens)
             }
         }
         return wordPieces

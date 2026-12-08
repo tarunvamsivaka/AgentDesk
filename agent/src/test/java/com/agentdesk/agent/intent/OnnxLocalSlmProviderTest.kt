@@ -204,14 +204,14 @@ class OnnxLocalSlmProviderTest {
 
         val result = provider.loadModelViaSaf(
             sourceStream = ByteArrayInputStream(modelData),
-            fileName = "tampered.gguf",
+            fileName = "tampered.task",
             expectedSha256 = wrongHash,
             userLicenseAccepted = true
         )
 
         assertFalse(result.success)
         assertTrue(result.errorMessage?.contains("mismatch", ignoreCase = true) == true)
-        assertFalse(File(modelsDir, "tampered.gguf").exists())
+        assertFalse(File(modelsDir, "tampered.task").exists())
     }
 
     @Test
@@ -225,7 +225,7 @@ class OnnxLocalSlmProviderTest {
         val modelData = "UNLICENSED_MODEL_DATA".toByteArray()
         val result = provider.loadModelViaSaf(
             sourceStream = ByteArrayInputStream(modelData),
-            fileName = "proprietary.onnx",
+            fileName = "proprietary.bin",
             expectedSha256 = sha256Hex(modelData),
             userLicenseAccepted = false,
             companionLicenseStream = null
@@ -318,5 +318,64 @@ class OnnxLocalSlmProviderTest {
 
         val streamOutput = provider.streamResponse("test prompt", emptyList()).first()
         assertTrue(streamOutput.contains("Error: No active verified local SLM loaded"))
+    }
+
+    @Test
+    fun `cached sha256 avoids redundant disk hashing and invalidates on file modification`() = runBlocking {
+        val fakeRuntime = FakeLocalLlmRuntime()
+        val provider = OnnxLocalSlmProvider(
+            context = null,
+            resourceGovernor = governor,
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime,
+            idleTimeoutMs = 0L
+        )
+        val modelData = "CACHED_SHA256_TEST_MODEL".toByteArray()
+        val loadRes = provider.loadModelViaSaf(
+            sourceStream = ByteArrayInputStream(modelData),
+            fileName = "cached.task",
+            expectedSha256 = sha256Hex(modelData),
+            userLicenseAccepted = true
+        )
+        assertTrue(loadRes.success)
+        assertEquals(0, provider.sha256ComputeCount.get())
+
+        assertTrue(provider.isAvailable())
+        assertEquals(1, provider.sha256ComputeCount.get())
+
+        // Repeated calls should hit the cache and NOT re-hash from disk
+        assertTrue(provider.isAvailable())
+        assertTrue(provider.isAvailable())
+        assertEquals(1, provider.sha256ComputeCount.get())
+
+        // Modify file contents/size -> cache invalidates and re-hashes, failing verification
+        val modelFile = File(modelsDir, "cached.task")
+        modelFile.writeBytes("TAMPERED_CONTENT_LONGER".toByteArray())
+        assertFalse(provider.isAvailable())
+        assertEquals(2, provider.sha256ComputeCount.get())
+    }
+
+    @Test
+    fun `idle unload timer releases runtime after inactivity`() = runBlocking {
+        val fakeRuntime = FakeLocalLlmRuntime()
+        val provider = OnnxLocalSlmProvider(
+            context = null,
+            resourceGovernor = governor,
+            customModelsDir = modelsDir,
+            runtime = fakeRuntime,
+            idleTimeoutMs = 100L
+        )
+        val modelData = "IDLE_TIMER_TEST_MODEL".toByteArray()
+        provider.loadModelViaSaf(
+            sourceStream = ByteArrayInputStream(modelData),
+            fileName = "idle.task",
+            expectedSha256 = sha256Hex(modelData),
+            userLicenseAccepted = true
+        )
+        assertTrue(provider.isAvailable())
+        assertFalse(fakeRuntime.closed)
+
+        kotlinx.coroutines.delay(250L)
+        assertTrue(fakeRuntime.closed)
     }
 }

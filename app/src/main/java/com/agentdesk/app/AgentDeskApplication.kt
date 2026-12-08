@@ -1,14 +1,17 @@
 package com.agentdesk.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkManager
+import com.agentdesk.agent.intent.OnnxLocalSlmProvider
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.persistence.dao.CustomRuleDao
 import com.agentdesk.core.persistence.entity.CustomRuleEntity
 import com.agentdesk.core.persistence.worker.RetentionCleanupWorker
+import com.agentdesk.knowledge.vector.EmbeddingGenerator
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +45,14 @@ class AgentDeskApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var ruleEngine: RuleEngine
 
+    @Inject
+    lateinit var onnxLocalSlmProvider: OnnxLocalSlmProvider
+
+    @Inject
+    lateinit var embeddingGenerator: EmbeddingGenerator
+
+    private val trimScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -52,6 +63,25 @@ class AgentDeskApplication : Application(), Configuration.Provider {
         super.onCreate()
         scheduleRetentionCleanup()
         hydrateRuleEngine()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            if (::onnxLocalSlmProvider.isInitialized) {
+                trimScope.launch {
+                    onnxLocalSlmProvider.releaseResources()
+                }
+            }
+            if (::embeddingGenerator.isInitialized) {
+                (embeddingGenerator as? AutoCloseable)?.close()
+            }
+        }
     }
 
     /**

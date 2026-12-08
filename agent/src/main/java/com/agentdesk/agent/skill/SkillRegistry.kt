@@ -6,6 +6,10 @@ import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.device.DeviceProfiler
+import com.agentdesk.core.device.ResourceGovernor
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.security.Redactor
@@ -58,7 +62,10 @@ class SkillRegistry @Inject constructor(
     private val policyEngine: PolicyEngine,
     private val auditDao: AuditDao,
     private val redactor: Redactor,
-    private val ioDispatcher: CoroutineDispatcher
+    private val ioDispatcher: CoroutineDispatcher,
+    private val auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null),
+    private val deviceProfiler: DeviceProfiler? = null,
+    private val resourceGovernor: ResourceGovernor? = null
 ) {
 
     private val lock = java.util.concurrent.locks.ReentrantReadWriteLock()
@@ -262,7 +269,10 @@ class SkillRegistry @Inject constructor(
             policyEngine = policyEngineOverride,
             auditDao = auditDaoOverride,
             redactor = redactor,
-            ioDispatcher = ioDispatcher
+            ioDispatcher = ioDispatcher,
+            auditReceiptSigner = auditReceiptSigner,
+            deviceProfiler = deviceProfiler,
+            resourceGovernor = resourceGovernor
         )
     }
 

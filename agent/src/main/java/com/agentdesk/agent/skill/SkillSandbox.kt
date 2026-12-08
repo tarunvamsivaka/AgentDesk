@@ -6,6 +6,10 @@ import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.device.DeviceProfiler
+import com.agentdesk.core.device.ResourceGovernor
+import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.security.Redactor
@@ -63,7 +67,10 @@ class SkillSandbox(
     private val auditDao: AuditDao,
     private val redactor: Redactor,
     private val ioDispatcher: CoroutineDispatcher,
-    private val documentSummaryProvider: (suspend (String) -> String?)? = null
+    private val documentSummaryProvider: (suspend (String) -> String?)? = null,
+    private val auditReceiptSigner: AuditReceiptSigner = AndroidKeyStoreAuditReceiptSigner(null),
+    private val deviceProfiler: DeviceProfiler? = null,
+    private val resourceGovernor: ResourceGovernor? = null
 ) {
 
     /**
@@ -241,8 +248,24 @@ class SkillSandbox(
                 risk = RiskLevel.LOW,
                 summary = "Skill '${manifest.skillId}' read device health summary"
             )
-            // The `:core:device` layer injects the real summary; this is the injection marker.
-            "[[DEVICE_HEALTH_SUMMARY]]"
+            val profiler = deviceProfiler ?: DeviceProfiler()
+            val governor = resourceGovernor ?: ResourceGovernor(profiler)
+            val tier = try { profiler.classifyTier().name } catch (_: Exception) { "UNKNOWN" }
+            val availRam = try { profiler.getAvailableRamMb() } catch (_: Exception) { 0L }
+            val totalRam = try { profiler.getTotalRamMb() } catch (_: Exception) { 0L }
+            val availStorage = try { profiler.getAvailableStorageMb() } catch (_: Exception) { 0L }
+            val battery = try { profiler.getBatteryPercent() } catch (_: Exception) { 0 }
+            val charging = try { profiler.isCharging() } catch (_: Exception) { false }
+            val thermal = try { profiler.getThermalStatus() } catch (_: Exception) { 0 }
+            val constraint = try { governor.currentConstraintReason() } catch (_: Exception) { null }
+            val rawSummary = buildString {
+                append("Tier: $tier | RAM: ${availRam}/${totalRam} MB | Storage: ${availStorage} MB free | ")
+                append("Battery: $battery%${if (charging) " (charging)" else ""} | Thermal: $thermal")
+                if (!constraint.isNullOrBlank()) {
+                    append(" | Constraint: $constraint")
+                }
+            }
+            redactor.redact(rawSummary)
         }
 
     // -------------------------------------------------------------------------
@@ -250,16 +273,30 @@ class SkillSandbox(
     // -------------------------------------------------------------------------
 
     private suspend fun audit(eventType: String, risk: RiskLevel, summary: String) {
-        auditDao.insert(
-            AuditEventEntity(
-                eventType = eventType,
-                actor = "SKILL:${manifest.skillId}",
-                targetType = "SKILL",
-                targetId = manifest.skillId,
-                summary = redactor.redact(summary),
-                riskLevel = risk
-            )
+        val event = AuditEventEntity(
+            eventType = eventType,
+            actor = "SKILL:${manifest.skillId}",
+            targetType = "SKILL",
+            targetId = manifest.skillId,
+            summary = redactor.redact(summary),
+            riskLevel = risk
         )
+        try {
+            val count = auditDao.getEventCount()
+            val latest = auditDao.getLatestEvent()
+            val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                ?: auditReceiptSigner.genesisDigest
+            val signed = auditReceiptSigner.signEvent(
+                event = event,
+                sequence = count + 1,
+                prevDigest = prevDigest
+            )
+            auditDao.insert(signed)
+        } catch (e: SecurityException) {
+            throw e
+        } catch (e: Throwable) {
+            throw SecurityException("Fail-closed: Failed to sign or persist skill audit event", e)
+        }
     }
 
     private fun buildConfirmationPrompt(request: SkillActionRequest): String {

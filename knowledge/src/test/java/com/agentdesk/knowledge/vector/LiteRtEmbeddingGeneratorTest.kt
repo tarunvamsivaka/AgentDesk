@@ -68,6 +68,7 @@ class LiteRtEmbeddingGeneratorTest {
         try {
             val modelsDir = File(tempDir, "models").apply { mkdirs() }
             val modelFile = File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("tflite") }
+            File(modelsDir, "vocab.txt").writeText("[PAD]\n[UNK]\n[CLS]\n[SEP]\nprivacy\nfirst\non\ndevice\nai\ncopilot\n")
             val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
 
             val generator = LiteRtEmbeddingGenerator(
@@ -126,6 +127,7 @@ class LiteRtEmbeddingGeneratorTest {
         try {
             val modelsDir = File(tempDir, "models").apply { mkdirs() }
             File(modelsDir, "model.tflite").apply { writeText("tflite") }
+            File(modelsDir, "vocab.txt").writeText("[PAD]\n[UNK]\n[CLS]\n[SEP]\ndocument\nchunk\ncontent\nnumber\n")
             val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
 
             val generator = LiteRtEmbeddingGenerator(
@@ -153,5 +155,70 @@ class LiteRtEmbeddingGeneratorTest {
         assertTrue(generator.generateEmbeddings(emptyList()).isEmpty())
         val blankResult = generator.generateEmbedding("   ")
         assertEquals(128, blankResult.size)
+    }
+
+    @Test
+    fun `falls back honestly to HEURISTIC_FALLBACK when tflite exists without vocab txt`() = runBlocking {
+        val tempDir = File.createTempFile("models_no_vocab", "").apply { delete(); mkdirs() }
+        try {
+            val modelsDir = File(tempDir, "models").apply { mkdirs() }
+            File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("tflite") }
+            val fakeRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
+
+            val generator = LiteRtEmbeddingGenerator(
+                context = FakeContext(tempDir),
+                interpreterRunner = fakeRunner
+            )
+
+            assertFalse(generator.isModelLoaded)
+            assertEquals(LiteRtEmbeddingGenerator.ENGINE_HEURISTIC_FALLBACK, generator.activeEngine)
+            val vec = generator.generateEmbedding("hello world")
+            assertEquals(128, vec.size)
+            assertEquals(0, fakeRunner.runCount)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `real vocab txt WordPiece encoding produces exact token IDs and subwords`() {
+        val tempDir = File.createTempFile("models_vocab_enc", "").apply { delete(); mkdirs() }
+        try {
+            val modelsDir = File(tempDir, "models").apply { mkdirs() }
+            File(modelsDir, "bge-small-en-v1.5-int8.tflite").apply { writeText("tflite") }
+            // Indices: 0=[PAD], 1=[UNK], 2=[CLS], 3=[SEP], 4=hello, 5=play, 6=##ing
+            File(modelsDir, "bge-small-en-v1.5-int8.vocab.txt").writeText(
+                "[PAD]\n[UNK]\n[CLS]\n[SEP]\nhello\nplay\n##ing\n"
+            )
+            val generator = LiteRtEmbeddingGenerator(
+                context = FakeContext(tempDir),
+                interpreterRunner = FakeLiteRtInterpreterRunner(shouldLoad = true, dim = 384)
+            )
+
+            val (ids, mask) = generator.encodeForTransformer("Hello playing unknownword")
+            // Expected tokens: [CLS]=2, hello=4, play=5, ##ing=6, [UNK]=1, [SEP]=3, [PAD]=0...
+            assertEquals(2, ids[0])
+            assertEquals(4, ids[1])
+            assertEquals(5, ids[2])
+            assertEquals(6, ids[3])
+            assertEquals(1, ids[4])
+            assertEquals(3, ids[5])
+            assertEquals(0, ids[6])
+            assertEquals(1, mask[0])
+            assertEquals(1, mask[5])
+            assertEquals(0, mask[6])
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `AndroidLiteRtInterpreterRunner handles missing model and close cleanly`() {
+        val runner = AndroidLiteRtInterpreterRunner()
+        assertFalse(runner.isLoaded)
+        assertFalse(runner.loadModel(File("nonexistent_model_12345.tflite")))
+        assertEquals(null, runner.runEmbedding(intArrayOf(101, 102), intArrayOf(1, 1)))
+        runner.close()
+        assertFalse(runner.isLoaded)
     }
 }

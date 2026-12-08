@@ -166,10 +166,33 @@ class MlKitDocumentScanProcessor @Inject constructor(
         }
     }
 
+    companion object {
+        private const val MAX_BITMAP_DIMENSION_PX = 2048
+        private const val SCANNED_DOCS_MAX_AGE_MS = 60L * 60L * 1000L // 1 hour
+    }
+
     private fun decodeBitmap(uri: Uri): Bitmap? {
-        return context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
         }
+        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_BITMAP_DIMENSION_PX)
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var inSampleSize = 1
+        if (width > maxDim || height > maxDim) {
+            var halfW = width / 2
+            var halfH = height / 2
+            while ((halfW / inSampleSize) >= maxDim || (halfH / inSampleSize) >= maxDim) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
     }
 
     private suspend fun recognizeBitmap(bitmap: Bitmap): String {
@@ -192,11 +215,25 @@ class MlKitDocumentScanProcessor @Inject constructor(
 
     private fun persistProcessedBitmap(bitmap: Bitmap, tag: String): String {
         val outDir = File(context.cacheDir, "scanned_docs").apply { if (!exists()) mkdirs() }
+        pruneStaleScannedDocs(outDir)
         val outFile = File(outDir, "${tag}_${System.currentTimeMillis()}.png")
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
         }
         return Uri.fromFile(outFile).toString()
+    }
+
+    private fun pruneStaleScannedDocs(outDir: File) {
+        try {
+            val cutoff = System.currentTimeMillis() - SCANNED_DOCS_MAX_AGE_MS
+            outDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort cache cleanup
+        }
     }
 
     private fun toGrayscale(src: Bitmap): Bitmap {

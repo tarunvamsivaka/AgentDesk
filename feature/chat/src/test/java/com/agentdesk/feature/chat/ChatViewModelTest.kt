@@ -497,4 +497,46 @@ class ChatViewModelTest {
             messagesFlow.value = emptyList()
         }
     }
+
+    @Test
+    fun onSendClicked_recoversGracefullyFromSecurityExceptionAndResetsProcessing() = runTest(testDispatcher) {
+        val throwingGateway = object : CommandGateway(
+            ruleEngine = RuleEngine(),
+            policyEngine = PolicyEngine(fakeAuditDao, fakePolicyDecisionDao, testDispatcher),
+            toolRunner = fakeToolRunner,
+            commandDao = fakeCommandDao,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            dispatcher = testDispatcher,
+            confirmationDao = fakeConfirmationDao
+        ) {
+            override suspend fun submitText(
+                rawInput: String,
+                source: CommandSource,
+                threadId: Long?,
+                thermalThrottled: Boolean,
+                provenance: com.agentdesk.core.common.model.DataProvenance
+            ): CommandOutcome {
+                throw SecurityException("Simulated fail-closed audit error")
+            }
+        }
+
+        val vm = ChatViewModel(
+            commandGateway = throwingGateway,
+            confirmationDao = fakeConfirmationDao,
+            conversationDao = fakeConversationDao,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = testDispatcher
+        )
+        advanceUntilIdle()
+
+        vm.onInputChanged("Set alarm at 7am")
+        vm.onSendClicked()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertFalse("isProcessing must reset to false after SecurityException", state.isProcessing)
+        assertTrue(state.messages.any { it.sender == MessageSender.AGENT && it.text.contains("Simulated fail-closed audit error") })
+    }
 }

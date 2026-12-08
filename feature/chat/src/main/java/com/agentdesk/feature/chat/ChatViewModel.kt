@@ -18,6 +18,7 @@ import com.agentdesk.core.persistence.entity.ConversationMessageEntity
 import com.agentdesk.core.persistence.entity.ConversationThreadEntity
 import com.agentdesk.core.security.Redactor
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,22 +117,31 @@ class ChatViewModel @Inject constructor(
         _uiState.update { it.copy(inputText = "", isProcessing = true) }
 
         viewModelScope.launch(ioDispatcher) {
-            val cleanText = redactor.redact(text)
-            val threadId = getOrCreateThreadId()
+            try {
+                val cleanText = redactor.redact(text)
+                val threadId = getOrCreateThreadId()
 
-            // Persist user message to Room (Room Flow emits this back into _uiState.messages)
-            conversationDao.insertMessage(
-                ConversationMessageEntity(
-                    threadId = threadId,
-                    role = "user",
-                    content = cleanText
+                // Persist user message to Room (Room Flow emits this back into _uiState.messages)
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "user",
+                        content = cleanText
+                    )
                 )
-            )
-            conversationDao.touchThread(threadId)
+                conversationDao.touchThread(threadId)
 
-            val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
-            handleOutcome(outcome, threadId)
-            _uiState.update { it.copy(isProcessing = false) }
+                val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
+                handleOutcome(outcome, threadId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                appendAssistantErrorSafe("Security policy blocked action: ${e.message ?: "Audit verification failed"}")
+            } catch (e: Exception) {
+                appendAssistantErrorSafe("Unable to process request: ${e.message ?: "Unexpected error"}")
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
         }
     }
 
@@ -157,33 +167,42 @@ class ChatViewModel @Inject constructor(
         hasUserEditedPendingEntities = false
         _uiState.update { it.copy(pendingConfirmation = null, isProcessing = true) }
         viewModelScope.launch(ioDispatcher) {
-            val threadId = getOrCreateThreadId()
-            // Persist the user's approval (user_confirmed = true) on the existing confirmation record
-            if (pending.confirmationId > 0L) {
-                confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
-            }
-            val commandToExecute = if (wasEdited) {
-                commandGateway.updatePendingConfirmation(pending.command)
-            } else {
-                pending.command
-            }
-            val outcome = commandGateway.executeConfirmed(commandToExecute, threadId = threadId)
-            val message = when (outcome) {
-                is CommandOutcome.Executed -> outcome.message
-                is CommandOutcome.SecurityViolation -> "⚠️ Security violation: ${outcome.reason}"
-                is CommandOutcome.Rejected -> "🚫 ${outcome.reason}"
-                else -> "Action could not be completed."
-            }
+            try {
+                val threadId = getOrCreateThreadId()
+                // Persist the user's approval (user_confirmed = true) on the existing confirmation record
+                if (pending.confirmationId > 0L) {
+                    confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
+                }
+                val commandToExecute = if (wasEdited) {
+                    commandGateway.updatePendingConfirmation(pending.command)
+                } else {
+                    pending.command
+                }
+                val outcome = commandGateway.executeConfirmed(commandToExecute, threadId = threadId)
+                val message = when (outcome) {
+                    is CommandOutcome.Executed -> outcome.message
+                    is CommandOutcome.SecurityViolation -> "⚠️ Security violation: ${outcome.reason}"
+                    is CommandOutcome.Rejected -> "🚫 ${outcome.reason}"
+                    else -> "Action could not be completed."
+                }
 
-            conversationDao.insertMessage(
-                ConversationMessageEntity(
-                    threadId = threadId,
-                    role = "assistant",
-                    content = message
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = message
+                    )
                 )
-            )
-            conversationDao.touchThread(threadId)
-            _uiState.update { it.copy(isProcessing = false) }
+                conversationDao.touchThread(threadId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                appendAssistantErrorSafe("⚠️ Security policy blocked action: ${e.message ?: "Verification failed"}")
+            } catch (e: Exception) {
+                appendAssistantErrorSafe("Action failed: ${e.message ?: "Unexpected error"}")
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
         }
     }
 
@@ -192,51 +211,61 @@ class ChatViewModel @Inject constructor(
         hasUserEditedPendingEntities = false
         _uiState.update { it.copy(pendingConfirmation = null) }
         viewModelScope.launch(ioDispatcher) {
-            val threadId = getOrCreateThreadId()
-            pending?.let {
-                // Record user cancellation in confirmation DAO
-                if (it.confirmationId > 0L) {
-                    confirmationDao.recordResponse(it.confirmationId, confirmed = false)
-                }
-                // If this is part of a multi-step DAG task, cancel the task in CommandGateway
-                val taskId = it.command.taskId
-                if (taskId != null && taskId > 0L) {
-                    commandGateway.cancelTask(taskId, "User dismissed confirmation")
-                }
-                // Mandatory audit logging for user dismissal with cryptographic chaining
-                val cancelEvent = AuditEventEntity(
-                    eventType = "USER_CANCELLED",
-                    actor = "USER",
-                    targetType = "INTENT",
-                    targetId = it.command.intentName,
-                    summary = "User dismissed confirmation for ${it.command.intentName}",
-                    riskLevel = it.command.riskLevel
-                )
-                try {
-                    val count = auditDao.getEventCount()
-                    val latest = auditDao.getLatestEvent()
-                    val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-                        ?: auditReceiptSigner.genesisDigest
-                    val signedCancel = auditReceiptSigner.signEvent(
-                        event = cancelEvent,
-                        sequence = count + 1,
-                        prevDigest = prevDigest
+            try {
+                val threadId = getOrCreateThreadId()
+                pending?.let {
+                    // Record user cancellation in confirmation DAO
+                    if (it.confirmationId > 0L) {
+                        confirmationDao.recordResponse(it.confirmationId, confirmed = false)
+                    }
+                    // If this is part of a multi-step DAG task, cancel the task in CommandGateway
+                    val taskId = it.command.taskId
+                    if (taskId != null && taskId > 0L) {
+                        commandGateway.cancelTask(taskId, "User dismissed confirmation")
+                    }
+                    // Mandatory audit logging for user dismissal with cryptographic chaining
+                    val cancelEvent = AuditEventEntity(
+                        eventType = "USER_CANCELLED",
+                        actor = "USER",
+                        targetType = "INTENT",
+                        targetId = it.command.intentName,
+                        summary = "User dismissed confirmation for ${it.command.intentName}",
+                        riskLevel = it.command.riskLevel
                     )
-                    auditDao.insert(signedCancel)
-                } catch (e: SecurityException) {
-                    throw e
-                } catch (e: Throwable) {
-                    throw SecurityException("Fail-closed: Failed to sign or persist cancellation audit event", e)
+                    try {
+                        val count = auditDao.getEventCount()
+                        val latest = auditDao.getLatestEvent()
+                        val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                            ?: auditReceiptSigner.genesisDigest
+                        val signedCancel = auditReceiptSigner.signEvent(
+                            event = cancelEvent,
+                            sequence = count + 1,
+                            prevDigest = prevDigest
+                        )
+                        auditDao.insert(signedCancel)
+                    } catch (e: SecurityException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        throw SecurityException("Fail-closed: Failed to sign or persist cancellation audit event", e)
+                    }
                 }
-            }
-            conversationDao.insertMessage(
-                ConversationMessageEntity(
-                    threadId = threadId,
-                    role = "assistant",
-                    content = "Action cancelled."
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = "Action cancelled."
+                    )
                 )
-            )
-            conversationDao.touchThread(threadId)
+                conversationDao.touchThread(threadId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                appendAssistantErrorSafe("⚠️ Security error while cancelling: ${e.message ?: "Audit signing failed"}")
+            } catch (e: Exception) {
+                appendAssistantErrorSafe("Failed to cancel action: ${e.message ?: "Unexpected error"}")
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
         }
     }
 
@@ -254,6 +283,22 @@ class ChatViewModel @Inject constructor(
     // ---------------------------------------------------------------------------
     // Internal helpers
     // ---------------------------------------------------------------------------
+
+    private suspend fun appendAssistantErrorSafe(errorMessage: String) {
+        try {
+            val threadId = getOrCreateThreadId()
+            conversationDao.insertMessage(
+                ConversationMessageEntity(
+                    threadId = threadId,
+                    role = "assistant",
+                    content = errorMessage
+                )
+            )
+            conversationDao.touchThread(threadId)
+        } catch (_: Exception) {
+            // Best-effort UI error surfacing if database itself is unavailable
+        }
+    }
 
     private suspend fun getOrCreateThreadId(): Long = threadMutex.withLock {
         if (currentThreadId != 0L) return@withLock currentThreadId
