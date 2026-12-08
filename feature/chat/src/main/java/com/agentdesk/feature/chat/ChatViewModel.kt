@@ -3,7 +3,10 @@ package com.agentdesk.feature.chat
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.agentdesk.agent.action.ActionIntentDetector
 import com.agentdesk.agent.action.ActionLoopOrchestrator
+import com.agentdesk.agent.action.ActionPromptBuilder
+import com.agentdesk.agent.action.PromptRoute
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
@@ -58,7 +61,8 @@ data class ChatUiState(
     val inputText: String = "",
     val isProcessing: Boolean = false,
     val pendingConfirmation: PendingConfirmation? = null,
-    val activeInferenceTier: String = "Tier 0: Deterministic Rules"
+    val activeInferenceTier: String = "Tier 0: Deterministic Rules",
+    val actionModeEnabled: Boolean = false
 )
 
 @Immutable
@@ -127,6 +131,8 @@ class ChatViewModel private constructor(
         marker = Unit
     )
 
+    private val actionIntentDetector = ActionIntentDetector()
+
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
@@ -151,10 +157,34 @@ class ChatViewModel private constructor(
         actionLoopOrchestrator?.rejectPendingStep()
     }
 
+    fun toggleActionMode() {
+        _uiState.update { it.copy(actionModeEnabled = !it.actionModeEnabled) }
+    }
+
     fun runActionGoal(goal: String) {
         val orchestrator = actionLoopOrchestrator ?: return
-        viewModelScope.launch {
-            orchestrator.executeGoal(goal)
+        val trimmed = goal.trim()
+        if (trimmed.isBlank()) return
+        _uiState.update { it.copy(isProcessing = true) }
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                val cleanText = redactor.redact(trimmed)
+                val threadId = getOrCreateThreadId()
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(threadId = threadId, role = "user", content = cleanText)
+                )
+                conversationDao.touchThread(threadId)
+                val trace = orchestrator.executeGoal(cleanText)
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = formatTraceSummary(trace)
+                    )
+                )
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
         }
     }
 
@@ -206,8 +236,24 @@ class ChatViewModel private constructor(
                 )
                 conversationDao.touchThread(threadId)
 
-                val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
-                handleOutcome(outcome, threadId)
+                val shouldRouteToActionAgent = actionLoopOrchestrator != null && (
+                    _uiState.value.actionModeEnabled ||
+                        actionIntentDetector.classify(cleanText) == PromptRoute.ACTION_GOAL
+                    )
+
+                if (shouldRouteToActionAgent) {
+                    val trace = actionLoopOrchestrator!!.executeGoal(cleanText)
+                    conversationDao.insertMessage(
+                        ConversationMessageEntity(
+                            threadId = threadId,
+                            role = "assistant",
+                            content = formatTraceSummary(trace)
+                        )
+                    )
+                } else {
+                    val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
+                    handleOutcome(outcome, threadId)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SecurityException) {
@@ -454,6 +500,20 @@ class ChatViewModel private constructor(
                 )
                 conversationDao.touchThread(threadId)
             }
+        }
+    }
+
+    private fun formatTraceSummary(trace: AgentTaskTrace): String = buildString {
+        val lastOutcome = trace.steps.lastOrNull()?.outcome?.takeIf { it.isNotBlank() }
+        append("[Action Agent • ${trace.currentState.name}] ")
+        append("Steps: ${trace.steps.size}")
+        if (lastOutcome != null) {
+            append(" — ").append(lastOutcome)
+        }
+        append(" (Receipt: ${trace.taskId})")
+        if (trace.steps.isNotEmpty()) {
+            val timeline = trace.steps.joinToString(" → ") { ActionPromptBuilder.formatActionShort(it.action) }
+            append('\n').append(timeline)
         }
     }
 }

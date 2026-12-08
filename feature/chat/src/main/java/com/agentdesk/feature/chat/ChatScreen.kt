@@ -64,13 +64,38 @@ fun ChatScreen(
             .imePadding()
     ) {
 
-        // Active inference tier transparency chip (QA-07)
-        InferenceTierChip(
-            tier = uiState.activeInferenceTier,
+        // Active inference tier transparency chip (QA-07) + Action Mode toggle
+        Row(
             modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(top = 8.dp, bottom = 4.dp)
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            InferenceTierChip(tier = uiState.activeInferenceTier)
+            FilterChip(
+                selected = uiState.actionModeEnabled,
+                onClick = { viewModel.toggleActionMode() },
+                label = { Text("Action Mode", style = MaterialTheme.typography.labelSmall) }
+            )
+        }
+
+        // Quick-action chips for 1-tap action testing
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AssistChip(
+                onClick = { viewModel.onInputChanged("Message TARUN Hello on WhatsApp") },
+                label = { Text("Message contact", style = MaterialTheme.typography.labelSmall) }
+            )
+            AssistChip(
+                onClick = { viewModel.onInputChanged("Open Settings") },
+                label = { Text("Open app", style = MaterialTheme.typography.labelSmall) }
+            )
+        }
 
         activeTrace?.let { trace ->
             LiveActionExecutionCard(

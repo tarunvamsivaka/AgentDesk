@@ -1,6 +1,9 @@
 package com.agentdesk.core.common.agent
 
+import com.agentdesk.core.common.model.RamCapabilityProfile
+import com.agentdesk.core.common.model.RamCapabilityTier
 import com.agentdesk.core.common.model.RiskLevel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -153,4 +156,17 @@ data class AgentTaskTrace(
             AgentStepState.STOPPED
         )
     }
+}
+
+/**
+ * Shared state bus for observing and controlling the active v3.0 Action Agent trace
+ * across `:agent`, `:feature:chat`, and `:app` (`AgentDeskAccessibilityService` overlay).
+ */
+interface ActionTraceBus {
+    val activeTrace: StateFlow<AgentTaskTrace?>
+    val activeRamTier: RamCapabilityTier
+    val activeRamProfile: RamCapabilityProfile
+    fun stop()
+    fun approvePendingStep()
+    fun rejectPendingStep()
 }

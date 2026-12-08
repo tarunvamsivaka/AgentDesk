@@ -4,9 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.agentdesk.core.common.agent.ActionTraceBus
 import com.agentdesk.core.common.agent.ScreenObservation
 import com.agentdesk.tools.accessibility.AccessibilityNodeReader
 import com.agentdesk.tools.accessibility.AccessibilityTreeSerializer
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 
 /**
  * Opt-in, offline-only AccessibilityService for AgentDesk v3.0 cross-app UI automation.
@@ -18,12 +23,25 @@ import com.agentdesk.tools.accessibility.AccessibilityTreeSerializer
  */
 class AgentDeskAccessibilityService : AccessibilityService() {
 
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface AccessibilityEntryPoint {
+        fun actionTraceBus(): ActionTraceBus
+    }
+
     private val handleLock = Any()
     private var cachedHandles: Map<Int, AndroidAccessibilityNodeReader> = emptyMap()
+    private var overlayController: ActionOverlayController? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        runCatching {
+            val traceBus = EntryPointAccessors
+                .fromApplication(applicationContext, AccessibilityEntryPoint::class.java)
+                .actionTraceBus()
+            overlayController = ActionOverlayController(this, traceBus).also { it.start() }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -32,10 +50,14 @@ class AgentDeskAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         clearCachedHandles()
+        overlayController?.destroy()
+        overlayController = null
     }
 
     override fun onDestroy() {
         clearCachedHandles()
+        overlayController?.destroy()
+        overlayController = null
         if (instance === this) {
             instance = null
         }
@@ -45,6 +67,8 @@ class AgentDeskAccessibilityService : AccessibilityService() {
     fun observeCurrentScreen(serializer: AccessibilityTreeSerializer): ScreenObservation? {
         val root = rootInActiveWindow ?: return null
         val pkg = root.packageName?.toString().orEmpty().ifBlank { "unknown" }
+        // Exclude AgentDesk's own overlay/app window from cross-app observation
+        if (pkg == packageName) return null
         clearCachedHandles()
         val serialized = serializer.serialize(pkg, AndroidAccessibilityNodeReader(root))
         synchronized(handleLock) {

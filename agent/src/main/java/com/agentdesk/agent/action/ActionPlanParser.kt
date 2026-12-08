@@ -4,6 +4,7 @@ import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
 import com.agentdesk.core.common.agent.AgentAction
+import com.agentdesk.core.common.agent.ScreenObservation
 import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 import kotlinx.serialization.json.Json
@@ -53,13 +54,15 @@ class ActionPlanParser @Inject constructor() {
 
     fun parse(
         rawOutput: String,
-        provenance: DataProvenance = DataProvenance.USER_DIRECT
+        provenance: DataProvenance = DataProvenance.USER_DIRECT,
+        observation: ScreenObservation? = null
     ): ActionParseResult {
         if (rawOutput.isBlank()) {
             return ActionParseResult.Invalid("Empty model output", rawOutput)
         }
 
         val jsonCandidate = extractJsonObject(rawOutput)
+            ?.let { removeTrailingCommas(it) }
             ?: return ActionParseResult.Invalid("No JSON tool-call object found in output", rawOutput)
 
         val root = try {
@@ -81,8 +84,32 @@ class ActionPlanParser @Inject constructor() {
         val action = parseAction(actionName.trim().lowercase(), params)
             ?: return ActionParseResult.Invalid("Invalid or incomplete parameters for action '$actionName'", rawOutput)
 
+        if (observation != null) {
+            val missingId = validateNodeId(action, observation)
+            if (missingId != null) {
+                return ActionParseResult.Invalid(
+                    "Referenced nodeId '$missingId' does not exist in current screen observation",
+                    rawOutput
+                )
+            }
+        }
+
         return evaluatePolicy(action, provenance)
     }
+
+    private fun validateNodeId(action: AgentAction, observation: ScreenObservation): String? {
+        val targetId = when (action) {
+            is AgentAction.UiTap -> action.nodeId
+            is AgentAction.UiTypeText -> action.nodeId
+            else -> return null
+        }
+        val numericId = targetId.toIntOrNull() ?: return targetId
+        val exists = observation.nodes.any { it.nodeId == numericId }
+        return if (exists) null else targetId
+    }
+
+    private fun removeTrailingCommas(jsonText: String): String =
+        TRAILING_COMMA_REGEX.replace(jsonText, "$1")
 
     private fun parseAction(name: String, params: JsonObject): AgentAction? {
         return when (name) {
@@ -282,5 +309,6 @@ class ActionPlanParser @Inject constructor() {
 
     companion object {
         private val VALID_SCROLL_DIRECTIONS = setOf("up", "down", "left", "right")
+        private val TRAILING_COMMA_REGEX = Regex(",\\s*([}\\]])")
     }
 }

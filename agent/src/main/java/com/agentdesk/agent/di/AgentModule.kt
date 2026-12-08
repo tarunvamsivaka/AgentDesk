@@ -1,7 +1,9 @@
 package com.agentdesk.agent.di
 
 import android.content.Context
+import com.agentdesk.agent.action.ActionLoopOrchestrator
 import com.agentdesk.agent.intent.AiCorePromptApiEngine
+import com.agentdesk.core.common.agent.ActionTraceBus
 import com.agentdesk.agent.intent.CascadingOnDeviceLlmManager
 import com.agentdesk.agent.intent.DeterministicRuleFallback
 import com.agentdesk.agent.intent.MlKitPromptApiProvider
@@ -68,4 +70,10 @@ object AgentModule {
         resourceGovernor = resourceGovernor,
         profiler = profiler
     )
+
+    @Provides
+    @Singleton
+    fun provideActionTraceBus(
+        orchestrator: ActionLoopOrchestrator
+    ): ActionTraceBus = orchestrator
 }

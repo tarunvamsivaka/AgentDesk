@@ -3,6 +3,7 @@ package com.agentdesk.agent.action
 import com.agentdesk.agent.intent.OnDeviceLlmManager
 import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.agent.rule.RuleEngine
+import com.agentdesk.core.common.agent.ActionTraceBus
 import com.agentdesk.core.common.agent.AgentAction
 import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.AgentTaskStep
@@ -44,15 +45,15 @@ class ActionLoopOrchestrator @Inject constructor(
     private val auditReceiptSigner: AuditReceiptSigner,
     private val redactor: Redactor,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
-) {
+) : ActionTraceBus {
 
     private val _activeTrace = MutableStateFlow<AgentTaskTrace?>(null)
-    val activeTrace: StateFlow<AgentTaskTrace?> = _activeTrace.asStateFlow()
+    override val activeTrace: StateFlow<AgentTaskTrace?> = _activeTrace.asStateFlow()
 
-    val activeRamTier: RamCapabilityTier
+    override val activeRamTier: RamCapabilityTier
         get() = resourceGovernor.currentRamTier()
 
-    val activeRamProfile: RamCapabilityProfile
+    override val activeRamProfile: RamCapabilityProfile
         get() = resourceGovernor.currentRamProfile()
 
     private val stopRequested = AtomicBoolean(false)
@@ -60,7 +61,7 @@ class ActionLoopOrchestrator @Inject constructor(
     @Volatile
     private var pendingConfirmation: CompletableDeferred<Boolean>? = null
 
-    fun stop() {
+    override fun stop() {
         stopRequested.set(true)
         pendingConfirmation?.complete(false)
         pendingConfirmation = null
@@ -75,12 +76,12 @@ class ActionLoopOrchestrator @Inject constructor(
         }
     }
 
-    fun approvePendingStep() {
+    override fun approvePendingStep() {
         pendingConfirmation?.complete(true)
         pendingConfirmation = null
     }
 
-    fun rejectPendingStep() {
+    override fun rejectPendingStep() {
         pendingConfirmation?.complete(false)
         pendingConfirmation = null
     }
@@ -150,6 +151,11 @@ class ActionLoopOrchestrator @Inject constructor(
 
         // 4. Observe -> Plan -> Safety Gate -> Act -> Verify loop
         val maxSteps = minOf(profile.maxUiSteps, profile.maxStepsPerTask).coerceAtLeast(1)
+        var prevFingerprint: String? = null
+        var prevAction: AgentAction? = null
+        var consecutiveStuckCount = 0
+        var stuckHint: String? = null
+
         for (stepIdx in 1..maxSteps) {
             if (stopRequested.get()) {
                 trace = appendAndEmit(
@@ -176,6 +182,22 @@ class ActionLoopOrchestrator @Inject constructor(
             _activeTrace.value = trace
             val observation = uiActuator.observeScreen()
 
+            // Sensitive system screen safety guard
+            val sensitiveReason = detectSensitiveSystemScreen(observation)
+            if (sensitiveReason != null) {
+                trace = appendAndEmit(
+                    trace,
+                    AgentTaskStep(
+                        stepIndex = stepIdx,
+                        state = AgentStepState.FAILED,
+                        latencyMs = System.currentTimeMillis() - stepStart,
+                        outcome = sensitiveReason
+                    )
+                )
+                writeAuditReceipt(taskId, "ACTION_SENSITIVE_SCREEN_BLOCKED", sensitiveReason, RiskLevel.HIGH)
+                return trace
+            }
+
             if (stopRequested.get()) {
                 trace = appendAndEmit(
                     trace,
@@ -184,16 +206,17 @@ class ActionLoopOrchestrator @Inject constructor(
                 return trace
             }
 
-            // PLAN
+            // PLAN (with 1-shot self-correction on Invalid JSON or missing nodeId)
             trace = trace.copy(currentState = AgentStepState.PLANNING)
             _activeTrace.value = trace
-            val prompt = promptBuilder.build(
+            val basePrompt = promptBuilder.build(
                 goal = goal,
                 observation = observation,
                 recentSteps = trace.steps,
                 ramProfile = profile
             )
-            val rawPlan = llmManager.generateActionPlan(prompt)
+            val promptWithHint = if (stuckHint != null) "$basePrompt\n\n$stuckHint" else basePrompt
+            val rawPlan = llmManager.generateActionPlan(promptWithHint)
             if (rawPlan.isNullOrBlank()) {
                 trace = appendAndEmit(
                     trace,
@@ -207,7 +230,16 @@ class ActionLoopOrchestrator @Inject constructor(
                 return trace
             }
 
-            val parsed = actionPlanParser.parse(rawPlan)
+            var parsed = actionPlanParser.parse(rawPlan, observation = observation)
+            if (parsed is ActionParseResult.Invalid) {
+                val correctionPrompt =
+                    "$promptWithHint\n\nInvalid output: ${parsed.reason}. Return one valid JSON action using only nodeIds present in the current screen."
+                val retryRaw = llmManager.generateActionPlan(correctionPrompt)
+                if (!retryRaw.isNullOrBlank()) {
+                    parsed = actionPlanParser.parse(retryRaw, observation = observation)
+                }
+            }
+
             if (parsed is ActionParseResult.Invalid) {
                 trace = appendAndEmit(
                     trace,
@@ -237,6 +269,50 @@ class ActionLoopOrchestrator @Inject constructor(
 
             val successParse = parsed as ActionParseResult.Success
             val action = successParse.action
+
+            // Block OpenApp targeting blocked system installer / credential packages
+            if (action is AgentAction.OpenApp && action.packageName.lowercase() in BLOCKED_SYSTEM_PACKAGES) {
+                val blockedMsg = "Blocked sensitive system package: ${action.packageName}"
+                trace = appendAndEmit(
+                    trace,
+                    AgentTaskStep(
+                        stepIndex = stepIdx,
+                        state = AgentStepState.FAILED,
+                        action = action,
+                        latencyMs = System.currentTimeMillis() - stepStart,
+                        outcome = blockedMsg
+                    )
+                )
+                writeAuditReceipt(taskId, "ACTION_SENSITIVE_SCREEN_BLOCKED", blockedMsg, RiskLevel.HIGH)
+                return trace
+            }
+
+            // Screen-Diff Stuck Guard
+            val currentFingerprint = fingerprintScreen(observation)
+            if (currentFingerprint != null && currentFingerprint == prevFingerprint && action == prevAction) {
+                consecutiveStuckCount++
+                if (consecutiveStuckCount >= 2) {
+                    val stuckMsg = "Screen unchanged after repeated attempts"
+                    trace = appendAndEmit(
+                        trace,
+                        AgentTaskStep(
+                            stepIndex = stepIdx,
+                            state = AgentStepState.FAILED,
+                            action = action,
+                            latencyMs = System.currentTimeMillis() - stepStart,
+                            outcome = stuckMsg
+                        )
+                    )
+                    writeAuditReceipt(taskId, "ACTION_STUCK_ABORTED", stuckMsg, RiskLevel.LOW)
+                    return trace
+                }
+                stuckHint = "Screen did not change; try a different node, Scroll, or Back"
+            } else {
+                consecutiveStuckCount = 0
+                stuckHint = null
+            }
+            prevFingerprint = currentFingerprint
+            prevAction = action
 
             if (action is AgentAction.CompleteTask) {
                 trace = appendAndEmit(
@@ -421,7 +497,43 @@ class ActionLoopOrchestrator @Inject constructor(
         }
     }
 
+    private fun detectSensitiveSystemScreen(observation: ScreenObservation?): String? {
+        if (observation == null) return null
+        val pkg = observation.packageName.lowercase()
+        if (pkg in BLOCKED_SYSTEM_PACKAGES) {
+            return "Blocked sensitive system package: ${observation.packageName}"
+        }
+        if (pkg == "com.android.settings") {
+            val combinedText = observation.nodes.joinToString(" ") {
+                listOfNotNull(it.text, it.contentDescription).joinToString(" ")
+            }.lowercase()
+            if (SENSITIVE_SETTINGS_KEYWORDS.any { combinedText.contains(it) }) {
+                return "Blocked sensitive Settings sub-screen (Accessibility/Security/Admin)"
+            }
+        }
+        return null
+    }
+
+    private fun fingerprintScreen(observation: ScreenObservation?): String? {
+        if (observation == null) return null
+        return buildString {
+            append(observation.packageName).append('|')
+            observation.nodes.forEach { n ->
+                append(n.nodeId).append(':').append(n.text.orEmpty()).append(':').append(n.contentDescription.orEmpty()).append(';')
+            }
+        }
+    }
+
     companion object {
+        private val BLOCKED_SYSTEM_PACKAGES = setOf(
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.credentialmanager",
+            "com.android.systemui.biometric"
+        )
+        private val SENSITIVE_SETTINGS_KEYWORDS = listOf(
+            "accessibility", "device admin", "biometric", "fingerprint", "screen lock", "credential"
+        )
         private val IRREVERSIBLE_KEYWORDS = listOf(
             "send", "pay", "purchase", "delete", "transfer", "confirm"
         )

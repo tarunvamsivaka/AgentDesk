@@ -2,6 +2,8 @@ package com.agentdesk.agent.action
 
 import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.core.common.agent.AgentAction
+import com.agentdesk.core.common.agent.ScreenObservation
+import com.agentdesk.core.common.agent.UiNodeSnapshot
 import com.agentdesk.core.common.model.RiskLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -85,5 +87,23 @@ class ActionPlanParserTest {
 
         val badScroll = parser.parse("""{"action": "ui_scroll", "direction": "diagonal"}""")
         assertTrue(badScroll is ActionParseResult.Invalid)
+    }
+
+    @Test
+    fun `repairs trailing commas and validates nodeIds against ScreenObservation`() {
+        val observation = ScreenObservation(
+            packageName = "com.whatsapp",
+            nodes = listOf(UiNodeSnapshot(nodeId = 1, className = "TextView", text = "TARUN", clickable = true))
+        )
+        val withTrailingComma = """```json
+            {"action": "ui_tap", "nodeId": 1, "label": "TARUN",}
+            ```"""
+        val valid = parser.parse(withTrailingComma, observation = observation)
+        assertTrue(valid is ActionParseResult.Success)
+
+        val missingNode = """{"action": "ui_tap", "nodeId": 42, "label": "Ghost"}"""
+        val invalid = parser.parse(missingNode, observation = observation)
+        assertTrue(invalid is ActionParseResult.Invalid)
+        assertTrue((invalid as ActionParseResult.Invalid).reason.contains("42"))
     }
 }
