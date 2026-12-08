@@ -49,7 +49,7 @@ open class ContactResolver @Inject constructor(
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
                 PackageManager.PERMISSION_GRANTED
 
-    suspend fun resolve(input: String): Resolution = withContext(Dispatchers.IO) {
+    open suspend fun resolve(input: String): Resolution = withContext(Dispatchers.IO) {
         val trimmed = input.trim()
         if (looksLikePhoneNumber(trimmed)) {
             return@withContext Resolution.IsNumber(trimmed)

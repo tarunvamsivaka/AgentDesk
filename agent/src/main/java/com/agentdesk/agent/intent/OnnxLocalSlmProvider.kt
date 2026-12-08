@@ -162,7 +162,7 @@ class OnnxLocalSlmProvider(
     private val resourceGovernor: ResourceGovernor,
     private val customModelsDir: File? = null,
     private val runtime: LocalLlmRuntime? = if (context != null) MediaPipeLlmRuntime(context) else null,
-    private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS
+    private val idleTimeoutMs: Long? = null
 ) : OnDeviceInferenceProvider, AutoCloseable {
 
     @Inject
@@ -207,6 +207,10 @@ class OnnxLocalSlmProvider(
     private var idleUnloadJob: Job? = null
 
     internal val sha256ComputeCount = AtomicInteger(0)
+
+    init {
+        resourceGovernor.registerSlmEvictionCallback { close() }
+    }
 
     companion object {
         const val DEFAULT_IDLE_TIMEOUT_MS = 120_000L
@@ -509,11 +513,12 @@ class OnnxLocalSlmProvider(
     }
 
     private fun resetIdleTimer() {
-        if (idleTimeoutMs <= 0L) return
+        val effectiveTimeoutMs = idleTimeoutMs ?: resourceGovernor.currentRamProfile().idleUnloadMs
+        if (effectiveTimeoutMs <= 0L) return
         synchronized(idleLock) {
             idleUnloadJob?.cancel()
             idleUnloadJob = idleScope.launch {
-                delay(idleTimeoutMs)
+                delay(effectiveTimeoutMs)
                 releaseResources()
             }
         }

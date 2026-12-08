@@ -307,7 +307,7 @@ class LiteRtEmbeddingGenerator(
 
     fun calculateOptimalBatchSize(): Int {
         if (resourceGovernor == null) return 16
-        return if (resourceGovernor.canIndex()) {
+        return if (resourceGovernor.prepareForEmbedding()) {
             resourceGovernor.resolveOptimalBatchSize()
         } else {
             4

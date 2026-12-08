@@ -151,6 +151,14 @@ fun HealthScreen(
             thermalLabel = thermalLabel
         )
 
+        state.ramCapabilityTier?.let { ramTier ->
+            RamCapabilityCard(
+                tierName = state.ramTierDisplayName.ifBlank { ramTier.name },
+                tierCode = ramTier.name,
+                capabilities = state.unlockedCapabilities
+            )
+        }
+
         // On-demand privacy-safe local diagnostics export button
         OutlinedButton(
             onClick = {
@@ -286,6 +294,66 @@ private fun TierCard(tier: String, thermalLabel: String) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RamCapabilityCard(
+    tierName: String,
+    tierCode: String,
+    capabilities: List<String>
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "RAM Capability Tier: $tierName ($tierCode)"
+            },
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "RAM Capability Profile",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = tierCode,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = tierName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            if (capabilities.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                capabilities.forEach { capability ->
+                    Text(
+                        text = "• $capability",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
             }
         }
     }

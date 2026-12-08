@@ -1,9 +1,6 @@
 package com.agentdesk.agent.di
 
 import android.content.Context
-import com.agentdesk.agent.habit.HabitPredictionEngine
-import com.agentdesk.agent.habit.HabitTimeWindows
-import com.agentdesk.agent.habit.HourOfDayProvider
 import com.agentdesk.agent.intent.AiCorePromptApiEngine
 import com.agentdesk.agent.intent.CascadingOnDeviceLlmManager
 import com.agentdesk.agent.intent.DeterministicRuleFallback
@@ -21,7 +18,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import java.util.Calendar
 import javax.inject.Singleton
 
 @Module
@@ -72,21 +68,4 @@ object AgentModule {
         resourceGovernor = resourceGovernor,
         profiler = profiler
     )
-
-    @Provides
-    @Singleton
-    fun provideHourOfDayProvider(): HourOfDayProvider =
-        HourOfDayProvider { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-
-    @Provides
-    @Singleton
-    fun provideHabitTimeWindows(): HabitTimeWindows = HabitTimeWindows()
-
-    @Provides
-    @Singleton
-    fun provideHabitPredictionEngine(
-        habitDao: com.agentdesk.core.persistence.dao.UserHabitDao,
-        hourProvider: HourOfDayProvider,
-        timeWindows: HabitTimeWindows
-    ): HabitPredictionEngine = HabitPredictionEngine(habitDao, hourProvider, timeWindows)
 }

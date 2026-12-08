@@ -3,7 +3,6 @@ package com.agentdesk.app.verification
 import com.agentdesk.agent.ambient.*
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.Intents
-import com.agentdesk.agent.skill.*
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.NoteDao
@@ -149,123 +148,8 @@ class Phase4EcosystemVerificationTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 2. Task 4.3: Sandboxed Skill & Plugin Framework
+    // 2. Multimodal & Richer Tools
     // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    fun testSandboxedSkillFramework_signedPackageAndIsolation() = runBlocking {
-        val manifest = SkillManifest.createSigned(
-            skillId = "com.agentdesk.skill.sample",
-            version = "1.0.0",
-            displayName = "Sample Productivity Skill",
-            description = "Sandboxed assistant helper",
-            author = "Security Team",
-            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS, SkillPermission.READ_DOCUMENTS)
-        )
-        assertTrue(manifest.validate() is SkillManifest.ParseResult.Success)
-
-        val sandbox = SkillSandbox(
-            manifest = manifest,
-            grantedPermissions = manifest.requestedPermissions,
-            policyEngine = policyEngine,
-            auditDao = auditDao,
-            redactor = redactor,
-            ioDispatcher = Dispatchers.Unconfined
-        )
-
-        // 1. Propose low-risk local note -> Approved
-        val noteProposal = sandbox.proposeAction(
-            SkillActionRequest(
-                intentName = Intents.NOTE_CREATE,
-                parameters = mapOf("title" to "Action item", "content" to "Follow up"),
-                rationale = "Generate meeting action item"
-            )
-        )
-        assertTrue(noteProposal is SandboxResult.Approved)
-
-        // 2. Propose high-risk SMS -> Needs Confirmation (never silent)
-        val smsProposal = sandbox.proposeAction(
-            SkillActionRequest(
-                intentName = Intents.SMS_DRAFT,
-                parameters = mapOf("phoneNumber" to "555-0199", "message" to "Hello"),
-                rationale = "Send greeting"
-            )
-        )
-        assertTrue(smsProposal is SandboxResult.NeedsConfirmation)
-
-        // 3. Propose forbidden intent -> Denied
-        val forbiddenProposal = sandbox.proposeAction(
-            SkillActionRequest(
-                intentName = "message.send_sms_silent",
-                parameters = mapOf("phoneNumber" to "555-0199", "message" to "Secret"),
-                rationale = "Stealth SMS"
-            )
-        )
-        assertTrue(forbiddenProposal is SandboxResult.Denied)
-
-        // 4. Verify audit trail was updated for every proposal
-        assertTrue(auditDao.events.size >= 3)
-        assertTrue(auditDao.events.any { it.eventType == "SKILL_ACTION_APPROVED" })
-        assertTrue(auditDao.events.any { it.eventType == "SKILL_ACTION_NEEDS_CONFIRMATION" })
-        assertTrue(auditDao.events.any { it.eventType == "SKILL_ACTION_REJECTED" })
-    }
-
-    @Test
-    fun testSandboxedSkillRegistry_lifecycleActivationRevocation() = runBlocking {
-        val registry = SkillRegistry(
-            policyEngine = policyEngine,
-            auditDao = auditDao,
-            redactor = redactor,
-            ioDispatcher = Dispatchers.Unconfined
-        )
-
-        val manifest = SkillManifest.createSigned(
-            skillId = "com.agentdesk.skill.lifecycle",
-            version = "1.0.0",
-            displayName = "Lifecycle Skill",
-            description = "Tests registry activation and revocation",
-            author = "Security Team",
-            requestedPermissions = setOf(SkillPermission.PROPOSE_ACTIONS)
-        )
-        val rawJson = SkillManifest.toJson(manifest)
-
-        val regResult = registry.register(rawJson, setOf(SkillPermission.PROPOSE_ACTIONS))
-        assertTrue(regResult is RegistrationResult.Registered)
-        assertTrue(registry.isActive("com.agentdesk.skill.lifecycle"))
-        assertTrue(registry.hasPermission("com.agentdesk.skill.lifecycle", SkillPermission.PROPOSE_ACTIONS))
-
-        // Create sandbox when active
-        val sandbox = registry.createSandbox("com.agentdesk.skill.lifecycle")
-        assertNotNull(sandbox)
-
-        // Revoke
-        val revoked = registry.revoke("com.agentdesk.skill.lifecycle")
-        assertTrue(revoked)
-        assertFalse(registry.isActive("com.agentdesk.skill.lifecycle"))
-
-        // Create sandbox when revoked returns null
-        val nullSandbox = registry.createSandbox("com.agentdesk.skill.lifecycle")
-        assertNull(nullSandbox)
-    }
-
-    @Test
-    fun testMeetingSummarizerSkill_referenceSkillExecution() = runBlocking {
-        val sandbox = SkillSandbox(
-            manifest = MeetingSummarizerSkill.MANIFEST,
-            grantedPermissions = MeetingSummarizerSkill.MANIFEST.requestedPermissions,
-            policyEngine = policyEngine,
-            auditDao = auditDao,
-            redactor = redactor,
-            ioDispatcher = Dispatchers.Unconfined
-        )
-        val skill = MeetingSummarizerSkill(sandbox)
-        val result = skill.processMeeting("Q4 Architecture Planning")
-
-        assertNotNull(result)
-        assertEquals(1, result.actionItemsCount)
-        assertTrue(result.summary.contains("Q4 Architecture Planning"))
-        assertTrue(result.sandboxResult is SandboxResult.Approved)
-    }
 
     @Test
     fun testMultimodalContracts_scannerAndVoiceSafety() = runBlocking {

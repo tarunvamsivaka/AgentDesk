@@ -37,7 +37,7 @@ import javax.inject.Singleton
  * Entry point for all incoming commands.
  *
  * Supports:
- * 1. 4-Tier Intent Recognition Hierarchy (Regex -> Habit -> SLM -> Fallback)
+ * 1. 3-Tier Intent Recognition Hierarchy (Regex -> SLM -> Fallback)
  * 2. Multi-step Task DAG Decomposition & Checkpoint Recovery via [TaskDao]
  * 3. Human-in-the-Loop (HITL) Pause & Resume on high-risk intents
  * 4. Cryptographic Audit Receipt Chaining via [AuditReceiptSigner]
@@ -54,7 +54,6 @@ open class CommandGateway @Inject constructor(
     private val dispatcher: CoroutineDispatcher,
     private val llmManager: com.agentdesk.agent.intent.OnDeviceLlmManager,
     private val resourceGovernor: ResourceGovernor,
-    private val habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine,
     private val taskDao: TaskDao,
     private val confirmationDao: ConfirmationDao,
     private val auditReceiptSigner: AuditReceiptSigner
@@ -74,7 +73,6 @@ open class CommandGateway @Inject constructor(
         dispatcher: CoroutineDispatcher,
         llmManager: com.agentdesk.agent.intent.OnDeviceLlmManager = com.agentdesk.agent.intent.DefaultOnDeviceLlmManager(),
         resourceGovernor: ResourceGovernor? = null,
-        habitPredictionEngine: com.agentdesk.agent.habit.HabitPredictionEngine? = null,
         taskDao: TaskDao? = null,
         confirmationDao: ConfirmationDao? = null,
         auditReceiptSigner: AuditReceiptSigner = com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner(null),
@@ -89,7 +87,6 @@ open class CommandGateway @Inject constructor(
         dispatcher = dispatcher,
         llmManager = llmManager,
         resourceGovernor = resourceGovernor ?: ResourceGovernor(NoOpDeviceProfiler()),
-        habitPredictionEngine = habitPredictionEngine ?: FakeHabitPredictionEngine(),
         taskDao = taskDao ?: NoOpTaskDao(),
         confirmationDao = confirmationDao ?: NoOpConfirmationDao(),
         auditReceiptSigner = auditReceiptSigner
@@ -939,17 +936,6 @@ open class CommandGateway @Inject constructor(
             )
         }
 
-        // Habit prediction boost
-        val boosted = habitPredictionEngine.boostIntentIfHabitual(normalized)
-        if (boosted != null && boosted.confidence >= CONFIDENCE_THRESHOLD) {
-            return IntentResolution(
-                boosted.intentName,
-                boosted.entities,
-                boosted.confidence,
-                tier = "Tier 0: Deterministic Rules"
-            )
-        }
-
         // Tier 1 & 2: On-device SLM
         val throttled = thermalThrottled || !resourceGovernor.canRunLlm()
         val slmResult = llmManager.classifyIntent(normalized, thermalThrottled = throttled)
@@ -1077,19 +1063,6 @@ private class NoOpConfirmationDao : ConfirmationDao {
     override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {}
     override suspend fun deleteAll() {}
 }
-
-private class FakeHabitPredictionEngine : com.agentdesk.agent.habit.HabitPredictionEngine(
-    object : com.agentdesk.core.persistence.dao.UserHabitDao {
-        override fun observeTopHabitsForHour(hourOfDay: Int, limit: Int) = kotlinx.coroutines.flow.emptyFlow<List<com.agentdesk.core.persistence.entity.UserHabitEntity>>()
-        override suspend fun getTopHabitsForHour(hourOfDay: Int, limit: Int) = emptyList<com.agentdesk.core.persistence.entity.UserHabitEntity>()
-        override suspend fun getHabit(packageName: String, hourOfDay: Int) = null
-        override suspend fun getHabitForIntent(intent: String, hourOfDay: Int) = null
-        override suspend fun insertOrUpdate(habit: com.agentdesk.core.persistence.entity.UserHabitEntity) = 0L
-        override suspend fun insertAll(habits: List<com.agentdesk.core.persistence.entity.UserHabitEntity>) {}
-        override suspend fun deleteAll() {}
-    },
-    hourProvider = { 12 }
-)
 
 private class NoOpDeviceProfiler : DeviceProfiler() {
     override fun classifyTier(): com.agentdesk.core.common.model.DeviceTier = com.agentdesk.core.common.model.DeviceTier.FULL

@@ -6,6 +6,8 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import com.agentdesk.core.common.model.DeviceTier
+import com.agentdesk.core.common.model.RamCapabilityProfile
+import com.agentdesk.core.common.model.RamCapabilityTier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -194,6 +196,12 @@ open class DeviceProfiler @Inject constructor(
         availStorageMb: Long,
         cores: Int
     ): DeviceTier = Companion.classifyTier(availRamMb, totalRamMb, availStorageMb, cores)
+
+    open fun classifyRamTier(): RamCapabilityTier =
+        RamCapabilityProfile.classifyRamMb(getTotalRamMb())
+
+    open fun ramCapabilityProfile(): RamCapabilityProfile =
+        RamCapabilityProfile.forTier(classifyRamTier())
 
     /** Builds a DeviceCapabilitySnapshotEntity representing the current device state. */
     open fun buildSnapshot(): com.agentdesk.core.persistence.entity.DeviceCapabilitySnapshotEntity {

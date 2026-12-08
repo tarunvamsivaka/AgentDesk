@@ -1,6 +1,8 @@
 package com.agentdesk.core.device
 
 import com.agentdesk.core.common.model.DeviceTier
+import com.agentdesk.core.common.model.RamCapabilityProfile
+import com.agentdesk.core.common.model.RamCapabilityTier
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -18,6 +20,33 @@ import javax.inject.Singleton
 class ResourceGovernor @Inject constructor(
     private val profiler: DeviceProfiler
 ) {
+    @Volatile
+    private var slmEvictionCallback: (() -> Unit)? = null
+
+    fun currentRamTier(): RamCapabilityTier = profiler.classifyRamTier()
+
+    fun currentRamProfile(): RamCapabilityProfile = profiler.ramCapabilityProfile()
+
+    /**
+     * Registers a callback (e.g. from OnnxLocalSlmProvider) to evict the loaded SLM
+     * from RAM when embedding indexing starts on < 10 GB devices.
+     */
+    fun registerSlmEvictionCallback(callback: () -> Unit) {
+        slmEvictionCallback = callback
+    }
+
+    /**
+     * Enforces [RamCapabilityProfile.allowConcurrentEmbedding]:
+     * on devices with < 10 GB RAM, evicts any loaded SLM before LiteRT indexing starts.
+     * Returns true if indexing is permitted to proceed.
+     */
+    fun prepareForEmbedding(): Boolean {
+        if (!canIndex()) return false
+        if (!currentRamProfile().allowConcurrentEmbedding) {
+            slmEvictionCallback?.invoke()
+        }
+        return true
+    }
 
     /**
      * Returns true if background indexing is currently permitted.

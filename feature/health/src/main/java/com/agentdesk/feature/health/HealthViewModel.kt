@@ -5,6 +5,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.common.model.DeviceTier
+import com.agentdesk.core.common.model.RamCapabilityProfile
+import com.agentdesk.core.common.model.RamCapabilityTier
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.LocalDiagnosticsManager
 import com.agentdesk.core.persistence.dao.DeviceDao
@@ -31,7 +33,10 @@ data class HealthUiState(
     val batteryPercent: Int = 0,
     val isCharging: Boolean = false,
     val thermalStatus: Int = 0,
-    val deviceTier: DeviceTier? = null
+    val deviceTier: DeviceTier? = null,
+    val ramCapabilityTier: RamCapabilityTier? = null,
+    val ramTierDisplayName: String = "",
+    val unlockedCapabilities: List<String> = emptyList()
 )
 
 /**
@@ -89,13 +94,17 @@ class HealthViewModel(
             val newState = withContext(ioDispatcher) {
                 val tier = deviceDao.latestCapabilitySnapshot()?.deviceTier
                     ?: deviceProfiler.classifyTier()
+                val ramProfile = deviceProfiler.ramCapabilityProfile()
                 HealthUiState(
                     freeStorageMb = deviceProfiler.getAvailableStorageMb(),
                     totalStorageMb = deviceProfiler.getTotalStorageMb(),
                     batteryPercent = deviceProfiler.getBatteryPercent(),
                     isCharging = deviceProfiler.isCharging(),
                     thermalStatus = deviceProfiler.getThermalStatus(),
-                    deviceTier = tier
+                    deviceTier = tier,
+                    ramCapabilityTier = ramProfile.tier,
+                    ramTierDisplayName = ramProfile.displayName,
+                    unlockedCapabilities = ramProfile.unlockedCapabilities()
                 )
             }
             _uiState.value = newState
