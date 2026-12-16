@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.agentdesk"
-version = "3.0.0-rc1"
+version = "3.0.0-rc2"
 
 tasks.withType<org.cyclonedx.gradle.CycloneDxTask>().configureEach {
     includeConfigs.set(listOf("releaseRuntimeClasspath"))
@@ -28,10 +28,10 @@ android {
         targetSdk = 35
         val appVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
             ?: System.getenv("VERSION_CODE")?.toIntOrNull()
-            ?: 16
+            ?: 17
         val appVersionName = (project.findProperty("versionName") as? String)
             ?: System.getenv("VERSION_NAME")
-            ?: "3.0.0-rc1"
+            ?: "3.0.0-rc2"
 
         versionCode = appVersionCode
         versionName = appVersionName

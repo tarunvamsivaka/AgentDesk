@@ -1,3 +1,10 @@
+## [3.0.0-rc2] - 2026-12-16
+
+### Consumer v1.0 Remediation, Security Hardening & UX Overhaul
+- *(p0-core)* Remove `AgentDeskAccessibilityService`, `AccessibilityUiAutomationActuator`, and `ActionOverlayController` (`0` `BIND_ACCESSIBILITY_SERVICE`, `0` `SYSTEM_ALERT_WINDOW`); route standard OS intents through `CommandGateway` for 4 GB+ devices; wire `FastPathMessageRouter` + `DirectMessagePolicyGate` + `PolicyEngine.evaluate()` across `ChatViewModel` and `ActionLoopOrchestrator`; remove `MlKitPromptApiProvider` echo stub; populate production quantized vectors in `IndexWorker` and optimize `:knowledge` retrieval stress tests
+- *(p1-security)* Enforce fail-closed `AndroidKeyStore` initialization in `KeyStoreManager` and `DefaultDatabasePassphraseProvider`; add `<untrusted_screen_context>` prompt-injection delimiters, goal PII redaction, and banking/UPI/authenticator package blocking; add `AppLockState.LOADING`, lockout check before biometrics, `600,000` PBKDF2 rounds, and key buffer wiping in `AppLockManager` + `VaultManager`; fail closed on unavailable offline voice in `OfflineVoiceController`; complete `clearAllUserData()` / `deleteAllLocalData()` wipe, `importVault()` forbidden-intent rejection, quarantine cleanup, pre-chunk `Redactor` PEM scrubbing, and single `goAsync()` in `AgentDeskAppWidgetProvider`
+- *(ux-polish)* Overhaul `ChatScreen`, `HealthScreen`, `OnboardingScreen`, and `SettingsScreen` for everyday consumer UX; adopt `collectAsStateWithLifecycle()` across all 5 feature modules; enforce `RamCapabilityProfile.maxModelSizeMb` and `canRunLlm()` in `OnnxLocalSlmProvider`; fix lint/compiler warnings and sync repository docs; bump `versionCode = 17`, `versionName = "3.0.0-rc2"` (`915` passing unit tests across `116` suites)
+
 ## [3.0.0-rc1] - 2026-12-08
 
 ### ⚡ Action-First Mobile Agent & 4-Tier RAM Engine

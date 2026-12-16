@@ -15,7 +15,7 @@ class AgentDeskAppWidgetProviderTest {
     @Test
     fun `AppWidgetProvider inherits BroadcastReceiver goAsync contract`() {
         val provider = AgentDeskAppWidgetProvider()
-        assertTrue(provider is BroadcastReceiver)
+        assertTrue(BroadcastReceiver::class.java.isAssignableFrom(provider::class.java))
         val goAsyncMethod: Method = BroadcastReceiver::class.java.getMethod("goAsync")
         assertTrue(goAsyncMethod.returnType == BroadcastReceiver.PendingResult::class.java)
     }

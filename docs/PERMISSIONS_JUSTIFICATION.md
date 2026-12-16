@@ -33,8 +33,8 @@ The table below outlines every permission declared in `app/src/main/AndroidManif
 | `android.permission.READ_MEDIA_AUDIO` | Dangerous (Runtime) | Share Bridge / Audio Note Player | User-initiated playback of shared local audio notes (API 33+). |
 | `android.permission.POST_NOTIFICATIONS` | Dangerous (Runtime) | System Notifications | Alerting user when background document indexing completes or when multi-step tasks require confirmation (API 33+). |
 | `android.permission.USE_BIOMETRIC` | Normal (Install-Time) | `AppLockManager` | Biometric authentication (fingerprint / face) for unlocking the application and accessing private vaults. |
-| `android.permission.USE_FINGERPRINT` | Normal (Install-Time, Legacy) | `AppLockManager` | Legacy biometric authentication fallback for devices on Android 9/10 (API 28–29). |
-| `android.permission.PACKAGE_USAGE_STATS` | Special Access (AppOps) | Ambient Habit Tracker (`HabitDao`) | Modeling ambient routines (e.g., typical app launch times) to offer contextual local suggestions. |
+| `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` | Special Access (Opt-In Service) | `AgentDeskNotificationListenerService` | Optional quick-reply helper (`RemoteInput`) and local message search for user-selected messaging apps (disabled by default). |
+| `android.permission.BIND_SCREENING_SERVICE` | Special Access (Opt-In Role) | `AgentDeskCallScreeningService` | Optional local caller context helper surfacing relevant notes on incoming calls (disabled by default). |
 
 ---
 
@@ -208,12 +208,11 @@ The table below outlines every permission declared in `app/src/main/AndroidManif
 
 ---
 
-### 3.7 `android.permission.USE_BIOMETRIC` & `USE_FINGERPRINT`
+### 3.7 `android.permission.USE_BIOMETRIC`
 
-* **Manifest Declarations:**
+* **Manifest Declaration:**
   ```xml
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-  <uses-permission android:name="android.permission.USE_FINGERPRINT" />
   ```
 * **Protection Level:** Normal (Install-Time)
 * **Triggering Features:** `AppLockManager`, `LockScreen`, Vault Export Authentication
@@ -228,25 +227,13 @@ The table below outlines every permission declared in `app/src/main/AndroidManif
 
 ---
 
-### 3.8 `android.permission.PACKAGE_USAGE_STATS` (Special Access)
+### 3.8 Opt-In System Services (`BIND_NOTIFICATION_LISTENER_SERVICE` & `BIND_SCREENING_SERVICE`)
 
-* **Manifest Declaration:**
-  ```xml
-  <uses-permission
-      android:name="android.permission.PACKAGE_USAGE_STATS"
-      tools:ignore="ProtectedPermissions" />
-  ```
-* **Protection Level:** Special App Access (AppOps `android:package_usage_stats`)
-* **Triggering Features:** Ambient Habit Modeling (`HabitDao`, `UserHabitStatsEntity`)
-* **Exact Android APIs Invoked:** `UsageStatsManager.queryUsageStats()`
-* **User Rationale & Benefit:**  
-  Allows the copilot to recognize ambient usage routines (for example, recognizing that the user regularly opens a work calendar at 9:00 AM or a music app at 6:00 PM), allowing proactive local action suggestions.
+* **Service Declarations:** Declared on `AgentDeskNotificationListenerService` and `AgentDeskCallScreeningService` in `app/src/main/AndroidManifest.xml`, gated behind system-enforced bind permissions and disabled by default in `SuperAgentPreferencesRepository`.
+* **User Rationale & Benefit:** Enables the optional **Smart Message & Caller Helper** (quick-reply via `RemoteInput` and local caller context notes) only when explicitly enabled by the user in Android Settings and AgentDesk Settings.
 * **Privacy & Security Controls:**
-  * **Strictly Local Aggregation:** Usage events are aggregated into integer counters and frequency buckets stored in `user_habit_stats`.
-  * **No Telemetry:** Usage statistics are never uploaded or shared.
-* **Offline Degradation Behavior:**
-  * **When Denied:** This permission is NOT granted at install; the user must explicitly toggle it in **Android Settings &rarr; Apps &rarr; Special app access &rarr; Usage access**.
-  * **Degradation:** If the user does not grant this special permission, ambient habit modeling is disabled. The copilot operates purely in reactive on-demand mode without habit suggestions.
+  * Zero cloud egress; all captured message text is scrubbed by `Redactor` and subject to automatic retention pruning.
+  * When disabled or ungranted, AgentDesk degrades gracefully and uses manual confirmation-gated deep-links (`smsto:`, WhatsApp) instead.
 
 ---
 

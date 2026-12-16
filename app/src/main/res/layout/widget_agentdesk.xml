@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginStart="8dp"
-            android:text="Ask or command AgentDesk..."
+            android:text="@string/widget_prompt_hint"
             android:textColor="#CCCCCC"
             android:textSize="14sp" />
 
@@ -38,7 +38,7 @@
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:src="@android:drawable/ic_btn_speak_now"
-            android:contentDescription="Voice Command" />
+            android:contentDescription="@string/widget_voice_command" />
     </LinearLayout>
 
     <ImageView
@@ -62,7 +62,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Notes: 0"
+            android:text="@string/widget_notes_default"
             android:textColor="#FFFFFF"
             android:textSize="12sp" />
 
@@ -70,7 +70,7 @@
             android:id="@+id/widget_pending_alert"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Pending Actions: 0"
+            android:text="@string/widget_pending_default"
             android:textColor="#FFB74D"
             android:textSize="12sp"
             android:textStyle="bold" />

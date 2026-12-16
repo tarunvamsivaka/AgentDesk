@@ -53,7 +53,7 @@ class HealthViewModel(
     private val deviceProfiler: DeviceProfiler,
     private val deviceDao: DeviceDao,
     private val localDiagnosticsManager: LocalDiagnosticsManager? = null,
-    private val context: Context,
+    @Suppress("UNUSED_PARAMETER") context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     coroutineScope: CoroutineScope? = null
 ) : ViewModel() {

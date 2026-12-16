@@ -210,7 +210,7 @@ data class DocumentBounds(
     val confidence: Float
 ) {
     val description: String get() =
-        "TL=$topLeft TR=$topRight BL=$bottomLeft BR=$bottomRight (confidence=${String.format("%.2f", confidence)})"
+        "TL=$topLeft TR=$topRight BL=$bottomLeft BR=$bottomRight (confidence=${String.format(java.util.Locale.US, "%.2f", confidence)})"
 }
 
 /**

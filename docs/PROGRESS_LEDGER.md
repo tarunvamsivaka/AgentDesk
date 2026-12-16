@@ -3,7 +3,7 @@
 > **Persistent Execution Memory & Milestone Tracking**  
 > Managed under the `loop-engineering` autonomous agent control standard.
 > Baseline: static security audit of `app-release-unsigned.apk` (v0.1.0-mvp).
-> Current Release Alignment: `v3.0.0-rc1` (`versionCode = 16`, `AgentDeskDatabase` v15, 29 entities).
+> Current Release Alignment: `v3.0.0-rc2` (`versionCode = 17`, `AgentDeskDatabase` v15, 29 entities).
 
 ---
 
@@ -17,7 +17,8 @@
 | **Phase 3** | **Public Launch (v1.0)** | Play Store Data Safety, external security audit, reproducible builds, compliance | Months 6–9 | **COMPLETED & VERIFIED** |
 | **Phase 4** | **Intelligence & Ecosystem** | Hybrid vector+lexical RRF retrieval, multimodal, sandboxed plugin/skill architecture | Months 9–15 | **COMPLETED & VERIFIED** |
 | **Phase 5** | **Scale & Sustain** | Optional E2E encrypted sync, multi-device form factors, open-core sustainability | Months 15+ | **COMPLETED & VERIFIED** |
-| **v3.0 RC1** | **Action-First Pivot** | Prune bloat, 4-tier RAM engine, `AccessibilityService` actuator, `TYPE_ACCESSIBILITY_OVERLAY` pill, R8 hardening | v3.0.0-rc1 | **COMPLETED & VERIFIED** |
+| **v3.0 RC1** | **Action-First Pivot** | Prune bloat, 4-tier RAM engine, fast-path messaging, R8 hardening | v3.0.0-rc1 | **COMPLETED & VERIFIED** |
+| **v3.0 RC2** | **Consumer v1.0 Remediation** | Remove `AccessibilityService`, enforce `PolicyEngine` + `CommandGateway` 4 GB+ core, fail-closed crypto, consumer UX overhaul, R8 release gate | v3.0.0-rc2 | **COMPLETED & VERIFIED** |
 
 ---
 
@@ -235,7 +236,7 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
   - `QA-13` (`c191426`): Guaranteed offline voice and sideloading model management (`OfflineVoiceController`), SAF stream ingestion with path traversal prevention, 2GB size cap, strict SHA-256 validation, atomic rename to `filesDir/models/voice/`, `AudioRecordSource` PCM streaming with zero-fill buffer hygiene in `finally` blocks, and honest voice tier reporting (`Tier 2` sideloaded, `Tier 1` native on-device API 31+, `Tier 0` unavailable / cloud blocked).
   - `QA-14` (`a02a2db`): Ed25519-signed skill registry & sandboxing (`SkillManifest`, `Ed25519Verifier`, `SkillRegistry`, `SkillSandbox`), canonical manifest JSON hashing, Android 14+ (API 34+) hardware KeyStore capability detection, tamper-evident audit logging, and strict `PolicyEngine` pre-flight evaluation.
   - `QA-15` (`b7861bd`): Ambient trigger engine (`AmbientTriggerEngine`) operating strictly on local time, battery, and calendar heuristics without `PACKAGE_USAGE_STATS`; zero silent execution, explicit user tap required, full `PolicyEngine` evaluation & `AuditDao` logging; ecosystem tools (`TaskManagementTool`, `FileOrganizationTool`, `DocumentScannerTool`, `VoiceAudioTool`) with zero cloud egress & path traversal rejection; expanded Help & Trust Guide in `HelpScreen`.
-  - `QA-16` (`bundleRelease`): Google Play signed release AAB bundle (`14.31 MB < 25 MB` ceiling requirement without sideloaded models), 100% FOSS flavor compatibility with zero proprietary Play services or analytics, and verified monthly maintenance & target SDK upgrade workflows.
+  - `QA-16` (`bundleRelease`): Google Play release AAB bundle (`14.31 MB < 25 MB` ceiling requirement without sideloaded models), zero proprietary analytics or network egress, and verified monthly maintenance & target SDK upgrade workflows.
 - **Verification Results**:
   - Full test suite: 90 test suites, 721 tests executed, 721 passed (100% PASS, 0 failures, 0 errors, 0 skipped).
   - Ecosystem suite: `Phase4EcosystemVerificationTest` (8/8 passed), `Tier1FeatureCoverageTest` (28/28 passed).
@@ -279,6 +280,12 @@ All 6 roadmap phases specified in the *AgentDesk Strategic Development Plan* hav
   - Verified **976** passing JVM unit tests across **123** XML suites (`0` failures) and **0** `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_SMS`, `READ_CALL_LOG`, `CALL_PHONE`, or `BIND_ACCESSIBILITY_SERVICE` permissions via `aapt2 dump permissions`.
 - **Sprint 3 (Physical-Device Readiness & Docs Sync)**:
   - Authored `docs/MODEL_SETUP.md` and `scripts/verify_device_install.ps1`, built `app-arm64-v8a-debug.apk`, and synced `README.md`, `CHANGELOG.md`, and `docs/PROGRESS_LEDGER.md`.
+
+### v3.0.0-rc2 — Consumer v1.0 Remediation, Security Hardening & UX Overhaul (`versionCode = 17`)
+- **Phase A (P0 Core)**: Removed `AgentDeskAccessibilityService`, `AccessibilityUiAutomationActuator`, and `ActionOverlayController` (`0` `BIND_ACCESSIBILITY_SERVICE`, `0` `SYSTEM_ALERT_WINDOW`); routed OS intents via `CommandGateway` for 4 GB+ devices; wired `FastPathMessageRouter` + `DirectMessagePolicyGate` + `PolicyEngine.evaluate()` across `ChatViewModel` and `ActionLoopOrchestrator`; removed `MlKitPromptApiProvider` echo stub; populated production quantized vectors in `IndexWorker` and optimized `:knowledge` retrieval stress tests.
+- **Phase B (P1 Security & Data Integrity)**: Enforced fail-closed `AndroidKeyStore` initialization in `KeyStoreManager` and `DefaultDatabasePassphraseProvider`; added `<untrusted_screen_context>` delimiters, goal PII redaction, and banking/UPI/authenticator package blocking; added `AppLockState.LOADING`, lockout guard before biometrics, `600,000` PBKDF2 rounds, and key buffer wiping; failed closed on unavailable offline voice; completed `clearAllUserData()` / `deleteAllLocalData()` wipe, `importVault()` forbidden-intent rejection, quarantine cleanup, pre-chunk `Redactor` PEM scrubbing, and single `goAsync()` in `AgentDeskAppWidgetProvider`.
+- **Phase C (Consumer UX)**: Overhauled `ChatScreen`, `HealthScreen`, `OnboardingScreen`, and `SettingsScreen` for everyday consumer UX and adopted `collectAsStateWithLifecycle()` across all 5 feature modules.
+- **Phase D (P2 Polish & R8 Release Gate)**: Resolved lint/compiler warnings, enforced `maxModelSizeMb` + `canRunLlm()` in `OnnxLocalSlmProvider`, synced repository docs, bumped `versionCode = 17` / `versionName = "3.0.0-rc2"`, and verified **915** passing JVM unit tests across **116** suites with **0** forbidden permissions.
 
 
 

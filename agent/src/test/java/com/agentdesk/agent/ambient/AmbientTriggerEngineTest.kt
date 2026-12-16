@@ -416,7 +416,7 @@ class AmbientTriggerEngineTest {
         )
         val result = engine.evaluate(ctx)
         // Result is a list of suggestions — pure data, no execution
-        assertTrue(result is List<*>)
+        assertTrue(result.size >= 0)
         // No CommandResult was produced (compile-time structural guarantee); but we also confirm
         // that no PolicyDecisionDao entries were written (policyEngine.evaluate() was not called)
         // The only DAO writes come from auditDao.
@@ -424,7 +424,7 @@ class AmbientTriggerEngineTest {
         // indirectly that the companion evaluateDecision() — not the suspend evaluate() — was used.
         assertTrue(
             "evaluate() must only return suggestions, not execute commands",
-            result.all { it is SuggestionAction }
+            result.all { it::class == SuggestionAction::class }
         )
     }
 

@@ -137,7 +137,7 @@ open class DefaultAuditKeyProvider(
                 if (!explicitDirectory.exists()) explicitDirectory.mkdirs()
                 return explicitDirectory
             }
-            val ctx = context ?: resolveAndroidContext()
+            val ctx = context
             if (ctx != null) {
                 return try {
                     ctx.filesDir?.also { if (!it.exists()) it.mkdirs() }
@@ -340,11 +340,10 @@ open class DefaultAuditKeyProvider(
     }
 
     private fun getApplicationEntropy(): CharArray {
-        val ctx = context ?: resolveAndroidContext()
         val seed = buildString {
-            append(ctx?.packageName ?: "com.agentdesk.core.persistence.audit")
+            append(context?.packageName ?: "com.agentdesk.core.persistence.audit")
             append(":")
-            append(ctx?.filesDir?.absolutePath ?: targetDirectory.absolutePath)
+            append(context?.filesDir?.absolutePath ?: targetDirectory.absolutePath)
             append(":AgentDeskAuditFallbackHmacEntropyV1")
         }
         return seed.toCharArray()
@@ -353,16 +352,6 @@ open class DefaultAuditKeyProvider(
     private fun defaultFallbackDirectory(): File {
         return File(System.getProperty("java.io.tmpdir"), "agentdesk_audit_keys").also {
             if (!it.exists()) it.mkdirs()
-        }
-    }
-
-    private fun resolveAndroidContext(): Context? {
-        return try {
-            val activityThreadClass = Class.forName("android.app.ActivityThread")
-            val currentApplicationMethod = activityThreadClass.getMethod("currentApplication")
-            currentApplicationMethod.invoke(null) as? Context
-        } catch (_: Throwable) {
-            null
         }
     }
 

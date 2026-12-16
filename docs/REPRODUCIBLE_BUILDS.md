@@ -29,7 +29,7 @@ To guarantee deterministic bytecode and DEX generation, the build environment mu
 | Component | Pinned Version | Hash / Distribution | Purpose |
 | :--- | :--- | :--- | :--- |
 | **Java Development Kit (JDK)** | OpenJDK 17.0.11+9 | Eclipse Temurin 17 (x86_64) | Java / Kotlin compiler bytecode generation |
-| **Gradle** | 8.5.2 | Wrapper SHA-256 verification | Build task orchestration |
+| **Gradle** | 9.1.0 | Wrapper SHA-256 verification | Build task orchestration |
 | **Android Gradle Plugin (AGP)** | 8.5.2 | Pinned in `gradle/libs.versions.toml` | Android resource compilation & packaging |
 | **Kotlin Compiler** | 2.0.0 | Pinned in `gradle/libs.versions.toml` | Kotlin 2.0 Compose compiler plugin |
 | **KSP (Kotlin Symbol Processing)**| 2.0.0-1.0.23 | Pinned in `gradle/libs.versions.toml` | Room & Hilt annotation codegen |

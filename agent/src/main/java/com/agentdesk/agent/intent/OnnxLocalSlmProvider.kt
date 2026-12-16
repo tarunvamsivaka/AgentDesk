@@ -424,6 +424,13 @@ class OnnxLocalSlmProvider(
         val digest = MessageDigest.getInstance("SHA-256")
         var totalBytes = 0L
 
+        val maxModelSizeMb = resourceGovernor.currentRamProfile().maxModelSizeMb
+        val maxModelBytes = if (maxModelSizeMb > 0) {
+            minOf(MAX_MODEL_SIZE_BYTES, maxModelSizeMb.toLong() * 1024L * 1024L)
+        } else {
+            MAX_MODEL_SIZE_BYTES
+        }
+
         try {
             sourceStream.use { input ->
                 stagingFile.outputStream().use { output ->
@@ -431,9 +438,12 @@ class OnnxLocalSlmProvider(
                     var read: Int
                     while (input.read(buffer).also { read = it } != -1) {
                         totalBytes += read
-                        if (totalBytes > MAX_MODEL_SIZE_BYTES) {
+                        if (totalBytes > maxModelBytes) {
                             stagingFile.delete()
-                            return ModelLoadResult(false, errorMessage = "Model file exceeds maximum size limit (4GB)")
+                            return ModelLoadResult(
+                                false,
+                                errorMessage = "Model file exceeds device limit (${maxModelSizeMb} MB)"
+                            )
                         }
                         digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
@@ -603,6 +613,11 @@ class OnnxLocalSlmProvider(
     }
 
     override fun streamResponse(prompt: String, contextChunks: List<String>): Flow<String> = flow {
+        if (!resourceGovernor.canRunLlm()) {
+            releaseResources()
+            emit("Error: Local model paused due to memory or thermal limits.")
+            return@flow
+        }
         val activeRuntime = runtime
         val model = activeModelFile ?: findLocalModelBundle()
         if (activeRuntime == null || model == null || !isAvailable()) {
@@ -621,6 +636,7 @@ class OnnxLocalSlmProvider(
         activeRuntime.streamResponse(fullPrompt).collect { chunk ->
             emit(chunk)
         }
+        resetIdleTimer()
     }
 
     override suspend fun releaseResources() {

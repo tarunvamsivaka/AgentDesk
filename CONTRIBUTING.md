@@ -124,8 +124,8 @@ Before opening a pull request, run this verification checklist locally:
 
 If you discover a security vulnerability or bypass of AgentDesk's privacy invariants, please **do NOT report it as a public GitHub issue**.
 
-Follow our responsible disclosure process outlined in [SECURITY.md](docs/SECURITY.md) or email our dedicated security team directly at:
+Follow our responsible disclosure process outlined in [SECURITY.md](SECURITY.md) or email our dedicated security team directly at:
 ```
 security@agentdesk.local
 ```
-We acknowledge all submissions within 24 hours and provide bug bounty recognition under our Vulnerability Reward Program.
+We acknowledge all submissions within 48 hours and provide bug bounty recognition under our Vulnerability Reward Program.

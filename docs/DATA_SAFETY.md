@@ -151,12 +151,12 @@ Prior to persisting any user prompt or command into the local SQLite database (`
 * Execution time is guaranteed at $O(N)$ linear-time with bounded chunk processing to prevent Denial-of-Service.
 
 ### 5.2 Local Storage & Hardware-Backed Vault Encryption
-* **App Lock Secret Protection:** PINs and biometric master credentials are protected using PBKDF2 (`PBKDF2WithHmacSHA256`) with 100,000 iterations and a 16-byte cryptographically secure random salt (`SecureRandom`), verified via constant-time comparison (`MessageDigest.isEqual`).
+* **App Lock Secret Protection:** PINs and biometric master credentials are protected using PBKDF2 (`PBKDF2WithHmacSHA256`) with 600,000 iterations and a 16-byte cryptographically secure random salt (`SecureRandom`), verified via constant-time comparison (`MessageDigest.isEqual`), with transparent upgrade of legacy 100,000- and 10,000-iteration hashes.
 * **Offline Vault Backups (`.agentdesk`):** User-initiated encrypted archive exports utilize AES-256-GCM authenticated encryption with 600,000 PBKDF2 key derivation iterations, authenticated with HMAC-SHA256 digests. CBC/ECB and unauthenticated cipher modes are strictly rejected.
 * **Screen Scraping Protection:** Critical authentication, PIN, and vault screens enforce `WindowManager.LayoutParams.FLAG_SECURE` (`SecureWindowProtection`) to block OS screenshots, screen recording, and system task switcher previews.
 
 ### 5.3 Cryptographic Audit Trail
-* Every decision made by `PolicyEngine` and every tool executed by `ToolExecutor` generates an immutable audit receipt signed via HMAC-SHA256 (`DefaultAuditReceiptSigner`), linking previous sequence hashes in a tamper-evident hash chain stored locally in `AuditDao`.
+* Every decision made by `PolicyEngine` and every tool executed by `ToolExecutor` generates an immutable audit receipt signed via HMAC-SHA256 (`AndroidKeyStoreAuditReceiptSigner`), linking previous sequence hashes in a tamper-evident hash chain stored locally in `AuditDao`.
 * Users can audit and export their activity history at any time using the local Storage Access Framework.
 
 ---
@@ -172,7 +172,7 @@ In strict accordance with Google Play's Data Deletion Policy and global privacy 
    * All audit and security records (`AuditEventEntity`, `PolicyDecisionEntity`)
 2. **Data Portability:** Users can export all stored data at any time via:
    * Plain text or JSON audit log export (`AuditViewModel.exportAuditHistory`)
-   * AES-256-GCM encrypted `.agentdesk` vault export (`VaultManager.encryptVaultStream`)
+   * AES-256-GCM encrypted `.agentdesk` vault export of user notes and custom rules (`SettingsViewModel.exportVault` / `VaultManager.encryptVaultStream`)
 3. **OS-Level Erasure:** Uninstalling AgentDesk or executing Android's native "Clear Storage" in Application Settings completely and unrecoverably removes all local database files, keystore references, and preferences.
 
 ---

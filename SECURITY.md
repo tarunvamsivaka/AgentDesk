@@ -10,7 +10,8 @@ We provide active security patches and vulnerability remediation for the followi
 
 | Version | Supported | Security Policy |
 | :--- | :--- | :--- |
-| `2.0.x` | Yes | Current Production Release (Active Security Support) |
+| `3.0.x` | Yes | Current Release Candidate / Production Line (Active Security Support) |
+| `2.0.x` | Yes | Maintenance & Security Patches |
 | `1.4.x` | Yes | Maintenance & Security Patches |
 | `1.0.x` | Yes | Legacy LTS Security Patches |
 | `< 1.0.0` | No | Deprecated prototype builds |
