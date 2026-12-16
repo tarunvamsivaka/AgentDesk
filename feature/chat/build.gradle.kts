@@ -34,6 +34,7 @@ dependencies {
     implementation(libs.compose.icons.extended)
     implementation(libs.navigation.compose)
     implementation(libs.android.lifecycle.viewmodel)
+    implementation(libs.android.lifecycle.runtime.compose)
     implementation(libs.hilt.android)
     implementation(libs.hilt.navigation.compose)
     ksp(libs.hilt.compiler)

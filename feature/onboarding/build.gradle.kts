@@ -32,6 +32,7 @@ dependencies {
     implementation(libs.android.core.ktx)
     implementation(libs.android.lifecycle.viewmodel)
     implementation(libs.android.lifecycle.runtime)
+    implementation(libs.android.lifecycle.runtime.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)

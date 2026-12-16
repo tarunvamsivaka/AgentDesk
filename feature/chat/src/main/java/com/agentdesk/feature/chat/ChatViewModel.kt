@@ -4,13 +4,13 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.action.ActionLoopOrchestrator
-import com.agentdesk.agent.action.ActionPromptBuilder
 import com.agentdesk.agent.action.DirectMessagePolicyGate
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
 import com.agentdesk.agent.command.CommandResult
 import com.agentdesk.core.common.agent.AgentAction
+import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.AgentTaskTrace
 import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
@@ -528,15 +528,16 @@ class ChatViewModel private constructor(
 
     private fun formatTraceSummary(trace: AgentTaskTrace): String = buildString {
         val lastOutcome = trace.steps.lastOrNull()?.outcome?.takeIf { it.isNotBlank() }
-        append("[Action Agent • ${trace.currentState.name}] ")
-        append("Steps: ${trace.steps.size}")
+        val statusLabel = when (trace.currentState) {
+            AgentStepState.COMPLETED -> "Done"
+            AgentStepState.AWAITING_CONFIRMATION -> "Needs your OK"
+            AgentStepState.STOPPED -> "Stopped"
+            AgentStepState.FAILED -> "Couldn't complete"
+            else -> "Working on it..."
+        }
+        append(statusLabel)
         if (lastOutcome != null) {
             append(" — ").append(lastOutcome)
-        }
-        append(" (Receipt: ${trace.taskId})")
-        if (trace.steps.isNotEmpty()) {
-            val timeline = trace.steps.joinToString(" → ") { ActionPromptBuilder.formatActionShort(it.action) }
-            append('\n').append(timeline)
         }
     }
 

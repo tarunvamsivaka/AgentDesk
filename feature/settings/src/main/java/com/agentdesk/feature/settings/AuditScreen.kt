@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.persistence.entity.PolicyDecisionEntity
 
@@ -34,9 +35,9 @@ fun AuditScreen(
     viewModel: AuditViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val events by viewModel.events.collectAsState(initial = emptyList())
-    val rejected by viewModel.rejected.collectAsState(initial = emptyList())
-    val exportStatus by viewModel.exportStatus.collectAsState()
+    val events by viewModel.events.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rejected by viewModel.rejected.collectAsStateWithLifecycle(initialValue = emptyList())
+    val exportStatus by viewModel.exportStatus.collectAsStateWithLifecycle()
 
     val exportAuditLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")

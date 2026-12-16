@@ -37,4 +37,22 @@
     <string name="intent_device_health">Device Health</string>
     <string name="intent_library_search">Library Search</string>
     <string name="intent_action_default">Action</string>
+
+    <!-- Consumer Hub -->
+    <string name="chat_hub_title">Your Private Offline Assistant</string>
+    <string name="chat_hub_subtitle">Find anything in your saved files and messages, or handle everyday tasks right on your phone — 100% offline.</string>
+    <string name="chat_chip_set_alarm_label">Set alarm</string>
+    <string name="chat_chip_set_alarm_prompt">Set an alarm for 7:00 AM</string>
+    <string name="chat_chip_add_reminder_label">Add reminder</string>
+    <string name="chat_chip_add_reminder_prompt">Create a calendar event for </string>
+    <string name="chat_chip_send_message_label">Send message</string>
+    <string name="chat_chip_send_message_prompt">Message </string>
+    <string name="chat_chip_search_files_label">Search my files</string>
+    <string name="chat_chip_search_files_prompt">Search my notes and files for </string>
+    <string name="chat_action_working">Working on it…</string>
+    <string name="chat_action_needs_ok">Needs your OK</string>
+    <string name="chat_action_done">Done</string>
+    <string name="chat_action_stopped">Stopped</string>
+    <string name="chat_action_could_not_complete">Couldn\'t complete</string>
+    <string name="chat_action_stop">Stop</string>
 </resources>

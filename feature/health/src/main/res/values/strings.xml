@@ -28,4 +28,16 @@
     <string name="thermal_emergency">Emergency</string>
     <string name="thermal_shutdown">Shutdown</string>
     <string name="thermal_unknown">Unknown</string>
+    <string name="health_dismiss">Dismiss</string>
+    <string name="health_mode_title">Assistant Mode</string>
+    <string name="health_mode_ready_summary">Instant offline actions, document search, and message helper are ready.</string>
+    <string name="health_technical_details">Technical details</string>
+    <string name="health_mode_fast_name">Fast Mode</string>
+    <string name="health_mode_fast_desc">Optimized for smooth everyday tasks on your phone</string>
+    <string name="health_mode_standard_name">Standard Mode</string>
+    <string name="health_mode_standard_desc">Balanced speed for daily tasks and document scanning</string>
+    <string name="health_mode_enhanced_name">Enhanced Mode</string>
+    <string name="health_mode_enhanced_desc">Extra headroom for deeper document search and summaries</string>
+    <string name="health_mode_max_name">Max Mode</string>
+    <string name="health_mode_max_desc">Full offline speed for large documents and rich tasks</string>
 </resources>

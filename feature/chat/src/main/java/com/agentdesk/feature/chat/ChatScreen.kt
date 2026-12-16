@@ -1,12 +1,15 @@
 package com.agentdesk.feature.chat
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentdesk.agent.action.ActionPromptBuilder
 import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.AgentTaskTrace
@@ -26,11 +29,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 
-private val QUICK_CHIPS = listOf(
-    "Set alarm at 7am",
-    "Set timer for 5 minutes",
-    "Battery status",
-    "Navigate to airport"
+private data class QuickSuggestion(
+    val labelResId: Int,
+    val promptResId: Int
+)
+
+private val CONSUMER_QUICK_SUGGESTIONS = listOf(
+    QuickSuggestion(R.string.chat_chip_set_alarm_label, R.string.chat_chip_set_alarm_prompt),
+    QuickSuggestion(R.string.chat_chip_add_reminder_label, R.string.chat_chip_add_reminder_prompt),
+    QuickSuggestion(R.string.chat_chip_send_message_label, R.string.chat_chip_send_message_prompt),
+    QuickSuggestion(R.string.chat_chip_search_files_label, R.string.chat_chip_search_files_prompt)
 )
 
 @Composable
@@ -38,8 +46,8 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     viewModel: ChatViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val activeTrace by viewModel.activeActionTrace.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeTrace by viewModel.activeActionTrace.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     // Auto-scroll to newest message
@@ -64,44 +72,20 @@ fun ChatScreen(
             .imePadding()
     ) {
 
-        // Active inference tier transparency chip (QA-07) + Action Mode toggle
+        // Active offline assistant indicator
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             InferenceTierChip(tier = uiState.activeInferenceTier)
-            FilterChip(
-                selected = uiState.actionModeEnabled,
-                onClick = { viewModel.toggleActionMode() },
-                label = { Text("Action Mode", style = MaterialTheme.typography.labelSmall) }
-            )
-        }
-
-        // Quick-action chips for 1-tap action testing
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AssistChip(
-                onClick = { viewModel.onInputChanged("Message TARUN Hello on WhatsApp") },
-                label = { Text("Message contact", style = MaterialTheme.typography.labelSmall) }
-            )
-            AssistChip(
-                onClick = { viewModel.onInputChanged("Open Settings") },
-                label = { Text("Open app", style = MaterialTheme.typography.labelSmall) }
-            )
         }
 
         activeTrace?.let { trace ->
             LiveActionExecutionCard(
                 trace = trace,
-                ramTierLabel = viewModel.activeRamTier?.name ?: "UNKNOWN",
-                maxSteps = viewModel.activeRamMaxSteps,
                 onStop = { viewModel.stopActionAgent() },
                 onApprove = { viewModel.approveActionStep() },
                 onReject = { viewModel.rejectActionStep() },
@@ -122,12 +106,24 @@ fun ChatScreen(
             // Welcome / empty state
             if (uiState.messages.isEmpty()) {
                 item(key = "empty_welcome_state", contentType = "welcome") {
-                    Text(
-                        text = "Your private, local-first copilot.\nType a command or tap a suggestion below.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 32.dp).fillMaxWidth()
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 32.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chat_hub_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_hub_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -148,7 +144,10 @@ fun ChatScreen(
 
         // Quick-action chips
         if (uiState.messages.isEmpty()) {
-            ChipRow(chips = QUICK_CHIPS, onChipClick = { viewModel.onInputChanged(it) })
+            ChipRow(
+                suggestions = CONSUMER_QUICK_SUGGESTIONS,
+                onChipClick = { viewModel.onInputChanged(it) }
+            )
         }
 
         HorizontalDivider()
@@ -192,10 +191,17 @@ private fun InferenceTierChip(
 }
 
 @Composable
+private fun friendlyStepStatus(state: AgentStepState): String = when (state) {
+    AgentStepState.COMPLETED -> stringResource(R.string.chat_action_done)
+    AgentStepState.AWAITING_CONFIRMATION -> stringResource(R.string.chat_action_needs_ok)
+    AgentStepState.STOPPED -> stringResource(R.string.chat_action_stopped)
+    AgentStepState.FAILED -> stringResource(R.string.chat_action_could_not_complete)
+    else -> stringResource(R.string.chat_action_working)
+}
+
+@Composable
 private fun LiveActionExecutionCard(
     trace: AgentTaskTrace,
-    ramTierLabel: String,
-    maxSteps: Int,
     onStop: () -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
@@ -204,10 +210,11 @@ private fun LiveActionExecutionCard(
     val isTerminal = trace.currentState == AgentStepState.COMPLETED ||
         trace.currentState == AgentStepState.FAILED ||
         trace.currentState == AgentStepState.STOPPED
+    val statusText = friendlyStepStatus(trace.currentState)
 
     Card(
         modifier = modifier.semantics {
-            contentDescription = "Live Action Execution Tracker: ${trace.currentState.name}"
+            contentDescription = "Task status: $statusText"
         },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -221,21 +228,9 @@ private fun LiveActionExecutionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = ramTierLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Step ${trace.steps.size}/$maxSteps • ${trace.currentState.name}",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = statusText,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
@@ -244,22 +239,19 @@ private fun LiveActionExecutionCard(
                         onClick = onStop,
                         modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
-                        Text("Stop Agent", style = MaterialTheme.typography.labelSmall)
+                        Text(stringResource(R.string.chat_action_stop), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
-            if (trace.steps.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    trace.steps.takeLast(4).forEach { step ->
-                        val label = ActionPromptBuilder.formatActionShort(step.action)
-                        Text(
-                            text = "${step.stepIndex}. $label (${step.state.name})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            trace.steps.lastOrNull()?.let { latest ->
+                val label = ActionPromptBuilder.formatActionShort(latest.action)
+                val stepOutcome = latest.outcome.takeIf { it.isNotBlank() }
+                Text(
+                    text = if (stepOutcome != null) "$label — $stepOutcome" else label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (trace.currentState == AgentStepState.AWAITING_CONFIRMATION) {
@@ -349,15 +341,19 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun ChipRow(chips: List<String>, onChipClick: (String) -> Unit) {
+private fun ChipRow(suggestions: List<QuickSuggestion>, onChipClick: (String) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        chips.forEach { chip ->
+        suggestions.forEach { suggestion ->
+            val promptText = stringResource(suggestion.promptResId)
             SuggestionChip(
-                onClick = { onChipClick(chip) },
-                label = { Text(chip, style = MaterialTheme.typography.labelSmall) }
+                onClick = { onChipClick(promptText) },
+                label = { Text(stringResource(suggestion.labelResId), style = MaterialTheme.typography.labelSmall) }
             )
         }
     }

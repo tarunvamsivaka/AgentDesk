@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.settings.ConsentKeys
 
@@ -71,15 +72,15 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val appLockEnabled by viewModel.appLockEnabled.collectAsState()
-    val consents by viewModel.consents.collectAsState(initial = emptyList())
-    val customRules by viewModel.customRules.collectAsState()
-    val vaultStatusMessage by viewModel.vaultStatusMessage.collectAsState()
-    val testRulePhrase by viewModel.testRulePhrase.collectAsState()
-    val testRuleResult by viewModel.testRuleResult.collectAsState()
-    val notificationCaptureEnabled by viewModel.notificationCaptureEnabled.collectAsState()
-    val enabledMessagingPackages by viewModel.enabledMessagingPackages.collectAsState()
-    val callScreeningEnabled by viewModel.callScreeningEnabled.collectAsState()
+    val appLockEnabled by viewModel.appLockEnabled.collectAsStateWithLifecycle()
+    val consents by viewModel.consents.collectAsStateWithLifecycle(initialValue = emptyList())
+    val customRules by viewModel.customRules.collectAsStateWithLifecycle()
+    val vaultStatusMessage by viewModel.vaultStatusMessage.collectAsStateWithLifecycle()
+    val testRulePhrase by viewModel.testRulePhrase.collectAsStateWithLifecycle()
+    val testRuleResult by viewModel.testRuleResult.collectAsStateWithLifecycle()
+    val notificationCaptureEnabled by viewModel.notificationCaptureEnabled.collectAsStateWithLifecycle()
+    val enabledMessagingPackages by viewModel.enabledMessagingPackages.collectAsStateWithLifecycle()
+    val callScreeningEnabled by viewModel.callScreeningEnabled.collectAsStateWithLifecycle()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1112,13 +1113,13 @@ private fun SuperAgentOptInCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Cross-App Message & Call Context (Opt-In)",
+                text = "Smart Message & Caller Helper",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "All capture is local-only, scrubbed by Redactor, and disabled by default.",
+                text = "Optional helpers that only turn on when you allow them. Everything stays private on your phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1129,16 +1130,22 @@ private fun SuperAgentOptInCard(
                     .defaultMinSize(minHeight = 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Capture opt-in messaging notifications",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Quick-reply helper for messages",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Lets you reply to incoming chats faster without switching apps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Switch(
                     checked = notificationCaptureEnabled,
                     onCheckedChange = onToggleNotificationCapture,
                     modifier = Modifier.semantics {
-                        contentDescription = "Toggle opt-in messaging notification capture"
+                        contentDescription = "Toggle quick-reply helper for messages"
                     }
                 )
             }
@@ -1174,16 +1181,22 @@ private fun SuperAgentOptInCard(
                     .defaultMinSize(minHeight = 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Offline caller context (Call Screening)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Caller context helper",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Shows relevant local notes on your phone when someone calls.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Switch(
                     checked = callScreeningEnabled,
                     onCheckedChange = onToggleCallScreening,
                     modifier = Modifier.semantics {
-                        contentDescription = "Toggle offline caller context"
+                        contentDescription = "Toggle caller context helper"
                     }
                 )
             }

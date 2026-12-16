@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NotInterested
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -35,7 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentdesk.core.common.model.DeviceTier
 
 @Composable
@@ -51,7 +50,7 @@ fun OnboardingScreen(
     onComplete: () -> Unit,
     viewModel: OnboardingViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(uiState.step) {
         if (uiState.step == OnboardingStep.DONE) onComplete()
@@ -105,7 +104,7 @@ private fun PrivacyConsentStep(isLoading: Boolean, onAccept: () -> Unit) {
         )
         Text("AgentDesk", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Text(
-            text = "Your private, local-first copilot for files, notes, actions, and device health.",
+            text = "Your private offline assistant for everyday tasks, files, and quick messages.",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -117,12 +116,20 @@ private fun PrivacyConsentStep(isLoading: Boolean, onAccept: () -> Unit) {
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                PrivacyPoint(Icons.Default.Lock, "All data stays on your device")
-                PrivacyPoint(Icons.Default.WifiOff, "No cloud sync by default")
-                PrivacyPoint(Icons.Default.RemoveRedEye, "Every AI action is auditable")
-                PrivacyPoint(Icons.Default.NotInterested, "No silent messages or calls")
+                PrivacyPoint(
+                    Icons.Default.WifiOff,
+                    "100% Private & Offline — Nothing ever leaves your phone."
+                )
+                PrivacyPoint(
+                    Icons.Default.Lock,
+                    "Ready Right Away — Alarms, reminders, file search, and quick messages work immediately with zero setup."
+                )
+                PrivacyPoint(
+                    Icons.Default.RemoveRedEye,
+                    "You're Always in Control — Optional helpers only turn on when you allow them, and messages always ask for your OK."
+                )
             }
         }
         Button(
@@ -206,16 +213,16 @@ private fun TierDisplayStep(tier: DeviceTier, onContinue: () -> Unit) {
         DeviceTier.EMERGENCY -> Icons.Default.Warning
     }
     val tierLabel = when (tier) {
-        DeviceTier.FULL      -> "Full Mode"
-        DeviceTier.BALANCED  -> "Balanced Mode"
-        DeviceTier.LITE      -> "Lite Mode"
-        DeviceTier.EMERGENCY -> "Emergency Mode"
+        DeviceTier.FULL      -> "Max Mode"
+        DeviceTier.BALANCED  -> "Standard Mode"
+        DeviceTier.LITE      -> "Fast Mode"
+        DeviceTier.EMERGENCY -> "Essential Mode"
     }
     val tierDesc = when (tier) {
-        DeviceTier.FULL      -> "All features enabled. On-device AI, rich media, and full indexing."
-        DeviceTier.BALANCED  -> "Most features enabled. AI suggestions with conservative resource usage."
-        DeviceTier.LITE      -> "Core features only. Reduced indexing and no on-device LLM."
-        DeviceTier.EMERGENCY -> "Very limited resources detected. Only essential actions are available."
+        DeviceTier.FULL      -> "Everything is ready at full offline speed for large documents and everyday tasks."
+        DeviceTier.BALANCED  -> "Balanced speed for daily tasks, document search, and quick messages."
+        DeviceTier.LITE      -> "Optimized for smooth everyday tasks, alarms, reminders, and file search on your phone."
+        DeviceTier.EMERGENCY -> "Essential offline tasks and quick actions are ready while keeping battery and memory light."
     }
 
     Column(

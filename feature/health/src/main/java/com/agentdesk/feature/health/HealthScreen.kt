@@ -10,12 +10,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Battery5Bar
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -27,6 +31,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.agentdesk.core.common.model.RamCapabilityTier
 
 /**
  * Health screen — real device metrics: storage (StatFs), battery
@@ -42,8 +48,8 @@ fun HealthScreen(
     viewModel: HealthViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val state by viewModel.uiState.collectAsState()
-    val exportStatus by viewModel.diagnosticsExportStatus.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val exportStatus by viewModel.diagnosticsExportStatus.collectAsStateWithLifecycle()
 
     val exportDiagnosticsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -95,7 +101,7 @@ fun HealthScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.thermal_none), // or dismiss
+                            contentDescription = stringResource(R.string.health_dismiss),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
@@ -153,8 +159,8 @@ fun HealthScreen(
 
         state.ramCapabilityTier?.let { ramTier ->
             RamCapabilityCard(
-                tierName = state.ramTierDisplayName.ifBlank { ramTier.name },
-                tierCode = ramTier.name,
+                ramTier = ramTier,
+                technicalTierName = state.ramTierDisplayName.ifBlank { ramTier.name },
                 capabilities = state.unlockedCapabilities
             )
         }
@@ -301,15 +307,27 @@ private fun TierCard(tier: String, thermalLabel: String) {
 
 @Composable
 private fun RamCapabilityCard(
-    tierName: String,
-    tierCode: String,
+    ramTier: RamCapabilityTier,
+    technicalTierName: String,
     capabilities: List<String>
 ) {
+    val (modeTitle, modeSubtitle) = when (ramTier) {
+        RamCapabilityTier.TIER_4GB_LITE ->
+            stringResource(R.string.health_mode_fast_name) to stringResource(R.string.health_mode_fast_desc)
+        RamCapabilityTier.TIER_6GB_MODEST ->
+            stringResource(R.string.health_mode_standard_name) to stringResource(R.string.health_mode_standard_desc)
+        RamCapabilityTier.TIER_8GB_EXPANDED ->
+            stringResource(R.string.health_mode_enhanced_name) to stringResource(R.string.health_mode_enhanced_desc)
+        RamCapabilityTier.TIER_12GB_PLUS_SUPER ->
+            stringResource(R.string.health_mode_max_name) to stringResource(R.string.health_mode_max_desc)
+    }
+    var showTechnicalDetails by rememberSaveable { mutableStateOf(false) }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
-                contentDescription = "RAM Capability Tier: $tierName ($tierCode)"
+                contentDescription = "$modeTitle: $modeSubtitle"
             },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -322,12 +340,12 @@ private fun RamCapabilityCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "RAM Capability Profile",
+                        text = stringResource(R.string.health_mode_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = tierCode,
+                        text = modeSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -337,22 +355,53 @@ private fun RamCapabilityCard(
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = tierName,
+                        text = modeTitle,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
-            if (capabilities.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                capabilities.forEach { capability ->
-                    Text(
-                        text = "• $capability",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.health_mode_ready_summary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            TextButton(
+                onClick = { showTechnicalDetails = !showTechnicalDetails },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.health_technical_details),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (showTechnicalDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            if (showTechnicalDetails) {
+                Text(
+                    text = "$technicalTierName (${ramTier.name})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (capabilities.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    capabilities.forEach { capability ->
+                        Text(
+                            text = "• $capability",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }
