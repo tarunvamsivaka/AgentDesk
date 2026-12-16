@@ -135,6 +135,7 @@ dependencies {
     // AndroidX
     implementation(libs.android.core.ktx)
     implementation(libs.android.lifecycle.runtime)
+    implementation(libs.android.lifecycle.runtime.compose)
     implementation(libs.android.activity.compose)
 
     // Compose

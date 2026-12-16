@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
@@ -260,7 +261,7 @@ private fun AssistantOverlayContent(
         }
     }
 
-    val voiceState by voiceController.voiceState.collectAsState()
+    val voiceState by voiceController.voiceState.collectAsStateWithLifecycle()
 
     // Handle incoming voice recognition states
     LaunchedEffect(voiceState) {

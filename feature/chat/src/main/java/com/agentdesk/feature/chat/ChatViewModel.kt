@@ -65,7 +65,7 @@ data class ChatUiState(
     val inputText: String = "",
     val isProcessing: Boolean = false,
     val pendingConfirmation: PendingConfirmation? = null,
-    val activeInferenceTier: String = "Tier 0: Deterministic Rules",
+    val activeInferenceTier: String = "Offline • Ready",
     val actionModeEnabled: Boolean = false
 )
 
@@ -414,7 +414,7 @@ class ChatViewModel private constructor(
     }
 
     fun setActiveInferenceTier(tier: String) {
-        _uiState.update { it.copy(activeInferenceTier = tier) }
+        _uiState.update { it.copy(activeInferenceTier = formatConsumerInferenceTier(tier)) }
     }
 
     fun clearConversation() {
@@ -455,7 +455,7 @@ class ChatViewModel private constructor(
     }
 
     private suspend fun handleOutcome(outcome: CommandOutcome, threadId: Long) {
-        _uiState.update { it.copy(activeInferenceTier = outcome.inferenceTier) }
+        _uiState.update { it.copy(activeInferenceTier = formatConsumerInferenceTier(outcome.inferenceTier)) }
         when (outcome) {
             is CommandOutcome.Executed -> {
                 conversationDao.insertMessage(
@@ -524,6 +524,20 @@ class ChatViewModel private constructor(
                 conversationDao.touchThread(threadId)
             }
         }
+    }
+
+    private fun formatConsumerInferenceTier(rawTier: String): String = when {
+        rawTier.contains("Tier 1", ignoreCase = true) ||
+            rawTier.contains("Nano", ignoreCase = true) ||
+            rawTier.contains("AICore", ignoreCase = true) -> "Offline • Smart (Gemini Nano)"
+        rawTier.contains("Tier 2", ignoreCase = true) ||
+            rawTier.contains("SLM", ignoreCase = true) ||
+            rawTier.contains("ONNX", ignoreCase = true) ||
+            rawTier.contains("MediaPipe", ignoreCase = true) -> "Offline • Smart"
+        rawTier.contains("Tier 0", ignoreCase = true) ||
+            rawTier.contains("Rule", ignoreCase = true) ||
+            rawTier.isBlank() -> "Offline • Ready"
+        else -> rawTier
     }
 
     private fun formatTraceSummary(trace: AgentTaskTrace): String = buildString {

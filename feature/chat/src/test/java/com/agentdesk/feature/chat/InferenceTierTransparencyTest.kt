@@ -113,9 +113,9 @@ class InferenceTierTransparencyTest {
     }
 
     @Test
-    fun `ChatUiState initializes with Tier 0 Deterministic Rules`() {
+    fun `ChatUiState initializes with Offline Ready`() {
         val state = ChatUiState()
-        assertEquals("Tier 0: Deterministic Rules", state.activeInferenceTier)
+        assertEquals("Offline • Ready", state.activeInferenceTier)
     }
 
     @Test
@@ -141,13 +141,13 @@ class InferenceTierTransparencyTest {
             ioDispatcher = testDispatcher
         )
 
-        assertEquals("Tier 0: Deterministic Rules", vm.uiState.value.activeInferenceTier)
+        assertEquals("Offline • Ready", vm.uiState.value.activeInferenceTier)
 
         vm.setActiveInferenceTier("Tier 1: Gemini Nano")
-        assertEquals("Tier 1: Gemini Nano", vm.uiState.value.activeInferenceTier)
+        assertEquals("Offline • Smart (Gemini Nano)", vm.uiState.value.activeInferenceTier)
 
         vm.setActiveInferenceTier("Tier 2: Local SLM")
-        assertEquals("Tier 2: Local SLM", vm.uiState.value.activeInferenceTier)
+        assertEquals("Offline • Smart", vm.uiState.value.activeInferenceTier)
     }
 
     @Test
@@ -191,6 +191,6 @@ class InferenceTierTransparencyTest {
         vm.onSendClicked()
         advanceUntilIdle()
 
-        assertEquals("Tier 1: Gemini Nano", vm.uiState.value.activeInferenceTier)
+        assertEquals("Offline • Smart (Gemini Nano)", vm.uiState.value.activeInferenceTier)
     }
 }

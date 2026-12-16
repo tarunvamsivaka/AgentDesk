@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.agentdesk.app.navigation.AppNavHost
 import com.agentdesk.app.navigation.Routes
@@ -117,7 +118,7 @@ private fun AgentDeskRoot(
 ) {
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
     var isLockEnabled by rememberSaveable { mutableStateOf(false) }
-    val lockState by appLockManager.lockState.collectAsState()
+    val lockState by appLockManager.lockState.collectAsStateWithLifecycle()
     var lockError by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
