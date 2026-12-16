@@ -139,7 +139,43 @@ class DocumentScannerTool @Inject constructor(
             "Remote URLs are not permitted. Only local URIs."
         !uri.startsWith("content://") && !uri.startsWith("file://") ->
             "Only content:// or file:// URIs are accepted (no remote URLs)."
+        !isUriStringSafe(uri) ->
+            "Unsafe URI rejected (file://, traversal, or private storage access is blocked)."
         else -> null
+    }
+
+    private fun isUriStringSafe(uriString: String): Boolean {
+        if (uriString.contains("\u0000") || uriString.contains("%00")) return false
+        val scheme = uriString.substringBefore(":", "").lowercase()
+        val path = uriString.substringAfter("://", "")
+        if (scheme == "file" || scheme.startsWith("file") || path.startsWith("file:", ignoreCase = true)) {
+            return false
+        }
+        var decoded = path.replace('\\', '/')
+        repeat(3) {
+            val next = try {
+                java.net.URLDecoder.decode(decoded, "UTF-8").replace('\\', '/')
+            } catch (_: Exception) {
+                decoded
+            }
+            if (next.contains("\u0000")) return false
+            if (next == decoded) return@repeat
+            decoded = next
+        }
+        for (p in listOf(path, decoded)) {
+            val normalized = p.replace('\\', '/').lowercase()
+            if (normalized.contains("..") ||
+                normalized.contains("/data/data/") ||
+                normalized.contains("/data/user/") ||
+                normalized.contains("/databases") ||
+                normalized.contains("/shared_prefs") ||
+                normalized.contains("/app_webview") ||
+                normalized.contains("/no_backup")
+            ) {
+                return false
+            }
+        }
+        return true
     }
 
     companion object {

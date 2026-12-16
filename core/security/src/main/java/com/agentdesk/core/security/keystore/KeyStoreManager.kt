@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.KeyStore
+import java.security.Security
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -129,11 +130,20 @@ open class KeyStoreManager @Inject constructor(
 
             keyGenerator.init(builder.build())
             keyGenerator.generateKey()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (hasAndroidKeyStore()) {
+                throw SecurityException(
+                    "Fail-closed: AndroidKeyStore master key generation failed on Android runtime",
+                    e
+                )
+            }
             // For unit testing environments without AndroidKeyStore provider installed:
             generateSoftwareFallbackKey()
         }
     }
+
+    protected open fun hasAndroidKeyStore(): Boolean =
+        Security.getProvider(ANDROID_KEYSTORE_PROVIDER) != null
 
     /**
      * Fallback key generation used in desktop unit test environments where

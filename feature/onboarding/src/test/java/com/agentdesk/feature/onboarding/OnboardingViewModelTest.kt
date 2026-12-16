@@ -36,6 +36,9 @@ class OnboardingViewModelTest {
         }
         override suspend fun deleteByKey(key: String) { records.remove(key) }
         override suspend fun deleteAll() { records.clear() }
+        override suspend fun deleteAllUserProfiles() {}
+        override suspend fun deleteAllUserPreferences() {}
+        override suspend fun deleteAllFeatureFlagOverrides() {}
     }
 
     private class FakeDeviceDao : DeviceDao {
@@ -52,6 +55,8 @@ class OnboardingViewModelTest {
         override fun observeResourceEvents(limit: Int): Flow<List<ResourceEventEntity>> = flowOf(emptyList())
         override suspend fun pruneHealthSnapshots(beforeEpoch: Long) {}
         override suspend fun deleteAll() { snapshots.clear() }
+        override suspend fun deleteAllCapabilitySnapshots() {}
+        override suspend fun deleteAllResourceEvents() {}
     }
 
     private class FakeDeviceProfiler(

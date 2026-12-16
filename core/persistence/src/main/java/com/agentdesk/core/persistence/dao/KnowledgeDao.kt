@@ -113,6 +113,12 @@ interface KnowledgeDao {
     @Query("DELETE FROM shared_item")
     suspend fun deleteAllSharedItems()
 
+    @Query("DELETE FROM index_job")
+    suspend fun deleteAllIndexJobs()
+
+    @Query("DELETE FROM index_budget")
+    suspend fun deleteAllIndexBudgets()
+
     // Retention pruning (RetentionCleanupWorker)
     @Query("DELETE FROM shared_item WHERE received_at < :beforeMs")
     suspend fun deleteSharedItemsOlderThan(beforeMs: Long)

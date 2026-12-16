@@ -168,4 +168,22 @@ class KeyStoreManagerTest {
             assertTrue(e.message!!.contains("rejected"))
         }
     }
+
+    @Test
+    fun testFailClosedWhenAndroidKeyStorePresentAndKeyGenFails() {
+        val manager = object : KeyStoreManager(context = null) {
+            override fun hasAndroidKeyStore(): Boolean = true
+            override fun isStrongBoxSupported(): Boolean = false
+            override fun loadKeyStore(): java.security.KeyStore {
+                throw IllegalStateException("Simulated AndroidKeyStore failure")
+            }
+        }
+
+        try {
+            manager.getOrCreateMasterKey()
+            org.junit.Assert.fail("Expected SecurityException when AndroidKeyStore is present and key generation fails")
+        } catch (e: SecurityException) {
+            assertTrue(e.message!!.contains("Fail-closed"))
+        }
+    }
 }

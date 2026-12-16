@@ -62,6 +62,8 @@ class HealthDiagnosticsTest {
         override fun observeResourceEvents(limit: Int): Flow<List<ResourceEventEntity>> = flowOf(emptyList())
         override suspend fun pruneHealthSnapshots(beforeEpoch: Long) {}
         override suspend fun deleteAll() {}
+        override suspend fun deleteAllCapabilitySnapshots() {}
+        override suspend fun deleteAllResourceEvents() {}
     }
 
     class FakeDiagnosticsManager(

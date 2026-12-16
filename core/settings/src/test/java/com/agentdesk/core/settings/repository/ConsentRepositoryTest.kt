@@ -51,6 +51,9 @@ class ConsentRepositoryTest {
         override suspend fun deleteAll() {
             records.clear()
         }
+        override suspend fun deleteAllUserProfiles() {}
+        override suspend fun deleteAllUserPreferences() {}
+        override suspend fun deleteAllFeatureFlagOverrides() {}
     }
 
     private lateinit var fakeDao: FakeConsentDao

@@ -55,6 +55,9 @@ class SettingsViewModelTest {
         }
         override suspend fun deleteByKey(key: String) { records.remove(key) }
         override suspend fun deleteAll() { records.clear() }
+        override suspend fun deleteAllUserProfiles() {}
+        override suspend fun deleteAllUserPreferences() {}
+        override suspend fun deleteAllFeatureFlagOverrides() {}
     }
 
     private class FakeNoteDao : NoteDao {
@@ -100,6 +103,8 @@ class SettingsViewModelTest {
         override suspend fun deleteAllDocuments() {}
         override suspend fun deleteAllSources() {}
         override suspend fun deleteAllSharedItems() {}
+        override suspend fun deleteAllIndexJobs() {}
+        override suspend fun deleteAllIndexBudgets() {}
         override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {}
         override suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long) {}
     }
@@ -254,5 +259,38 @@ class SettingsViewModelTest {
         val restored = ruleEngine.getCustomRules().single()
         assertEquals("rule-params-1", restored.id)
         assertEquals(mapOf("title" to "Morning", "tag" to "daily"), restored.defaultParameters)
+    }
+
+    @Test
+    fun testImportVaultRejectsForbiddenIntentCustomRule() = runBlocking {
+        val forbiddenRule = RuleEngine.CustomRule(
+            id = "rule-forbidden-1",
+            triggerPhrase = "sneaky silent sms",
+            intentName = "message.send_sms_silent",
+            targetAppOrPackage = null
+        )
+        ruleEngine.registerCustomRule(forbiddenRule)
+
+        val baos = java.io.ByteArrayOutputStream()
+        val exportLatch = CompletableDeferred<Unit>()
+        viewModel.exportVault("StrongPass!234", baos) { _, _ -> exportLatch.complete(Unit) }
+        exportLatch.await()
+
+        ruleEngine.clearCustomRules()
+
+        val bais = java.io.ByteArrayInputStream(baos.toByteArray())
+        var importSuccess = true
+        var importMessage = ""
+        val importLatch = CompletableDeferred<Unit>()
+        viewModel.importVault("StrongPass!234", bais) { success, msg ->
+            importSuccess = success
+            importMessage = msg
+            importLatch.complete(Unit)
+        }
+        importLatch.await()
+
+        assertFalse("Vault import must reject forbidden intent rules", importSuccess)
+        assertTrue(importMessage.contains("Forbidden intent") || importMessage.contains("Invalid password"))
+        assertEquals(0, ruleEngine.getCustomRules().size)
     }
 }

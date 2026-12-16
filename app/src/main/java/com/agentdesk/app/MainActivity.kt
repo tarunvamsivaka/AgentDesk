@@ -122,7 +122,10 @@ private fun AgentDeskRoot(
     val scope = rememberCoroutineScope()
     var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val isLocked = isLockEnabled && lockState == com.agentdesk.core.security.AppLockState.LOCKED
+    val isLocked = isLockEnabled && (
+        lockState == com.agentdesk.core.security.AppLockState.LOCKED ||
+            lockState == com.agentdesk.core.security.AppLockState.LOADING
+        )
 
     LaunchedEffect(Unit) {
         if (!isLockChecked) {

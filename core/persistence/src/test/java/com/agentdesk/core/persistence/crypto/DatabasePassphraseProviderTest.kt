@@ -78,4 +78,21 @@ class DatabasePassphraseProviderTest {
         assertFalse("Persisted file must not contain raw plaintext passphrase",
             keyFile.readBytes().contentEquals(p1))
     }
+
+    @Test
+    fun testFailClosedWhenAndroidKeyStorePresentAndKeyStoreFails() {
+        val failingProvider = object : DefaultDatabasePassphraseProvider(directory = tempDir) {
+            override fun hasAndroidKeyStore(): Boolean = true
+            override fun loadKeyStore(): java.security.KeyStore {
+                throw IllegalStateException("Simulated AndroidKeyStore failure")
+            }
+        }
+
+        try {
+            failingProvider.getOrCreatePassphrase()
+            org.junit.Assert.fail("Expected SecurityException when AndroidKeyStore is present and KeyStore fails")
+        } catch (e: SecurityException) {
+            assertTrue(e.message!!.contains("Fail-closed"))
+        }
+    }
 }

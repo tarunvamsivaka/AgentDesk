@@ -30,38 +30,47 @@ class Redactor @Inject constructor() {
         val hasColonOrEqual = ':' in input || '=' in input
         val hasDigit = input.any { it in '0'..'9' }
         val hasPemHeader = "-----BEGIN" in input
-        val hasTokenPrefix = "ghp_" in input || "github_pat_" in input || "AKIA" in input || "AIza" in input
+        val hasTokenPrefix = "ghp_" in input || "gho_" in input || "ghu_" in input ||
+            "ghs_" in input || "ghr_" in input || "github_pat_" in input ||
+            "AKIA" in input || "ASIA" in input || "AIza" in input || "eyJ" in input
         val hasBearer = input.contains("bearer", ignoreCase = true)
 
         if (!hasAt && !hasColonOrEqual && !hasDigit && !hasPemHeader && !hasTokenPrefix && !hasBearer) {
             return input
         }
 
+        // Apply multi-line PEM redaction before chunked scanning so blocks are never split across 4,000-char boundaries
+        val workingInput = if (hasPemHeader) {
+            PRIVATE_KEY_PATTERN.replace(input, "[KEY]")
+        } else {
+            input
+        }
+
         // Bounded window scanning for extreme inputs to eliminate ReDoS overhead
-        if (input.length > 10_000) {
-            val sb = StringBuilder(input.length)
+        if (workingInput.length > 10_000) {
+            val sb = StringBuilder(workingInput.length)
             var start = 0
             val chunkSize = 4000
-            while (start < input.length) {
-                var end = (start + chunkSize).coerceAtMost(input.length)
-                // When end < input.length, advance end up to 128 chars forward to next whitespace
-                if (end < input.length) {
-                    val maxScan = (end + 128).coerceAtMost(input.length)
+            while (start < workingInput.length) {
+                var end = (start + chunkSize).coerceAtMost(workingInput.length)
+                // When end < workingInput.length, advance end up to 128 chars forward to next whitespace
+                if (end < workingInput.length) {
+                    val maxScan = (end + 128).coerceAtMost(workingInput.length)
                     for (i in end until maxScan) {
-                        if (input[i].isWhitespace()) {
+                        if (workingInput[i].isWhitespace()) {
                             end = i
                             break
                         }
                     }
                 }
-                val chunk = input.substring(start, end)
-                sb.append(redactChunk(chunk, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix, hasBearer))
+                val chunk = workingInput.substring(start, end)
+                sb.append(redactChunk(chunk, hasAt, hasColonOrEqual, hasDigit, hasPemHeader = false, hasTokenPrefix, hasBearer))
                 start = end
             }
             return sb.toString()
         }
 
-        return redactChunk(input, hasAt, hasColonOrEqual, hasDigit, hasPemHeader, hasTokenPrefix, hasBearer)
+        return redactChunk(workingInput, hasAt, hasColonOrEqual, hasDigit, hasPemHeader = false, hasTokenPrefix, hasBearer)
     }
 
     private fun redactChunk(

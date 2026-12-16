@@ -95,30 +95,34 @@ open class VaultManager @Inject constructor() {
             secureRandom.nextBytes(iv)
 
             val (aesKey, hmacKey) = deriveKeys(password, salt, PBKDF2_ITERATIONS_V2)
+            try {
+                // Audit verification: Guarantee AES-256-GCM exclusively; reject any CBC or insecure cipher
+                val cipher = getCipherInstance()
+                val gcmSpec = GCMParameterSpec(GCM_TAG_BITS, iv)
+                cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), gcmSpec)
+                val ciphertext = cipher.doFinal(payload)
 
-            // Audit verification: Guarantee AES-256-GCM exclusively; reject any CBC or insecure cipher
-            val cipher = getCipherInstance()
-            val gcmSpec = GCMParameterSpec(GCM_TAG_BITS, iv)
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), gcmSpec)
-            val ciphertext = cipher.doFinal(payload)
+                // Compute HMAC-SHA256 over (salt + iv + ciphertext)
+                val mac = Mac.getInstance("HmacSHA256")
+                mac.init(SecretKeySpec(hmacKey, "HmacSHA256"))
+                mac.update(salt)
+                mac.update(iv)
+                val hmac = mac.doFinal(ciphertext)
 
-            // Compute HMAC-SHA256 over (salt + iv + ciphertext)
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(hmacKey, "HmacSHA256"))
-            mac.update(salt)
-            mac.update(iv)
-            val hmac = mac.doFinal(ciphertext)
+                // Assemble V2 package: [HEADER_V2 (18B)][SALT (16B)][IV (12B)][HMAC (32B)][CIPHERTEXT]
+                val totalSize = HEADER_V2.size + SALT_LENGTH + IV_LENGTH + HMAC_LENGTH + ciphertext.size
+                val buffer = ByteBuffer.allocate(totalSize)
+                buffer.put(HEADER_V2)
+                buffer.put(salt)
+                buffer.put(iv)
+                buffer.put(hmac)
+                buffer.put(ciphertext)
 
-            // Assemble V2 package: [HEADER_V2 (18B)][SALT (16B)][IV (12B)][HMAC (32B)][CIPHERTEXT]
-            val totalSize = HEADER_V2.size + SALT_LENGTH + IV_LENGTH + HMAC_LENGTH + ciphertext.size
-            val buffer = ByteBuffer.allocate(totalSize)
-            buffer.put(HEADER_V2)
-            buffer.put(salt)
-            buffer.put(iv)
-            buffer.put(hmac)
-            buffer.put(ciphertext)
-
-            buffer.array()
+                buffer.array()
+            } finally {
+                aesKey.fill(0)
+                hmacKey.fill(0)
+            }
         }
 
     /**
@@ -172,26 +176,30 @@ open class VaultManager @Inject constructor() {
             buffer.get(ciphertext)
 
             val (aesKey, hmacKey) = deriveKeys(password, salt, iterations)
-
-            // Verify HMAC-SHA256 header digest
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(hmacKey, "HmacSHA256"))
-            mac.update(salt)
-            mac.update(iv)
-            val computedHmac = mac.doFinal(ciphertext)
-
-            if (!MessageDigest.isEqual(expectedHmac, computedHmac)) {
-                throw SecurityException("Vault integrity compromised or corrupted: HMAC authentication failure")
-            }
-
-            // Decrypt AES-256-GCM exclusively
             try {
-                val cipher = getCipherInstance()
-                val gcmSpec = GCMParameterSpec(GCM_TAG_BITS, iv)
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), gcmSpec)
-                cipher.doFinal(ciphertext)
-            } catch (e: Exception) {
-                throw SecurityException("Vault integrity compromised or corrupted", e)
+                // Verify HMAC-SHA256 header digest
+                val mac = Mac.getInstance("HmacSHA256")
+                mac.init(SecretKeySpec(hmacKey, "HmacSHA256"))
+                mac.update(salt)
+                mac.update(iv)
+                val computedHmac = mac.doFinal(ciphertext)
+
+                if (!MessageDigest.isEqual(expectedHmac, computedHmac)) {
+                    throw SecurityException("Vault integrity compromised or corrupted: HMAC authentication failure")
+                }
+
+                // Decrypt AES-256-GCM exclusively
+                try {
+                    val cipher = getCipherInstance()
+                    val gcmSpec = GCMParameterSpec(GCM_TAG_BITS, iv)
+                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), gcmSpec)
+                    cipher.doFinal(ciphertext)
+                } catch (e: Exception) {
+                    throw SecurityException("Vault integrity compromised or corrupted", e)
+                }
+            } finally {
+                aesKey.fill(0)
+                hmacKey.fill(0)
             }
         }
 
@@ -215,49 +223,53 @@ open class VaultManager @Inject constructor() {
         val baseIv = ByteArray(IV_LENGTH)
         secureRandom.nextBytes(baseIv)
 
-        val (aesKey, _) = withContext(Dispatchers.Default) {
+        val (aesKey, hmacKey) = withContext(Dispatchers.Default) {
             deriveKeys(password, salt, PBKDF2_ITERATIONS_V2)
         }
+        try {
+            outputStream.write(HEADER_V2)
+            outputStream.write(STREAM_MAGIC)
+            outputStream.write(salt)
+            outputStream.write(baseIv)
 
-        outputStream.write(HEADER_V2)
-        outputStream.write(STREAM_MAGIC)
-        outputStream.write(salt)
-        outputStream.write(baseIv)
+            val currentBuffer = ByteArray(CHUNK_SIZE)
+            val nextBuffer = ByteArray(CHUNK_SIZE)
 
-        val currentBuffer = ByteArray(CHUNK_SIZE)
-        val nextBuffer = ByteArray(CHUNK_SIZE)
-
-        var currentLen = readChunk(inputStream, currentBuffer)
-        var totalRead = currentLen.toLong()
-        if (totalRead > maxSizeBytes) {
-            throw IllegalArgumentException("Stream exceeds maximum vault limit of $maxSizeBytes bytes")
-        }
-
-        if (currentLen == 0) {
-            // Empty stream: single terminal chunk with 0 bytes
-            writeChunk(outputStream, currentBuffer, 0, chunkIndex = 0, isLast = true, aesKey, baseIv)
-            outputStream.flush()
-            return@withContext
-        }
-
-        var chunkIndex = 0
-        while (true) {
-            val nextLen = readChunk(inputStream, nextBuffer)
-            totalRead += nextLen
+            var currentLen = readChunk(inputStream, currentBuffer)
+            var totalRead = currentLen.toLong()
             if (totalRead > maxSizeBytes) {
                 throw IllegalArgumentException("Stream exceeds maximum vault limit of $maxSizeBytes bytes")
             }
 
-            val isLast = (nextLen == 0)
-            writeChunk(outputStream, currentBuffer, currentLen, chunkIndex, isLast, aesKey, baseIv)
-            chunkIndex++
+            if (currentLen == 0) {
+                // Empty stream: single terminal chunk with 0 bytes
+                writeChunk(outputStream, currentBuffer, 0, chunkIndex = 0, isLast = true, aesKey, baseIv)
+                outputStream.flush()
+                return@withContext
+            }
 
-            if (isLast) break
+            var chunkIndex = 0
+            while (true) {
+                val nextLen = readChunk(inputStream, nextBuffer)
+                totalRead += nextLen
+                if (totalRead > maxSizeBytes) {
+                    throw IllegalArgumentException("Stream exceeds maximum vault limit of $maxSizeBytes bytes")
+                }
 
-            System.arraycopy(nextBuffer, 0, currentBuffer, 0, nextLen)
-            currentLen = nextLen
+                val isLast = (nextLen == 0)
+                writeChunk(outputStream, currentBuffer, currentLen, chunkIndex, isLast, aesKey, baseIv)
+                chunkIndex++
+
+                if (isLast) break
+
+                System.arraycopy(nextBuffer, 0, currentBuffer, 0, nextLen)
+                currentLen = nextLen
+            }
+            outputStream.flush()
+        } finally {
+            aesKey.fill(0)
+            hmacKey.fill(0)
         }
-        outputStream.flush()
     }
 
     /**
@@ -327,61 +339,65 @@ open class VaultManager @Inject constructor() {
             throw SecurityException("Vault integrity compromised or corrupted: missing IV")
         }
 
-        val (aesKey, _) = withContext(Dispatchers.Default) {
+        val (aesKey, hmacKey) = withContext(Dispatchers.Default) {
             deriveKeys(password, salt, PBKDF2_ITERATIONS_V2)
         }
+        try {
+            val chunkHeader = ByteArray(5)
+            var chunkIndex = 0
+            var totalPlaintext = 0L
 
-        val chunkHeader = ByteArray(5)
-        var chunkIndex = 0
-        var totalPlaintext = 0L
-
-        while (true) {
-            if (!readExact(inputStream, chunkHeader)) {
-                throw SecurityException("Vault integrity compromised or corrupted: unexpected end of stream")
-            }
-
-            val headerBuf = ByteBuffer.wrap(chunkHeader)
-            val chunkSize = headerBuf.int
-            val isLastByte = headerBuf.get()
-
-            if (chunkSize < 16 || chunkSize > CHUNK_SIZE + 16) {
-                throw SecurityException("Vault integrity compromised or corrupted: invalid chunk size $chunkSize")
-            }
-            val isLast = (isLastByte.toInt() == 1)
-
-            val ciphertext = ByteArray(chunkSize)
-            if (!readExact(inputStream, ciphertext)) {
-                throw SecurityException("Vault integrity compromised or corrupted: truncated chunk data")
-            }
-
-            val chunkNonce = deriveChunkNonce(baseIv, chunkIndex)
-            val aad = constructChunkAad(chunkIndex, isLast)
-
-            val plaintext = try {
-                val cipher = getCipherInstance()
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, chunkNonce))
-                cipher.updateAAD(aad)
-                cipher.doFinal(ciphertext)
-            } catch (e: Exception) {
-                throw SecurityException("Vault integrity compromised or corrupted: chunk tag authentication failure", e)
-            }
-
-            totalPlaintext += plaintext.size
-            if (totalPlaintext > maxSizeBytes) {
-                throw SecurityException("Stream exceeds maximum vault limit of $maxSizeBytes bytes")
-            }
-
-            outputStream.write(plaintext)
-
-            if (isLast) {
-                // Ensure no trailing data exists after terminal chunk
-                val trailingByte = inputStream.read()
-                if (trailingByte != -1) {
-                    throw SecurityException("Vault integrity compromised or corrupted: trailing data after terminal chunk")
+            while (true) {
+                if (!readExact(inputStream, chunkHeader)) {
+                    throw SecurityException("Vault integrity compromised or corrupted: unexpected end of stream")
                 }
-                break
+
+                val headerBuf = ByteBuffer.wrap(chunkHeader)
+                val chunkSize = headerBuf.int
+                val isLastByte = headerBuf.get()
+
+                if (chunkSize < 16 || chunkSize > CHUNK_SIZE + 16) {
+                    throw SecurityException("Vault integrity compromised or corrupted: invalid chunk size $chunkSize")
+                }
+                val isLast = (isLastByte.toInt() == 1)
+
+                val ciphertext = ByteArray(chunkSize)
+                if (!readExact(inputStream, ciphertext)) {
+                    throw SecurityException("Vault integrity compromised or corrupted: truncated chunk data")
+                }
+
+                val chunkNonce = deriveChunkNonce(baseIv, chunkIndex)
+                val aad = constructChunkAad(chunkIndex, isLast)
+
+                val plaintext = try {
+                    val cipher = getCipherInstance()
+                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, chunkNonce))
+                    cipher.updateAAD(aad)
+                    cipher.doFinal(ciphertext)
+                } catch (e: Exception) {
+                    throw SecurityException("Vault integrity compromised or corrupted: chunk tag authentication failure", e)
+                }
+
+                totalPlaintext += plaintext.size
+                if (totalPlaintext > maxSizeBytes) {
+                    throw SecurityException("Stream exceeds maximum vault limit of $maxSizeBytes bytes")
+                }
+
+                outputStream.write(plaintext)
+
+                if (isLast) {
+                    // Ensure no trailing data exists after terminal chunk
+                    val trailingByte = inputStream.read()
+                    if (trailingByte != -1) {
+                        throw SecurityException("Vault integrity compromised or corrupted: trailing data after terminal chunk")
+                    }
+                    break
+                }
+                chunkIndex++
             }
-            chunkIndex++
+        } finally {
+            aesKey.fill(0)
+            hmacKey.fill(0)
         }
     }
 
@@ -505,11 +521,17 @@ open class VaultManager @Inject constructor() {
 
     private fun deriveKeys(password: CharArray, salt: ByteArray, iterations: Int): Pair<ByteArray, ByteArray> {
         val keySpec = PBEKeySpec(password, salt, iterations, TOTAL_KEY_BITS)
-        val keyFactory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val derivedKeyBytes = keyFactory.generateSecret(keySpec).encoded
+        var derivedKeyBytes: ByteArray? = null
+        return try {
+            val keyFactory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            derivedKeyBytes = keyFactory.generateSecret(keySpec).encoded
 
-        val aesKey = derivedKeyBytes.copyOfRange(0, AES_KEY_BYTES)
-        val hmacKey = derivedKeyBytes.copyOfRange(AES_KEY_BYTES, AES_KEY_BYTES + HMAC_KEY_BYTES)
-        return Pair(aesKey, hmacKey)
+            val aesKey = derivedKeyBytes.copyOfRange(0, AES_KEY_BYTES)
+            val hmacKey = derivedKeyBytes.copyOfRange(AES_KEY_BYTES, AES_KEY_BYTES + HMAC_KEY_BYTES)
+            Pair(aesKey, hmacKey)
+        } finally {
+            keySpec.clearPassword()
+            derivedKeyBytes?.fill(0)
+        }
     }
 }

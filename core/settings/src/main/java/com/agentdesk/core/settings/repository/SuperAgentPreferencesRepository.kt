@@ -73,6 +73,12 @@ class SuperAgentPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun clearAll() {
+        context.superAgentDataStore.edit { prefs ->
+            prefs.clear()
+        }
+    }
+
     companion object {
         private val KEY_NOTIFICATION_CAPTURE_ENABLED =
             booleanPreferencesKey("notification_capture_enabled")

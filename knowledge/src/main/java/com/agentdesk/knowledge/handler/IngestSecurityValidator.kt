@@ -200,7 +200,9 @@ object IngestSecurityValidator {
 
         val header = ByteArray(8)
         val readBytes = file.inputStream().use { it.read(header) }
-        if (readBytes < 4) return false
+        if (readBytes < 4) {
+            return mimeType?.startsWith("text/", ignoreCase = true) == true && isValidUtf8(file)
+        }
 
         // Reject binary executable blobs (e.g., ELF \x7fELF)
         if (header[0] == ELF_MAGIC[0] && header[1] == ELF_MAGIC[1] &&

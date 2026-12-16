@@ -47,6 +47,8 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        if (appWidgetIds.isEmpty()) return
+
         val entryPoint = try {
             EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
         } catch (_: Exception) {
@@ -54,16 +56,43 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
         }
 
         for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId, entryPoint)
+            appWidgetManager.updateAppWidget(appWidgetId, buildBaseViews(context))
+        }
+
+        // Call goAsync() once per onUpdate() and update all appWidgetIds in a single coroutine
+        if (entryPoint != null) {
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val isLockEnabled = entryPoint.appLockManager().isLockEnabledAsync()
+                    val noteText: String
+                    val pendingText: String
+                    if (isLockEnabled) {
+                        noteText = "Notes: Locked"
+                        pendingText = "Protected by AppLock"
+                    } else {
+                        val noteCount = entryPoint.noteDao().observeAll().first().size
+                        val pendingCount = entryPoint.confirmationDao().observeRecent(50).first().count { it.userConfirmed == null }
+                        noteText = "Notes: $noteCount"
+                        pendingText = if (pendingCount > 0) "Pending Actions: $pendingCount" else "All Actions Clear"
+                    }
+                    for (appWidgetId in appWidgetIds) {
+                        val views = buildBaseViews(context).apply {
+                            setTextViewText(R.id.widget_note_count, noteText)
+                            setTextViewText(R.id.widget_pending_alert, pendingText)
+                        }
+                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                    }
+                } catch (_: Exception) {
+                    // Retain default view values on query failure
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
         }
     }
 
-    private fun updateWidget(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
-        appWidgetId: Int,
-        entryPoint: WidgetEntryPoint?
-    ) {
+    private fun buildBaseViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_agentdesk)
 
         // 1. Tapping prompt bar launches the assistant overlay
@@ -116,37 +145,7 @@ class AgentDeskAppWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.widget_pending_alert, chatPendingIntent)
 
-        // Apply initial default view state
-        appWidgetManager.updateAppWidget(appWidgetId, views)
-
-        // Async query note count and pending confirmation alerts
-        if (entryPoint != null) {
-            val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val isLockEnabled = entryPoint.appLockManager().isLockEnabledAsync()
-                    if (isLockEnabled) {
-                        // Enforce AppLock gating: redact private notes & actions counts
-                        views.setTextViewText(R.id.widget_note_count, "Notes: Locked")
-                        views.setTextViewText(R.id.widget_pending_alert, "Protected by AppLock")
-                    } else {
-                        val noteCount = entryPoint.noteDao().observeAll().first().size
-                        val pendingCount = entryPoint.confirmationDao().observeRecent(50).first().count { it.userConfirmed == null }
-
-                        views.setTextViewText(R.id.widget_note_count, "Notes: $noteCount")
-                        views.setTextViewText(
-                            R.id.widget_pending_alert,
-                            if (pendingCount > 0) "Pending Actions: $pendingCount" else "All Actions Clear"
-                        )
-                    }
-                    appWidgetManager.updateAppWidget(appWidgetId, views)
-                } catch (_: Exception) {
-                    // Retain default view values on query failure
-                } finally {
-                    pendingResult?.finish()
-                }
-            }
-        }
+        return views
     }
 
     companion object {

@@ -71,6 +71,8 @@ private class FakeKnowledgeDao : KnowledgeDao {
         sharedItems.clear()
         extractedEntities.clear()
     }
+    override suspend fun deleteAllIndexJobs() {}
+    override suspend fun deleteAllIndexBudgets() {}
 
     override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {}
     override suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long) {}
@@ -245,5 +247,34 @@ class SharedItemHandlerTest {
         val dateEntity = entities.find { it.entityType == "DATE_TIME" }
         assertNotNull(dateEntity)
         assertEquals("2026-10-21", dateEntity!!.value)
+    }
+
+    @Test
+    fun `handle deletes EXTRA_QUARANTINE_PATH file in finally block`() = runBlocking {
+        val tempCacheDir = java.nio.file.Files.createTempDirectory("shared_item_test").toFile()
+        val quarantineDir = File(tempCacheDir, "ingest_quarantine").apply { mkdirs() }
+        val quarantineFile = File(quarantineDir, "quarantine_test.tmp").apply { writeText("shared text") }
+
+        val mockContext = object : android.content.ContextWrapper(null) {
+            override fun getCacheDir(): File = tempCacheDir
+        }
+        val contextHandler = SharedItemHandler(fakeKnowledgeDao, entityExtractor, mockContext)
+        val intent = object : Intent(Intent.ACTION_SEND) {
+            override fun getType(): String = "text/plain"
+            override fun getStringExtra(name: String?): String? {
+                return when (name) {
+                    Intent.EXTRA_TEXT -> "Test shared note"
+                    "EXTRA_QUARANTINE_PATH" -> quarantineFile.absolutePath
+                    else -> null
+                }
+            }
+        }
+
+        try {
+            contextHandler.handle(intent)
+            assertTrue("Quarantined file must be deleted after handling", !quarantineFile.exists())
+        } finally {
+            tempCacheDir.deleteRecursively()
+        }
     }
 }

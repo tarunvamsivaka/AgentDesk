@@ -28,4 +28,13 @@ interface ConsentDao {
 
     @Query("DELETE FROM consent_record")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM user_profile")
+    suspend fun deleteAllUserProfiles()
+
+    @Query("DELETE FROM user_preference")
+    suspend fun deleteAllUserPreferences()
+
+    @Query("DELETE FROM feature_flag_override")
+    suspend fun deleteAllFeatureFlagOverrides()
 }

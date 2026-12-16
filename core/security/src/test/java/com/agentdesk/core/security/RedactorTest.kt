@@ -286,4 +286,34 @@ class RedactorTest {
         val identifier = "Processing order var_12345678901234_temp and item_555123456789"
         assertEquals(identifier, redactor.redact(identifier))
     }
+
+    @Test
+    fun `redacts long multi-line PEM private key spanning 4000-char chunk boundary`() {
+        val padding = "A".repeat(3950)
+        val pemBody = "MIIEowIBAAKCAQEA" + "B".repeat(500) + "\n" + "C".repeat(500)
+        val longInput = "$padding\n-----BEGIN RSA PRIVATE KEY-----\n$pemBody\n-----END RSA PRIVATE KEY-----\n${"D".repeat(7000)}"
+        assertTrue(longInput.length > 10_000)
+
+        val redacted = redactor.redact(longInput)
+        assertFalse(redacted.contains("-----BEGIN RSA PRIVATE KEY-----"))
+        assertFalse(redacted.contains("MIIEowIBAAKCAQEA"))
+        assertTrue(redacted.contains("[KEY]"))
+    }
+
+    @Test
+    fun `redacts gho ghu ghs ghr ASIA and eyJ JWT token prefixes`() {
+        val gho = "Token: gho_1234567890abcdefghijklmnopqrstuvwxyz"
+        val ghu = "Token: ghu_1234567890abcdefghijklmnopqrstuvwxyz"
+        val ghs = "Token: ghs_1234567890abcdefghijklmnopqrstuvwxyz"
+        val ghr = "Token: ghr_1234567890abcdefghijklmnopqrstuvwxyz"
+        val asia = "AWS STS: ASIAIOSFODNN7EXAMPLE"
+        val jwt = "Auth: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+
+        assertEquals("Token: [TOKEN]", redactor.redact(gho))
+        assertEquals("Token: [TOKEN]", redactor.redact(ghu))
+        assertEquals("Token: [TOKEN]", redactor.redact(ghs))
+        assertEquals("Token: [TOKEN]", redactor.redact(ghr))
+        assertEquals("AWS STS: [TOKEN]", redactor.redact(asia))
+        assertEquals("Auth: [TOKEN]", redactor.redact(jwt))
+    }
 }

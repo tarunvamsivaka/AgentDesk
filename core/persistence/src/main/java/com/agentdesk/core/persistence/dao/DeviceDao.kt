@@ -39,4 +39,10 @@ interface DeviceDao {
 
     @Query("DELETE FROM device_health_snapshot")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM device_capability_snapshot")
+    suspend fun deleteAllCapabilitySnapshots()
+
+    @Query("DELETE FROM resource_event")
+    suspend fun deleteAllResourceEvents()
 }

@@ -88,7 +88,7 @@ class AppLockManager internal constructor(
         keyStoreManager = keyStoreManager
     )
 
-    private val _lockState = MutableStateFlow(AppLockState.UNLOCKED)
+    private val _lockState = MutableStateFlow(AppLockState.LOADING)
     val lockState: StateFlow<AppLockState> = _lockState.asStateFlow()
 
     private val _isLockEnabledFlow = MutableStateFlow(false)
@@ -154,13 +154,20 @@ class AppLockManager internal constructor(
 
                     if (isFirstEmission) {
                         isFirstEmission = false
-                        if (enabled && _lockState.value != AppLockState.LOCKED) {
-                            _lockState.value = AppLockState.LOCKED
+                        _lockState.value = if (enabled) {
+                            AppLockState.LOCKED
+                        } else if (_lockState.value == AppLockState.LOADING) {
+                            AppLockState.UNLOCKED
+                        } else {
+                            _lockState.value
                         }
                     }
                 }
             } catch (_: Exception) {
-                // If DataStore fails to read, maintain defaults
+                // If DataStore fails to read, transition out of LOADING safely
+                if (_lockState.value == AppLockState.LOADING) {
+                    _lockState.value = AppLockState.UNLOCKED
+                }
             }
         }
     }
@@ -180,12 +187,16 @@ class AppLockManager internal constructor(
         }
         val salt = generateSalt()
         val hash = pbkdf2(pin, salt, PBKDF2_ITERATIONS)
-        dataStore.edit { prefs ->
-            prefs[SALT_KEY] = Base64.getEncoder().encodeToString(salt)
-            prefs[HASH_KEY] = Base64.getEncoder().encodeToString(hash)
-            prefs[ENABLED_KEY] = "true"
-            prefs[FAILED_ATTEMPTS_KEY] = "0"
-            prefs[LOCKOUT_UNTIL_KEY] = "0"
+        try {
+            dataStore.edit { prefs ->
+                prefs[SALT_KEY] = Base64.getEncoder().encodeToString(salt)
+                prefs[HASH_KEY] = Base64.getEncoder().encodeToString(hash)
+                prefs[ENABLED_KEY] = "true"
+                prefs[FAILED_ATTEMPTS_KEY] = "0"
+                prefs[LOCKOUT_UNTIL_KEY] = "0"
+            }
+        } finally {
+            hash.fill(0)
         }
         appLockEnabled = true
         cachedFailedAttempts = 0
@@ -254,26 +265,45 @@ class AppLockManager internal constructor(
         }
 
         val (salt, storedHash) = readSaltAndHash() ?: return VerifyPinResult.InvalidPin(0)
+        var computedCurrent: ByteArray? = null
+        var computed100k: ByteArray? = null
+        var computedLegacy: ByteArray? = null
 
-        // Compute 100,000-iteration PBKDF2 hash
-        val computed100k = withContext(Dispatchers.Default) {
-            pbkdf2(pin, salt, PBKDF2_ITERATIONS)
-        }
+        try {
+            // Compute 600,000-iteration PBKDF2 hash
+            computedCurrent = withContext(Dispatchers.Default) {
+                pbkdf2(pin, salt, PBKDF2_ITERATIONS)
+            }
+            if (MessageDigest.isEqual(computedCurrent, storedHash)) {
+                handleSuccessfulAuth()
+                return VerifyPinResult.Unlocked
+            }
 
-        if (MessageDigest.isEqual(computed100k, storedHash)) {
-            handleSuccessfulAuth()
-            return VerifyPinResult.Unlocked
-        }
+            // Backward compatibility: check legacy 100,000-round hash
+            computed100k = withContext(Dispatchers.Default) {
+                pbkdf2(pin, salt, PBKDF2_ITERATIONS_100K)
+            }
+            if (MessageDigest.isEqual(computed100k, storedHash)) {
+                upgradePinHash(pin, salt)
+                handleSuccessfulAuth()
+                return VerifyPinResult.Unlocked
+            }
 
-        // Backward compatibility: check if legacy 10,000-round hash matches
-        val computedLegacy = withContext(Dispatchers.Default) {
-            pbkdf2(pin, salt, LEGACY_PBKDF2_ITERATIONS)
-        }
-        if (MessageDigest.isEqual(computedLegacy, storedHash)) {
-            // Automatically upgrade stored hash to 100,000 iterations
-            upgradePinHash(pin, salt)
-            handleSuccessfulAuth()
-            return VerifyPinResult.Unlocked
+            // Backward compatibility: check legacy 10,000-round hash
+            computedLegacy = withContext(Dispatchers.Default) {
+                pbkdf2(pin, salt, LEGACY_PBKDF2_ITERATIONS)
+            }
+            if (MessageDigest.isEqual(computedLegacy, storedHash)) {
+                upgradePinHash(pin, salt)
+                handleSuccessfulAuth()
+                return VerifyPinResult.Unlocked
+            }
+        } finally {
+            computedCurrent?.fill(0)
+            computed100k?.fill(0)
+            computedLegacy?.fill(0)
+            storedHash.fill(0)
+            salt.fill(0)
         }
 
         // Verification failed — increment failed attempts and evaluate lockout
@@ -335,8 +365,12 @@ class AppLockManager internal constructor(
 
     private suspend fun upgradePinHash(pin: String, salt: ByteArray) {
         val upgradedHash = pbkdf2(pin, salt, PBKDF2_ITERATIONS)
-        dataStore.edit { prefs ->
-            prefs[HASH_KEY] = Base64.getEncoder().encodeToString(upgradedHash)
+        try {
+            dataStore.edit { prefs ->
+                prefs[HASH_KEY] = Base64.getEncoder().encodeToString(upgradedHash)
+            }
+        } finally {
+            upgradedHash.fill(0)
         }
     }
 
@@ -401,6 +435,15 @@ class AppLockManager internal constructor(
      * Launches biometric authentication bound to the specified [BiometricPrompt.CryptoObject].
      * If [cryptoObject] is null, falls back to credential authentication without cipher wrapping.
      */
+    internal fun checkBiometricLockoutGuard(onError: (String) -> Unit): Boolean {
+        if (isLockedOut()) {
+            val remainingSeconds = (getRemainingLockoutMillis() + 999L) / 1000L
+            onError("Too many failed attempts. Try again in ${remainingSeconds}s.")
+            return false
+        }
+        return true
+    }
+
     fun authenticate(
         activity: FragmentActivity,
         cryptoObject: BiometricPrompt.CryptoObject?,
@@ -408,12 +451,20 @@ class AppLockManager internal constructor(
         onFailure: () -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!checkBiometricLockoutGuard(onError)) return
         val executor = ContextCompat.getMainExecutor(activity)
         val prompt = BiometricPrompt(
             activity,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (cryptoObject != null && result.cryptoObject?.cipher == null) {
+                        coroutineScope.launch {
+                            handleFailedAttempt()
+                        }
+                        onFailure()
+                        return
+                    }
                     coroutineScope.launch {
                         handleSuccessfulAuth()
                     }
@@ -472,9 +523,18 @@ class AppLockManager internal constructor(
         salt: ByteArray,
         iterations: Int = PBKDF2_ITERATIONS
     ): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return factory.generateSecret(spec).encoded
+        val chars = pin.toCharArray()
+        val spec = PBEKeySpec(chars, salt, iterations, KEY_BITS)
+        var encoded: ByteArray? = null
+        return try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            encoded = factory.generateSecret(spec).encoded
+            encoded.copyOf()
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+            encoded?.fill(0)
+        }
     }
 
     companion object {
@@ -488,7 +548,8 @@ class AppLockManager internal constructor(
         val WALL_CLOCK_DEADLINE_KEY = stringPreferencesKey("pin_lockout_wall_clock_ms")
 
         const val SALT_BYTES = 16
-        const val PBKDF2_ITERATIONS = 100_000
+        const val PBKDF2_ITERATIONS = 600_000
+        const val PBKDF2_ITERATIONS_100K = 100_000
         const val LEGACY_PBKDF2_ITERATIONS = 10_000
         const val KEY_BITS = 256
 
@@ -518,7 +579,7 @@ class AppLockManager internal constructor(
     }
 }
 
-enum class AppLockState { LOCKED, UNLOCKED }
+enum class AppLockState { LOADING, LOCKED, UNLOCKED }
 
 sealed interface VerifyPinResult {
     data object Unlocked : VerifyPinResult

@@ -340,24 +340,13 @@ class OfflineVoiceController(
                     details = "Using injected custom VoiceAudioEngine for deterministic transcription"
                 )
             }
-            sideloadedModel != null -> {
-                VoiceEngineStatus(
-                    isAvailable = true,
-                    activeEngine = VoiceEngineType.SIDELOADED_SHERPA_WHISPER,
-                    tier = "Tier 2 (Sideloaded Whisper / Sherpa-ONNX)",
-                    hasSideloadedModel = true,
-                    sideloadedModelName = sideloadedModel.name,
-                    isOnDeviceRecognitionGuaranteed = true,
-                    details = "Active sideloaded voice model: ${sideloadedModel.name} in filesDir/models/voice/"
-                )
-            }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isAndroidOnDeviceAvailable() -> {
                 VoiceEngineStatus(
                     isAvailable = true,
                     activeEngine = VoiceEngineType.ON_DEVICE_SPEECH_RECOGNIZER,
                     tier = "Tier 1 (Android On-Device SpeechRecognizer API 31+)",
-                    hasSideloadedModel = false,
-                    sideloadedModelName = null,
+                    hasSideloadedModel = sideloadedModel != null,
+                    sideloadedModelName = sideloadedModel?.name,
                     isOnDeviceRecognitionGuaranteed = true,
                     details = "Native Android 12+ on-device speech recognition service active"
                 )
@@ -367,10 +356,14 @@ class OfflineVoiceController(
                     isAvailable = false,
                     activeEngine = VoiceEngineType.UNAVAILABLE,
                     tier = "Tier 0 (No offline voice engine available)",
-                    hasSideloadedModel = false,
-                    sideloadedModelName = null,
+                    hasSideloadedModel = sideloadedModel != null,
+                    sideloadedModelName = sideloadedModel?.name,
                     isOnDeviceRecognitionGuaranteed = false,
-                    details = "Guaranteed on-device speech recognition unavailable; cloud fallback strictly blocked"
+                    details = if (sideloadedModel != null) {
+                        "Sideloaded model '${sideloadedModel.name}' detected, but no local Whisper/Sherpa runtime is wired; cloud fallback strictly blocked"
+                    } else {
+                        "Guaranteed on-device speech recognition unavailable; cloud fallback strictly blocked"
+                    }
                 )
             }
         }
@@ -389,21 +382,12 @@ class OfflineVoiceController(
     }
 
     /**
-     * Checks if on-device speech recognition is available on this platform.
-     * On API 31+, queries [SpeechRecognizer.isOnDeviceRecognitionAvailable].
+     * Checks if guaranteed offline speech recognition is available on this platform.
+     * Fails closed on API < 31 unless a custom local [VoiceAudioEngine] is injected.
      */
     fun isRecognitionAvailable(): Boolean {
         if (voiceAudioEngine != null) return true
-        if (findLocalVoiceModel() != null) return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-            } catch (_: Exception) {
-                SpeechRecognizer.isRecognitionAvailable(context)
-            }
-        } else {
-            SpeechRecognizer.isRecognitionAvailable(context)
-        }
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isAndroidOnDeviceAvailable()
     }
 
     /**
@@ -411,16 +395,7 @@ class OfflineVoiceController(
      */
     fun isOnDeviceRecognitionGuaranteed(): Boolean {
         if (voiceAudioEngine != null) return true
-        if (findLocalVoiceModel() != null) return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-            } catch (_: Exception) {
-                false
-            }
-        } else {
-            false
-        }
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isAndroidOnDeviceAvailable()
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -456,13 +431,15 @@ class OfflineVoiceController(
         }
 
         try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isAndroidOnDeviceAvailable()) {
+                _voiceState.value = VoiceState.Error(
+                    "Offline on-device speech recognition is unavailable on this device (cloud fallback disabled)."
+                )
+                return
+            }
             destroy()
             // On API 31+ (Android 12+), createOnDeviceSpeechRecognizer guarantees 100% on-device recognition
-            speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            }.apply {
+            speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).apply {
                 setRecognitionListener(createRecognitionListener())
             }
 

@@ -257,9 +257,9 @@ class OfflineVoiceControllerTest {
         assertEquals(1, models.size)
         assertEquals("sherpa-whisper-tiny.onnx", controller.findLocalVoiceModel()?.name)
 
-        // Availability updated
-        assertTrue(controller.isRecognitionAvailable())
-        assertTrue(controller.isOnDeviceRecognitionGuaranteed())
+        // Without a wired Whisper/Sherpa VoiceAudioEngine, recognition remains honestly unavailable
+        assertFalse(controller.isRecognitionAvailable())
+        assertFalse(controller.isOnDeviceRecognitionGuaranteed())
     }
 
     @Test
@@ -497,7 +497,7 @@ class OfflineVoiceControllerTest {
     }
 
     @Test
-    fun `getVoiceEngineStatus reports sideloaded Sherpa-Whisper model as Tier 2`() {
+    fun `getVoiceEngineStatus reports UNAVAILABLE when sideloaded model has no local runtime wired`() {
         val modelsDir = tempFolder.newFolder("voice_models")
         val controller = OfflineVoiceController(
             context = MockContext(),
@@ -515,12 +515,28 @@ class OfflineVoiceControllerTest {
         )
 
         val status = controller.getVoiceEngineStatus()
-        assertTrue(status.isAvailable)
-        assertEquals(OfflineVoiceController.VoiceEngineType.SIDELOADED_SHERPA_WHISPER, status.activeEngine)
-        assertTrue(status.tier.contains("Tier 2"))
+        assertFalse(status.isAvailable)
+        assertEquals(OfflineVoiceController.VoiceEngineType.UNAVAILABLE, status.activeEngine)
         assertTrue(status.hasSideloadedModel)
         assertEquals("whisper-base.onnx", status.sideloadedModelName)
-        assertTrue(status.isOnDeviceRecognitionGuaranteed)
+        assertFalse(status.isOnDeviceRecognitionGuaranteed)
+    }
+
+    @Test
+    fun `startListening fails closed with VoiceState Error when no offline engine is available`() {
+        val modelsDir = tempFolder.newFolder("voice_models_fail_closed")
+        val controller = OfflineVoiceController(
+            context = MockContext(),
+            voiceAudioEngine = null,
+            coroutineScope = testScope,
+            ioDispatcher = testDispatcher,
+            customModelsDir = modelsDir
+        )
+
+        assertFalse(controller.isRecognitionAvailable())
+        controller.startListening()
+        val state = controller.voiceState.value
+        assertTrue("Expected VoiceState.Error when offline recognition unavailable, got $state", state is OfflineVoiceController.VoiceState.Error)
     }
 
     @Test

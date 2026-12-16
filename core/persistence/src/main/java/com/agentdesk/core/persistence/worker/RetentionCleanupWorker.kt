@@ -61,12 +61,29 @@ class RetentionCleanupWorker @AssistedInject constructor(
                 capturedMessageDao?.deleteExpired(now)
             }
             val chunkCount = ftsSearchDao.countChunks()
-            Log.i(TAG, "Retention cleanup done. FTS chunks: $chunkCount")
+            val deletedQuarantine = sweepStaleQuarantineFiles(now)
+            Log.i(TAG, "Retention cleanup done. FTS chunks: $chunkCount, quarantine swept: $deletedQuarantine")
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "Retention cleanup failed", e)
             if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         }
+    }
+
+    private fun sweepStaleQuarantineFiles(nowMs: Long): Int {
+        val quarantineDir = try {
+            java.io.File(applicationContext.cacheDir, "ingest_quarantine")
+        } catch (_: Exception) {
+            return 0
+        }
+        if (!quarantineDir.exists() || !quarantineDir.isDirectory) return 0
+        var deleted = 0
+        quarantineDir.listFiles()?.forEach { file ->
+            if (file.isFile && (nowMs - file.lastModified() >= QUARANTINE_STALE_MS)) {
+                if (file.delete()) deleted++
+            }
+        }
+        return deleted
     }
 
     companion object {
@@ -76,6 +93,7 @@ class RetentionCleanupWorker @AssistedInject constructor(
         private const val SHORT_RETENTION_MS = 7L * 24 * 60 * 60 * 1000L
         const val PENDING_CONFIRMATION_TTL_MS = 24L * 60 * 60 * 1000L // 86_400_000L (24 hours)
         private const val MAX_RETRIES = 3
+        private const val QUARANTINE_STALE_MS = 24L * 60 * 60 * 1000L // 24 hours
 
         fun buildPeriodicRequest(): PeriodicWorkRequest =
             PeriodicWorkRequestBuilder<RetentionCleanupWorker>(24, TimeUnit.HOURS)

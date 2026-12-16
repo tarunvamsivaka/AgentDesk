@@ -9,6 +9,7 @@ import java.io.File
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.Security
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -155,10 +156,19 @@ open class DefaultDatabasePassphraseProvider @Inject constructor(
     private fun getOrCreateMasterKey(): SecretKey {
         return try {
             getOrCreateKeyStoreMasterKey()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (hasAndroidKeyStore()) {
+                throw SecurityException(
+                    "Fail-closed: AndroidKeyStore database master key initialization failed on Android runtime",
+                    e
+                )
+            }
             getOrCreateSoftwareFallbackKey()
         }
     }
+
+    protected open fun hasAndroidKeyStore(): Boolean =
+        Security.getProvider(ANDROID_KEYSTORE_PROVIDER) != null
 
     private fun getOrCreateKeyStoreMasterKey(): SecretKey {
         val keyStore = loadKeyStore()

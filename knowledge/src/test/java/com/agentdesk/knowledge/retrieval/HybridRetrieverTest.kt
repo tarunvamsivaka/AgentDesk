@@ -809,6 +809,8 @@ class HybridRetrieverTest {
         override suspend fun deleteAllDocuments() { storedDocuments.clear() }
         override suspend fun deleteAllSources() { storedSources.clear() }
         override suspend fun deleteAllSharedItems() {}
+        override suspend fun deleteAllIndexJobs() {}
+        override suspend fun deleteAllIndexBudgets() {}
         override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {}
         override suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long) {}
     }

@@ -466,6 +466,8 @@ class ClearAllUserDataTest {
         override suspend fun deleteAllDocuments() { documents.clear() }
         override suspend fun deleteAllSources() { sources.clear() }
         override suspend fun deleteAllSharedItems() { sharedItems.clear(); extractedEntities.clear() }
+        override suspend fun deleteAllIndexJobs() {}
+        override suspend fun deleteAllIndexBudgets() {}
         override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {
             sharedItems.removeAll { it.receivedAt < beforeMs }
         }
@@ -625,6 +627,9 @@ class ClearAllUserDataTest {
         }
         override suspend fun deleteByKey(key: String) { consents.removeAll { it.consentKey == key } }
         override suspend fun deleteAll() { consents.clear() }
+        override suspend fun deleteAllUserProfiles() {}
+        override suspend fun deleteAllUserPreferences() {}
+        override suspend fun deleteAllFeatureFlagOverrides() {}
     }
 
     class FakePermissionDao : PermissionDao {
@@ -671,6 +676,8 @@ class ClearAllUserDataTest {
             healthSnapshots.removeAll { it.capturedAt < beforeEpoch }
         }
         override suspend fun deleteAll() { healthSnapshots.clear() }
+        override suspend fun deleteAllCapabilitySnapshots() {}
+        override suspend fun deleteAllResourceEvents() {}
     }
 
     class FakePolicyDecisionDao : PolicyDecisionDao {

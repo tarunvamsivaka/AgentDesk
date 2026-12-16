@@ -1,5 +1,6 @@
 package com.agentdesk.feature.settings
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,7 +24,9 @@ import com.agentdesk.core.persistence.entity.NoteEntity
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.core.security.VaultBackupManager
 import com.agentdesk.core.settings.repository.SuperAgentPreferencesRepository
+import com.agentdesk.tools.notification.NotificationReplyRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +51,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import javax.inject.Inject
@@ -100,7 +104,9 @@ class SettingsViewModel @Inject constructor(
     private val customRuleDao: CustomRuleDao? = null,
     private val superAgentPreferencesRepository: SuperAgentPreferencesRepository? = null,
     private val capturedMessageDao: CapturedMessageDao? = null,
-    private val deviceProfiler: DeviceProfiler? = null
+    private val deviceProfiler: DeviceProfiler? = null,
+    private val notificationReplyRegistry: NotificationReplyRegistry? = null,
+    @ApplicationContext private val appContext: Context? = null
 ) : ViewModel() {
 
     fun currentRamCapabilityProfile(): RamCapabilityProfile? =
@@ -202,13 +208,20 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Destructive: clears all local knowledge, notes, and audit data. Requires prior user confirmation. */
+    /** Destructive: clears all local knowledge, notes, preferences, lock state, quarantine, and audit data. Requires prior user confirmation. */
     fun deleteAllLocalData() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 userDataCleaner?.clearAllUserData()
+                superAgentPreferencesRepository?.clearAll()
+                appLockManager?.disableLock()
+                appContext?.cacheDir?.let { cache ->
+                    File(cache, "ingest_quarantine").deleteRecursively()
+                }
+                notificationReplyRegistry?.clear()
                 ruleEngine.clearCustomRules()
                 _customRules.value = emptyList()
+                _appLockEnabled.value = false
             }
         }
     }
@@ -475,10 +488,14 @@ class SettingsViewModel @Inject constructor(
                                 val paramsJsonStr = r["defaultParametersJson"]?.jsonPrimitive?.contentOrNull.orEmpty()
                                 if (paramsJsonStr.isNotBlank()) parseParametersJson(paramsJsonStr) else emptyMap()
                             }
+                            val intentName = r.getValue("intentName").jsonPrimitive.content
+                            if (intentName in PolicyEngine.FORBIDDEN_INTENTS) {
+                                throw SecurityException("Forbidden intent '$intentName' cannot be imported from vault")
+                            }
                             val rule = RuleEngine.CustomRule(
                                 id = r.getValue("id").jsonPrimitive.content,
                                 triggerPhrase = r.getValue("triggerPhrase").jsonPrimitive.content,
-                                intentName = r.getValue("intentName").jsonPrimitive.content,
+                                intentName = intentName,
                                 targetAppOrPackage = targetApp,
                                 defaultParameters = defaultParams
                             )

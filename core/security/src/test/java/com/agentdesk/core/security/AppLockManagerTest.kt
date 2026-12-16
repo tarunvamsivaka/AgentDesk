@@ -113,10 +113,9 @@ class AppLockManagerTest {
 
     @Test
     fun `iteration count is at least 100,000`() {
-        assertEquals(
-            "AppLockManager must strictly enforce 100,000 PBKDF2 iterations",
-            100_000,
-            AppLockManager.PBKDF2_ITERATIONS
+        assertTrue(
+            "AppLockManager must strictly enforce >= 600,000 PBKDF2 iterations",
+            AppLockManager.PBKDF2_ITERATIONS >= 600_000
         )
     }
 
@@ -205,10 +204,11 @@ class AppLockManagerTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `fresh AppLockManager starts unlocked and disabled`() {
+    fun `fresh AppLockManager starts in LOADING then transitions to UNLOCKED when disabled`() = runBlocking {
+        val settled = appLockManager.lockState.first { it != AppLockState.LOADING }
         assertFalse("App lock should not be enabled by default", appLockManager.isLockEnabled())
         assertFalse("App should not be locked initially", appLockManager.isLocked())
-        assertEquals(AppLockState.UNLOCKED, appLockManager.lockState.value)
+        assertEquals(AppLockState.UNLOCKED, settled)
     }
 
     @Test
@@ -524,5 +524,59 @@ class AppLockManagerTest {
         wallClock += 25_000L
         assertEquals(0L, appLockManager.getRemainingLockoutMillis())
         assertFalse("Lockout must expire once wall clock passes deadline", appLockManager.isLockedOut())
+    }
+
+    @Test
+    fun `persisted enabled lock transitions from LOADING to LOCKED on startup`() = runBlocking {
+        appLockManager.enableLock("246810")
+        appLockManager.unlock()
+
+        val restarted = AppLockManager(dataStore = testDataStore)
+        val settled = restarted.lockState.first { it != AppLockState.LOADING }
+        assertEquals(AppLockState.LOCKED, settled)
+        assertTrue(restarted.isLocked())
+    }
+
+    @Test
+    fun `PBKDF2 uses 600k iterations and transparently verifies legacy 100k and 10k hashes`() = runBlocking {
+        assertEquals(600_000, AppLockManager.PBKDF2_ITERATIONS)
+
+        val salt = AppLockManager.generateSalt()
+        val legacy100k = appLockManager.pbkdf2("135790", salt, AppLockManager.PBKDF2_ITERATIONS_100K)
+        testDataStore.edit { prefs ->
+            prefs[AppLockManager.SALT_KEY] = Base64.getEncoder().encodeToString(salt)
+            prefs[AppLockManager.HASH_KEY] = Base64.getEncoder().encodeToString(legacy100k)
+            prefs[AppLockManager.ENABLED_KEY] = "true"
+        }
+
+        val res100k = appLockManager.verifyPin("135790")
+        assertEquals(VerifyPinResult.Unlocked, res100k)
+
+        // Verify stored hash was upgraded to 600k iterations
+        val upgradedB64 = testDataStore.data.first()[AppLockManager.HASH_KEY]!!
+        val expected600k = appLockManager.pbkdf2("135790", salt, 600_000)
+        assertTrue(MessageDigest.isEqual(expected600k, Base64.getDecoder().decode(upgradedB64)))
+
+        // Also test 10k legacy upgrade
+        val legacy10k = appLockManager.pbkdf2("246810", salt, AppLockManager.LEGACY_PBKDF2_ITERATIONS)
+        testDataStore.edit { prefs ->
+            prefs[AppLockManager.HASH_KEY] = Base64.getEncoder().encodeToString(legacy10k)
+        }
+        val res10k = appLockManager.verifyPin("246810")
+        assertEquals(VerifyPinResult.Unlocked, res10k)
+    }
+
+    @Test
+    fun `biometric authenticate rejects immediately when locked out`() = runBlocking {
+        val currentTime = 6000000L
+        appLockManager.elapsedRealtimeProvider = { currentTime }
+        appLockManager.enableLock("123456")
+        repeat(5) { appLockManager.verifyPin("000000") }
+        assertTrue(appLockManager.isLockedOut())
+
+        var errorMsg: String? = null
+        val allowed = appLockManager.checkBiometricLockoutGuard { msg -> errorMsg = msg }
+        assertFalse("Biometric auth must be blocked during lockout", allowed)
+        assertTrue(errorMsg?.contains("Too many failed attempts") == true)
     }
 }

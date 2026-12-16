@@ -220,7 +220,7 @@ class ActionLoopOrchestrator @Inject constructor(
             trace = trace.copy(currentState = AgentStepState.PLANNING)
             _activeTrace.value = trace
             val basePrompt = promptBuilder.build(
-                goal = goal,
+                goal = redactor.redact(goal),
                 observation = observation,
                 recentSteps = trace.steps,
                 ramProfile = profile
@@ -280,8 +280,8 @@ class ActionLoopOrchestrator @Inject constructor(
             val successParse = parsed as ActionParseResult.Success
             val action = successParse.action
 
-            // Block OpenApp targeting blocked system installer / credential packages
-            if (action is AgentAction.OpenApp && action.packageName.lowercase() in BLOCKED_SYSTEM_PACKAGES) {
+            // Block OpenApp targeting blocked system installer / credential / banking / auth packages
+            if (action is AgentAction.OpenApp && isBlockedSensitivePackage(action.packageName.lowercase())) {
                 val blockedMsg = "Blocked sensitive system package: ${action.packageName}"
                 trace = appendAndEmit(
                     trace,
@@ -612,7 +612,7 @@ class ActionLoopOrchestrator @Inject constructor(
     private fun detectSensitiveSystemScreen(observation: ScreenObservation?): String? {
         if (observation == null) return null
         val pkg = observation.packageName.lowercase()
-        if (pkg in BLOCKED_SYSTEM_PACKAGES) {
+        if (isBlockedSensitivePackage(pkg)) {
             return "Blocked sensitive system package: ${observation.packageName}"
         }
         if (pkg == "com.android.settings") {
@@ -624,6 +624,11 @@ class ActionLoopOrchestrator @Inject constructor(
             }
         }
         return null
+    }
+
+    private fun isBlockedSensitivePackage(pkgLower: String): Boolean {
+        if (pkgLower in BLOCKED_SYSTEM_PACKAGES) return true
+        return SENSITIVE_PACKAGE_SUBSTRINGS.any { pkgLower.contains(it) }
     }
 
     private fun fingerprintScreen(observation: ScreenObservation?): String? {
@@ -641,7 +646,40 @@ class ActionLoopOrchestrator @Inject constructor(
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
             "com.android.credentialmanager",
-            "com.android.systemui.biometric"
+            "com.android.systemui.biometric",
+            // Banking, UPI & payment apps
+            "com.google.android.apps.nbu.paisa.user",
+            "com.phonepe.app",
+            "net.one97.paytm",
+            "in.org.npci.upiapp",
+            "com.whatsapp.payments",
+            "com.paypal.android.p2pmobile",
+            "com.venmo",
+            "com.squareup.cash",
+            "com.chase.sig.android",
+            "com.bankofamerica.cashpro",
+            "com.sbi.lotusintouch",
+            "com.csam.icici.bank.imobile",
+            "com.snapwork.hdfc",
+            "com.axis.mobile",
+            "com.kotak.bank",
+            // Password managers & authenticators
+            "com.x8bit.bitwarden",
+            "com.agilebits.onepassword",
+            "com.lastpass.lpandroid",
+            "keepass2android.keepass2android",
+            "com.google.android.apps.authenticator2",
+            "com.authy.authy",
+            "com.azure.authenticator",
+            "org.fedorahosted.freeotp"
+        )
+        private val SENSITIVE_PACKAGE_SUBSTRINGS = listOf(
+            "authenticator",
+            "keepass",
+            "bitwarden",
+            "1password",
+            "lastpass",
+            "upiapp"
         )
         private val SENSITIVE_SETTINGS_KEYWORDS = listOf(
             "accessibility", "device admin", "biometric", "fingerprint", "screen lock", "credential"

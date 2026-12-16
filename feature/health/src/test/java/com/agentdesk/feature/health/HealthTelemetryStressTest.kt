@@ -60,6 +60,8 @@ class HealthTelemetryStressTest {
         override suspend fun deleteAll() {
             snapshot = null
         }
+        override suspend fun deleteAllCapabilitySnapshots() {}
+        override suspend fun deleteAllResourceEvents() {}
     }
 
     @Test

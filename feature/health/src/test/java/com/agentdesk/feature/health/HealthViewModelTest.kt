@@ -74,6 +74,8 @@ class HealthViewModelTest {
             capabilitySnapshots.clear()
             cachedSnapshot = null
         }
+        override suspend fun deleteAllCapabilitySnapshots() {}
+        override suspend fun deleteAllResourceEvents() {}
     }
 
     @Test
