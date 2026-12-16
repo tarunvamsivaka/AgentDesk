@@ -74,11 +74,7 @@
 }
 -keep class com.agentdesk.agent.rule.Intents { *; }
 
-# --- AgentDesk v3.0 Action Agent, Accessibility & RAM Tier Contracts ---
--keep class com.agentdesk.app.service.AgentDeskAccessibilityService { *; }
--keep class com.agentdesk.app.service.AgentDeskAccessibilityService$AccessibilityEntryPoint { *; }
--keep class com.agentdesk.app.service.ActionOverlayController { *; }
--keep class com.agentdesk.app.service.AccessibilityUiAutomationActuator { *; }
+# --- AgentDesk v3.0 Action Agent & RAM Tier Contracts ---
 -keepnames class com.agentdesk.core.common.agent.**
 -keepnames class com.agentdesk.core.common.model.RamCapabilityTier
 -keepnames class com.agentdesk.core.common.model.RamCapabilityProfile

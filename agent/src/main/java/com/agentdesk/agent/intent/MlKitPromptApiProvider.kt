@@ -81,8 +81,21 @@ class MlKitPromptApiProvider @Inject constructor(
     }
 
     override fun streamResponse(prompt: String, contextChunks: List<String>): Flow<String> = flow {
-        val response = "Processed via ML Kit GenAI Prompt API: $prompt"
-        emit(response)
+        if (!isAvailable()) return@flow
+        val engine = promptEngine ?: return@flow
+        val fullPrompt = if (contextChunks.isEmpty()) {
+            prompt
+        } else {
+            buildString {
+                append("Context:\n")
+                contextChunks.forEach { append("- ").append(it).append('\n') }
+                append("\nRequest: ").append(prompt)
+            }
+        }
+        val output = engine.generateStructuredIntent(fullPrompt)
+        if (!output.isNullOrBlank()) {
+            emit(output)
+        }
     }
 
     override suspend fun releaseResources() {

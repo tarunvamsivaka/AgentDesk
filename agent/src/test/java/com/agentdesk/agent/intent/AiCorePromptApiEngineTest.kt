@@ -119,4 +119,30 @@ class AiCorePromptApiEngineTest {
         engine.close()
         assertTrue(client.closed)
     }
+
+    @Test
+    fun `MlKitPromptApiProvider streamResponse never returns hardcoded stub and emits real output or falls through cleanly`() = kotlinx.coroutines.runBlocking {
+        // 1. Unavailable AICore -> emits nothing (clean fallthrough)
+        val unavailableProvider = MlKitPromptApiProvider()
+        val unavailableEmissions = mutableListOf<String>()
+        unavailableProvider.streamResponse("set alarm at 7am", emptyList()).collect {
+            unavailableEmissions.add(it)
+        }
+        assertTrue("Unavailable provider must emit nothing", unavailableEmissions.isEmpty())
+
+        // 2. Available AICore -> emits real PromptApiEngine output, never hardcoded echo
+        val fakeClient = FakeAiCoreClient(
+            status = FeatureStatus.AVAILABLE,
+            responseToReturn = """{"action":"set_alarm","hour":7,"minute":0,"label":"Wake up"}"""
+        )
+        val availableEngine = AiCorePromptApiEngine(context = null, aiCoreClient = fakeClient)
+        val availableProvider = MlKitPromptApiProvider(availableEngine)
+        val availableEmissions = mutableListOf<String>()
+        availableProvider.streamResponse("set alarm at 7am", emptyList()).collect {
+            availableEmissions.add(it)
+        }
+        assertEquals(1, availableEmissions.size)
+        assertFalse(availableEmissions[0].contains("Processed via ML Kit GenAI Prompt API"))
+        assertTrue(availableEmissions[0].contains("set_alarm"))
+    }
 }

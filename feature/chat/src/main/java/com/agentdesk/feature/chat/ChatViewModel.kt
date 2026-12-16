@@ -3,13 +3,14 @@ package com.agentdesk.feature.chat
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.agentdesk.agent.action.ActionIntentDetector
 import com.agentdesk.agent.action.ActionLoopOrchestrator
 import com.agentdesk.agent.action.ActionPromptBuilder
-import com.agentdesk.agent.action.PromptRoute
+import com.agentdesk.agent.action.DirectMessagePolicyGate
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
+import com.agentdesk.agent.command.CommandResult
+import com.agentdesk.core.common.agent.AgentAction
 import com.agentdesk.core.common.agent.AgentTaskTrace
 import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
@@ -20,9 +21,12 @@ import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
+import com.agentdesk.core.persistence.entity.ConfirmationRecordEntity
 import com.agentdesk.core.persistence.entity.ConversationMessageEntity
 import com.agentdesk.core.persistence.entity.ConversationThreadEntity
 import com.agentdesk.core.security.Redactor
+import com.agentdesk.tools.messaging.FastPathMessageRouter
+import com.agentdesk.tools.messaging.FastPathRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -86,6 +90,8 @@ class ChatViewModel private constructor(
     private val ioDispatcher: CoroutineDispatcher,
     private val auditReceiptSigner: AuditReceiptSigner,
     private val actionLoopOrchestrator: ActionLoopOrchestrator?,
+    private val fastPathMessageRouter: FastPathMessageRouter? = null,
+    private val directMessagePolicyGate: DirectMessagePolicyGate? = null,
     @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : ViewModel() {
 
@@ -98,7 +104,9 @@ class ChatViewModel private constructor(
         redactor: Redactor,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
         auditReceiptSigner: AuditReceiptSigner,
-        actionLoopOrchestrator: ActionLoopOrchestrator
+        actionLoopOrchestrator: ActionLoopOrchestrator,
+        fastPathMessageRouter: FastPathMessageRouter,
+        directMessagePolicyGate: DirectMessagePolicyGate
     ) : this(
         commandGateway = commandGateway,
         confirmationDao = confirmationDao,
@@ -108,6 +116,8 @@ class ChatViewModel private constructor(
         ioDispatcher = ioDispatcher,
         auditReceiptSigner = auditReceiptSigner,
         actionLoopOrchestrator = actionLoopOrchestrator,
+        fastPathMessageRouter = fastPathMessageRouter,
+        directMessagePolicyGate = directMessagePolicyGate,
         marker = Unit
     )
 
@@ -128,10 +138,10 @@ class ChatViewModel private constructor(
         ioDispatcher = ioDispatcher,
         auditReceiptSigner = auditReceiptSigner,
         actionLoopOrchestrator = null,
+        fastPathMessageRouter = null,
+        directMessagePolicyGate = null,
         marker = Unit
     )
-
-    private val actionIntentDetector = ActionIntentDetector()
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -236,23 +246,36 @@ class ChatViewModel private constructor(
                 )
                 conversationDao.touchThread(threadId)
 
-                val shouldRouteToActionAgent = actionLoopOrchestrator != null && (
-                    _uiState.value.actionModeEnabled ||
-                        actionIntentDetector.classify(cleanText) == PromptRoute.ACTION_GOAL
-                    )
-
-                if (shouldRouteToActionAgent) {
-                    val trace = actionLoopOrchestrator!!.executeGoal(cleanText)
-                    conversationDao.insertMessage(
-                        ConversationMessageEntity(
-                            threadId = threadId,
-                            role = "assistant",
-                            content = formatTraceSummary(trace)
+                val handledViaFastPath = tryDirectMessageFastPath(cleanText, text, threadId)
+                if (!handledViaFastPath) {
+                    if (_uiState.value.actionModeEnabled && actionLoopOrchestrator != null) {
+                        val trace = actionLoopOrchestrator.executeGoal(
+                            goal = cleanText,
+                            fastPathHandler = { goalText ->
+                                val outcome = commandGateway.submitText(
+                                    goalText,
+                                    CommandSource.USER_CHAT,
+                                    threadId = threadId
+                                )
+                                if (outcome is CommandOutcome.Executed || outcome is CommandOutcome.NeedsUserConfirmation) {
+                                    handleOutcome(outcome, threadId)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                         )
-                    )
-                } else {
-                    val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
-                    handleOutcome(outcome, threadId)
+                        conversationDao.insertMessage(
+                            ConversationMessageEntity(
+                                threadId = threadId,
+                                role = "assistant",
+                                content = formatTraceSummary(trace)
+                            )
+                        )
+                    } else {
+                        val outcome = commandGateway.submitText(cleanText, CommandSource.USER_CHAT, threadId = threadId)
+                        handleOutcome(outcome, threadId)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -515,6 +538,143 @@ class ChatViewModel private constructor(
             val timeline = trace.steps.joinToString(" → ") { ActionPromptBuilder.formatActionShort(it.action) }
             append('\n').append(timeline)
         }
+    }
+
+    private suspend fun tryDirectMessageFastPath(
+        cleanText: String,
+        rawText: String,
+        threadId: Long
+    ): Boolean {
+        val router = fastPathMessageRouter ?: return false
+        val gate = directMessagePolicyGate ?: return false
+        val parsed = parseDirectMessageGoal(rawText) ?: return false
+
+        return when (val route = router.route(parsed.contact, parsed.channel, parsed.message)) {
+            is FastPathRoute.RemoteInputReply -> {
+                val action = AgentAction.ReplyNotification(
+                    threadKey = route.handle.threadKey,
+                    senderName = route.handle.senderName,
+                    text = parsed.message
+                )
+                when (val policy = gate.evaluateNotificationReply(action)) {
+                    is CommandResult.NeedsConfirmation -> {
+                        val confId = confirmationDao.insert(
+                            ConfirmationRecordEntity(
+                                taskId = 0L,
+                                promptShown = policy.prompt,
+                                userConfirmed = null,
+                                promptedAt = System.currentTimeMillis(),
+                                commandHash = policy.command.commandHash
+                            )
+                        )
+                        hasUserEditedPendingEntities = false
+                        _uiState.update {
+                            it.copy(
+                                pendingConfirmation = PendingConfirmation(
+                                    prompt = policy.prompt,
+                                    command = policy.command,
+                                    confirmationId = confId
+                                )
+                            )
+                        }
+                    }
+                    is CommandResult.Rejected -> {
+                        handleOutcome(CommandOutcome.Rejected(policy.reason), threadId)
+                    }
+                    else -> return false
+                }
+                true
+            }
+            is FastPathRoute.DirectDeepLink -> {
+                val action = AgentAction.SendDirectMessage(
+                    contactName = route.displayLabel,
+                    channel = route.channel.name.lowercase(),
+                    text = route.message
+                )
+                when (val policy = gate.evaluateOutboundMessage(action)) {
+                    is CommandResult.NeedsConfirmation -> {
+                        val enrichedEntities = policy.command.entities + mapOf(
+                            "body" to route.message,
+                            "deep_link_uri" to route.uriString
+                        )
+                        val enrichedHash = Command.computeCommandHash(policy.command.intentName, enrichedEntities)
+                        val enrichedCmd = policy.command.copy(
+                            entities = enrichedEntities,
+                            commandHash = enrichedHash
+                        )
+                        val confId = confirmationDao.insert(
+                            ConfirmationRecordEntity(
+                                taskId = 0L,
+                                promptShown = policy.prompt,
+                                userConfirmed = null,
+                                promptedAt = System.currentTimeMillis(),
+                                commandHash = enrichedHash
+                            )
+                        )
+                        hasUserEditedPendingEntities = false
+                        _uiState.update {
+                            it.copy(
+                                pendingConfirmation = PendingConfirmation(
+                                    prompt = policy.prompt,
+                                    command = enrichedCmd,
+                                    confirmationId = confId
+                                )
+                            )
+                        }
+                    }
+                    is CommandResult.Rejected -> {
+                        handleOutcome(CommandOutcome.Rejected(policy.reason), threadId)
+                    }
+                    else -> return false
+                }
+                true
+            }
+            is FastPathRoute.AmbiguousContact -> {
+                conversationDao.insertMessage(
+                    ConversationMessageEntity(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = "Multiple contacts match \"${route.contactName}\": ${route.candidateLabels.joinToString(", ")}. Please specify which one."
+                    )
+                )
+                conversationDao.touchThread(threadId)
+                true
+            }
+            is FastPathRoute.RequiresUiAutomation -> false
+        }
+    }
+
+    private data class DirectMessageGoal(
+        val contact: String,
+        val channel: String,
+        val message: String
+    )
+
+    private fun parseDirectMessageGoal(raw: String): DirectMessageGoal? {
+        val trimmed = raw.trim()
+        val waMatch = Regex(
+            """^(?:message|text|dm|whatsapp|send\s+(?:a\s+)?whatsapp(?:\s+message)?\s+to)\s+([^\s]+)\s+(.+?)\s+(?:on|via)\s+whatsapp$""",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (waMatch != null) {
+            return DirectMessageGoal(
+                contact = waMatch.groupValues[1].trim(),
+                channel = "whatsapp",
+                message = waMatch.groupValues[2].trim()
+            )
+        }
+        val waPrefixMatch = Regex(
+            """^whatsapp\s+([^\s]+)\s+(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (waPrefixMatch != null) {
+            return DirectMessageGoal(
+                contact = waPrefixMatch.groupValues[1].trim(),
+                channel = "whatsapp",
+                message = waPrefixMatch.groupValues[2].trim()
+            )
+        }
+        return null
     }
 }
 

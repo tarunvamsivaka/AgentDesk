@@ -1,9 +1,12 @@
 package com.agentdesk.agent.di
 
 import android.content.Context
+import android.content.Intent
 import com.agentdesk.agent.action.ActionLoopOrchestrator
 import com.agentdesk.agent.intent.AiCorePromptApiEngine
 import com.agentdesk.core.common.agent.ActionTraceBus
+import com.agentdesk.core.common.agent.ScreenObservation
+import com.agentdesk.core.common.agent.UiAutomationActuator
 import com.agentdesk.agent.intent.CascadingOnDeviceLlmManager
 import com.agentdesk.agent.intent.DeterministicRuleFallback
 import com.agentdesk.agent.intent.MlKitPromptApiProvider
@@ -76,4 +79,28 @@ object AgentModule {
     fun provideActionTraceBus(
         orchestrator: ActionLoopOrchestrator
     ): ActionTraceBus = orchestrator
+
+    @Provides
+    @Singleton
+    fun provideSoftwareOnlyUiAutomationActuator(
+        @ApplicationContext context: Context
+    ): UiAutomationActuator = object : UiAutomationActuator {
+        override fun isServiceConnected(): Boolean = false
+        override suspend fun observeScreen(): ScreenObservation? = null
+        override suspend fun tap(nodeId: Int): Boolean = false
+        override suspend fun typeText(nodeId: Int, text: String): Boolean = false
+        override suspend fun scroll(direction: String): Boolean = false
+        override suspend fun pressBack(): Boolean = false
+        override suspend fun openApp(packageName: String): Boolean {
+            return try {
+                val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?: return false
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
 }

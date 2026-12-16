@@ -73,7 +73,7 @@ class HybridRetrieverStressTest {
         mockFtsDao.candidateResults = sharedCorpus.take(200)
 
         // Warmup JIT & memory
-        for (w in 1..5) {
+        for (w in 1..10) {
             retriever.retrieve("warmup query $w", limit = 10)
         }
 
@@ -139,7 +139,7 @@ class HybridRetrieverStressTest {
         mockFtsDao.candidateResults = emptyList()
 
         // Warmup
-        for (w in 1..3) {
+        for (w in 1..8) {
             retriever.retrieve("fallback warmup $w", limit = 10)
         }
 
@@ -257,7 +257,10 @@ class HybridRetrieverStressTest {
         override suspend fun getChunksWithQuantizedEmbeddingsPaged(lastId: Long, pageSize: Int): List<TextChunkEntity> {
             pagedCallCount++
             lastPageSize = pageSize
-            return corpus.filter { it.quantizedEmbedding != null && it.id > lastId }.take(pageSize)
+            val startIdx = lastId.toInt().coerceAtLeast(0)
+            if (startIdx >= corpus.size) return emptyList()
+            val endIdx = (startIdx + pageSize).coerceAtMost(corpus.size)
+            return corpus.subList(startIdx, endIdx)
         }
         override suspend fun findDocumentById(id: Long): DocumentEntity? = null
         override suspend fun findDocumentsByIds(documentIds: List<Long>): List<DocumentEntity> = emptyList()

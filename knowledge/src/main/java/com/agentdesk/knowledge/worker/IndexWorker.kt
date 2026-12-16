@@ -97,61 +97,61 @@ class IndexWorker @AssistedInject constructor(
                 return
             }
 
-            // Atomic per file: document + chunks + FTS sync either fully apply or not at all
-            // Atomic per file: document + chunks + embeddings + FTS sync either fully apply or not at all
-            agentDeskDatabase.withTransaction {
-                val documentId = knowledgeDao.insertDocument(
-                    DocumentEntity(
-                        sourceId = sourceId,
-                        title = file.name ?: "Untitled",
-                        charCount = text.length
-                    )
-                )
-
-                val chunks = chunker.chunk(
-                    title = file.name ?: "Untitled",
-                    fullText = text
-                )
-
-                val chunkEntities = chunks.map { c ->
-                    TextChunkEntity(
-                        documentId = documentId,
-                        chunkIndex = c.index,
-                        content = c.content,
-                        charOffset = c.charOffset,
-                        pageNumber = c.pageNumber
-                    )
-                }
-                knowledgeDao.insertChunks(chunkEntities)
-
-                // Fetch inserted chunks to obtain their auto-generated primary key IDs
-                val savedChunks = knowledgeDao.chunksForDocument(documentId)
-                if (savedChunks.isNotEmpty()) {
-                    val batchSize = resourceGovernor.resolveOptimalBatchSize()
-                    val embeddings = mutableListOf<EmbeddingVectorEntity>()
-                    val chunkBatches = savedChunks.chunked(batchSize)
-                    for (batch in chunkBatches) {
-                        val texts = batch.map { it.content }
-                        val vectors = embeddingGenerator.generateEmbeddings(texts)
-                        for (i in batch.indices) {
-                            val sc = batch[i]
-                            val vec = vectors[i]
-                            val blob = FastVectorMath.toByteArray(vec)
-                            embeddings.add(
-                                EmbeddingVectorEntity(
-                                    chunkId = sc.id,
-                                    vectorBlob = blob,
-                                    modelVersion = embeddingGenerator.modelVersion
-                                )
-                            )
-                        }
-                    }
-                    if (embeddings.isNotEmpty()) {
-                        knowledgeDao.insertEmbeddings(embeddings)
-                    }
-                }
-            }
-
+            val chunks = chunker.chunk(
+                title = file.name ?: "Untitled",
+                fullText = text
+            )
+
+            // Pre-compute float32 and int8-quantized embeddings before opening DB write transaction
+            val batchSize = resourceGovernor.resolveOptimalBatchSize().coerceAtLeast(1)
+            val chunkVectors = ArrayList<FloatArray>(chunks.size)
+            val quantizedVectors = ArrayList<com.agentdesk.knowledge.vector.QuantizedVector>(chunks.size)
+            for (batch in chunks.chunked(batchSize)) {
+                val vectors = embeddingGenerator.generateEmbeddings(batch.map { it.content })
+                for (vec in vectors) {
+                    chunkVectors.add(vec)
+                    quantizedVectors.add(FastVectorMath.quantizeToInt8(vec))
+                }
+            }
+
+            // Atomic per file: document + chunks (with quantized embeddings) + FTS sync either fully apply or not at all
+            agentDeskDatabase.withTransaction {
+                val documentId = knowledgeDao.insertDocument(
+                    DocumentEntity(
+                        sourceId = sourceId,
+                        title = file.name ?: "Untitled",
+                        charCount = text.length
+                    )
+                )
+
+                val chunkEntities = chunks.mapIndexed { idx, c ->
+                    val q = quantizedVectors.getOrNull(idx)
+                    TextChunkEntity(
+                        documentId = documentId,
+                        chunkIndex = c.index,
+                        content = c.content,
+                        charOffset = c.charOffset,
+                        pageNumber = c.pageNumber,
+                        quantizedEmbedding = q?.bytes,
+                        quantizationScale = q?.scale ?: 1.0f,
+                        vectorNorm = q?.norm ?: 0.0f
+                    )
+                }
+                knowledgeDao.insertChunks(chunkEntities)
+
+                // Fetch inserted chunks to obtain their auto-generated primary key IDs for legacy float32 table
+                val savedChunks = knowledgeDao.chunksForDocument(documentId)
+                if (savedChunks.isNotEmpty() && chunkVectors.size == savedChunks.size) {
+                    val embeddings = savedChunks.mapIndexed { idx, sc ->
+                        EmbeddingVectorEntity(
+                            chunkId = sc.id,
+                            vectorBlob = FastVectorMath.toByteArray(chunkVectors[idx]),
+                            modelVersion = embeddingGenerator.modelVersion
+                        )
+                    }
+                    knowledgeDao.insertEmbeddings(embeddings)
+                }
+            }
             if (isStopped) {
                 knowledgeDao.updateIndexStatus(sourceId, IndexStatus.FAILED)
             } else {

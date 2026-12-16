@@ -94,7 +94,8 @@ class OnDeviceInferenceProviderTest {
         assertEquals("30", result?.entities?.get("minute"))
 
         val streamChunk = provider.streamResponse("test").first()
-        assertTrue(streamChunk.contains("ML Kit GenAI Prompt API"))
+        assertFalse(streamChunk.contains("Processed via ML Kit GenAI Prompt API"))
+        assertTrue(streamChunk.contains("system.set_alarm"))
 
         provider.releaseResources()
         assertTrue(engine.closeCalled)

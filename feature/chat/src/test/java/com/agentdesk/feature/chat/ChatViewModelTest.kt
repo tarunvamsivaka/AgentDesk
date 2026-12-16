@@ -368,22 +368,30 @@ class ChatViewModelTest {
     }
 
     private class FakePolicyDecisionDao : PolicyDecisionDao {
-        override suspend fun insert(decision: PolicyDecisionEntity): Long = 1L
+        val decisions = mutableListOf<PolicyDecisionEntity>()
+        override suspend fun insert(decision: PolicyDecisionEntity): Long {
+            decisions.add(decision)
+            return decisions.size.toLong()
+        }
         override fun observeRecent(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override fun observeByIntent(intent: String, limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
         override suspend fun deleteOlderThan(beforeMs: Long) {}
-        override suspend fun count(): Int = 0
-        override suspend fun deleteAll() {}
+        override suspend fun count(): Int = decisions.size
+        override suspend fun deleteAll() { decisions.clear() }
     }
 
     private class FakeToolRunner : ToolRunner {
         var nextResult: ToolRunResult = ToolRunResult("unknown", true, "ok")
+        val executedTools = mutableListOf<Pair<String, Map<String, String>>>()
         override suspend fun execute(
             toolId: String,
             parameters: Map<String, String>,
             commandId: Long
-        ): ToolRunResult = nextResult
+        ): ToolRunResult {
+            executedTools.add(toolId to parameters)
+            return nextResult
+        }
     }
 
     private class FakeConfirmationDao : ConfirmationDao {
@@ -538,5 +546,94 @@ class ChatViewModelTest {
         val state = vm.uiState.value
         assertFalse("isProcessing must reset to false after SecurityException", state.isProcessing)
         assertTrue(state.messages.any { it.sender == MessageSender.AGENT && it.text.contains("Simulated fail-closed audit error") })
+    }
+
+    @Test
+    fun standardOsIntents_setAlarmAndOpenSettings_routeThroughCommandGatewayOn4GbTier() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.onInputChanged("Set alarm for 7am")
+        vm.onSendClicked()
+        advanceUntilIdle()
+
+        vm.onInputChanged("Open settings")
+        vm.onSendClicked()
+        advanceUntilIdle()
+
+        assertTrue(fakeToolRunner.executedTools.any { it.first == "set_alarm" })
+        assertTrue(fakeToolRunner.executedTools.any { it.first == "system_settings" })
+        assertTrue(fakePolicyDecisionDao.decisions.any { it.intentName == "system.set_alarm" })
+        assertTrue(fakePolicyDecisionDao.decisions.any { it.intentName == "system.open_settings" })
+    }
+
+    @Test
+    fun directMessaging_routesThroughFastPathAndDirectMessagePolicyGate_requiringConfirmation() = runTest(testDispatcher) {
+        val mockReplyRegistry = com.agentdesk.tools.notification.NotificationReplyRegistry()
+        mockReplyRegistry.register(
+            com.agentdesk.tools.notification.ReplyHandle(
+                threadKey = "thread_alice",
+                senderName = "Alice",
+                packageName = "com.whatsapp",
+                remoteInput = null,
+                pendingIntent = null,
+                resultKey = "reply_key",
+                capturedAtMillis = System.currentTimeMillis()
+            )
+        )
+        val fastPathRouter = com.agentdesk.tools.messaging.FastPathMessageRouter(
+            contactResolver = com.agentdesk.tools.contact.ContactResolver(android.content.ContextWrapper(null)),
+            replyRegistry = mockReplyRegistry
+        )
+        val policyEngine = PolicyEngine(fakeAuditDao, fakePolicyDecisionDao, testDispatcher)
+        val dmGate = com.agentdesk.agent.action.DirectMessagePolicyGate(policyEngine)
+
+        val vm = ChatViewModel(
+            commandGateway = commandGateway,
+            confirmationDao = fakeConfirmationDao,
+            conversationDao = fakeConversationDao,
+            auditDao = fakeAuditDao,
+            redactor = redactor,
+            ioDispatcher = testDispatcher,
+            auditReceiptSigner = com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner(null),
+            actionLoopOrchestrator = com.agentdesk.agent.action.ActionLoopOrchestrator(
+                resourceGovernor = com.agentdesk.core.device.ResourceGovernor(
+                    object : com.agentdesk.core.device.DeviceProfiler() {
+                        override fun getTotalRamMb(): Long = 4096L
+                    }
+                ),
+                llmManager = com.agentdesk.agent.intent.DefaultOnDeviceLlmManager(),
+                actionPlanParser = com.agentdesk.agent.action.ActionPlanParser(),
+                promptBuilder = com.agentdesk.agent.action.ActionPromptBuilder(),
+                ruleEngine = RuleEngine(),
+                uiActuator = object : com.agentdesk.core.common.agent.UiAutomationActuator {
+                    override fun isServiceConnected() = false
+                    override suspend fun observeScreen() = null
+                    override suspend fun tap(nodeId: Int) = false
+                    override suspend fun typeText(nodeId: Int, text: String) = false
+                    override suspend fun scroll(direction: String) = false
+                    override suspend fun pressBack() = false
+                    override suspend fun openApp(packageName: String) = false
+                },
+                auditDao = fakeAuditDao,
+                auditReceiptSigner = com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner(null),
+                redactor = redactor,
+                ioDispatcher = testDispatcher,
+                policyEngine = policyEngine,
+                toolRunner = fakeToolRunner
+            ),
+            fastPathMessageRouter = fastPathRouter,
+            directMessagePolicyGate = dmGate
+        )
+        advanceUntilIdle()
+
+        vm.onInputChanged("Message Alice Hello on WhatsApp")
+        vm.onSendClicked()
+        advanceUntilIdle()
+
+        val pending = vm.uiState.value.pendingConfirmation
+        assertNotNull("Messaging action must require user confirmation", pending)
+        assertEquals("message.reply_notification", pending!!.command.intentName)
+        assertTrue(fakePolicyDecisionDao.decisions.any { it.intentName == "message.reply_notification" && it.requiresConfirmation })
     }
 }

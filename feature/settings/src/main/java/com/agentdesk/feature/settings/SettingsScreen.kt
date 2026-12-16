@@ -486,18 +486,6 @@ fun SettingsScreen(
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 }
-            },
-            accessibilityEnabled = viewModel.isAccessibilityAutomationConnected(),
-            ramTierEligible = viewModel.currentRamCapabilityProfile()?.allowUiAutomation ?: false,
-            ramTierName = viewModel.currentRamCapabilityProfile()?.displayName ?: "Unknown",
-            onOpenAccessibilitySettings = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
             }
         )
 
@@ -1116,11 +1104,7 @@ private fun SuperAgentOptInCard(
     onToggleCallScreening: (Boolean) -> Unit,
     onPurgeCapturedMessages: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
-    onOpenCallScreeningSettings: () -> Unit,
-    accessibilityEnabled: Boolean = false,
-    ramTierEligible: Boolean = false,
-    ramTierName: String = "Unknown",
-    onOpenAccessibilitySettings: () -> Unit = {}
+    onOpenCallScreeningSettings: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1223,35 +1207,6 @@ private fun SuperAgentOptInCard(
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("Call Screening Role", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-
-            HorizontalDivider()
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val statusLabel = if (accessibilityEnabled) "Enabled" else "Not Enabled"
-                val eligibilityLabel = if (ramTierEligible) {
-                    "6 GB+ required • Eligible ($ramTierName)"
-                } else {
-                    "6 GB+ required • Unavailable ($ramTierName)"
-                }
-                Text(
-                    text = "Cross-App UI Automation (Accessibility)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Status: $statusLabel • $eligibilityLabel",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(
-                    onClick = onOpenAccessibilitySettings,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Open Accessibility Settings", style = MaterialTheme.typography.labelSmall)
                 }
             }
 

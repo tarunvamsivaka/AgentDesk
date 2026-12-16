@@ -2,16 +2,21 @@ package com.agentdesk.agent.action
 
 import com.agentdesk.agent.intent.ClassifiedIntent
 import com.agentdesk.agent.intent.OnDeviceLlmManager
+import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.ScreenObservation
 import com.agentdesk.core.common.agent.UiAutomationActuator
 import com.agentdesk.core.common.agent.UiNodeSnapshot
+import com.agentdesk.core.common.tools.ToolRunResult
+import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
+import com.agentdesk.core.persistence.dao.PolicyDecisionDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
+import com.agentdesk.core.persistence.entity.PolicyDecisionEntity
 import com.agentdesk.core.security.Redactor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -20,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -128,19 +134,42 @@ class ActionLoopOrchestratorTest {
             event.copy(sequenceNumber = sequence, prevDigest = prevDigest, receiptDigest = "digest_$sequence")
     }
 
+    private class FakePolicyDecisionDao : PolicyDecisionDao {
+        val decisions = mutableListOf<PolicyDecisionEntity>()
+        override suspend fun insert(decision: PolicyDecisionEntity): Long {
+            decisions.add(decision)
+            return decisions.size.toLong()
+        }
+        override fun observeRecent(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override fun observeByIntent(intent: String, limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override suspend fun deleteOlderThan(beforeMs: Long) {}
+        override suspend fun count(): Int = decisions.size
+        override suspend fun deleteAll() { decisions.clear() }
+    }
+
+    private class FakeToolRunner : ToolRunner {
+        val executedTools = mutableListOf<Pair<String, Map<String, String>>>()
+        override suspend fun execute(toolId: String, parameters: Map<String, String>, commandId: Long): ToolRunResult {
+            executedTools.add(toolId to parameters)
+            return ToolRunResult(toolId = toolId, success = true, message = "Executed $toolId")
+        }
+    }
+
     @Test
-    fun `end to end WhatsApp message pauses before Send tap and completes on approvePendingStep`() = runBlocking {
+    fun `every action passes through PolicyEngine evaluate, writes PolicyDecisionDao, and requires confirmation without bypass`() = runBlocking {
         val scripted = ArrayDeque(
             listOf(
-                """{"action":"open_app","packageName":"com.whatsapp","appLabel":"WhatsApp"}""",
-                """{"action":"ui_tap","nodeId":"1","label":"TARUN"}""",
-                """{"action":"ui_type_text","nodeId":"2","text":"Hello"}""",
-                """{"action":"ui_tap","nodeId":"3","label":"Send"}""",
-                """{"action":"complete_task","summary":"Sent Hello to TARUN on WhatsApp"}"""
+                """{"action":"open_app","packageName":"com.android.settings","appLabel":"Settings"}""",
+                """{"action":"send_direct_message","contactName":"Alice","channel":"whatsapp","text":"Hello"}""",
+                """{"action":"complete_task","summary":"Opened Settings and drafted message"}"""
             )
         )
         val actuator = FakeUiActuator()
         val auditDao = FakeAuditDao()
+        val policyDecisionDao = FakePolicyDecisionDao()
+        val toolRunner = FakeToolRunner()
+        val policyEngine = PolicyEngine(auditDao, policyDecisionDao, Dispatchers.Unconfined)
         val orchestrator = ActionLoopOrchestrator(
             resourceGovernor = ResourceGovernor(FakeDeviceProfiler(8192L)),
             llmManager = ScriptedLlmManager(scripted),
@@ -151,14 +180,16 @@ class ActionLoopOrchestratorTest {
             auditDao = auditDao,
             auditReceiptSigner = FakeReceiptSigner(),
             redactor = Redactor(),
-            ioDispatcher = Dispatchers.Unconfined
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = policyEngine,
+            toolRunner = toolRunner
         )
 
         val deferredTrace = async(Dispatchers.Default) {
-            orchestrator.executeGoal("Message TARUN Hello on WhatsApp")
+            orchestrator.executeGoal("Open Settings and message Alice Hello")
         }
 
-        // Wait until paused at AWAITING_CONFIRMATION before tapping Send
+        // Wait until paused at AWAITING_CONFIRMATION for SendDirectMessage
         var reachedPause = false
         for (attempt in 0..50) {
             if (orchestrator.activeTrace.value?.currentState == AgentStepState.AWAITING_CONFIRMATION) {
@@ -167,15 +198,62 @@ class ActionLoopOrchestratorTest {
             }
             delay(10)
         }
-        assertTrue("Expected loop to pause at AWAITING_CONFIRMATION before Send tap", reachedPause)
-        assertEquals(listOf("open:com.whatsapp", "tap:1", "type:2:Hello"), actuator.executedLog)
+        assertTrue("Expected loop to pause at AWAITING_CONFIRMATION for outbound message", reachedPause)
+        assertTrue(toolRunner.executedTools.isEmpty())
 
         orchestrator.approvePendingStep()
         val finalTrace = deferredTrace.await()
 
         assertEquals(AgentStepState.COMPLETED, finalTrace.currentState)
-        assertEquals(listOf("open:com.whatsapp", "tap:1", "type:2:Hello", "tap:3"), actuator.executedLog)
-        assertTrue(auditDao.events.any { it.eventType == "ACTION_TASK_COMPLETED" })
+        assertTrue(policyDecisionDao.decisions.isNotEmpty())
+        assertTrue(policyDecisionDao.decisions.any { it.intentName == "app.open" && it.allowed })
+        assertTrue(policyDecisionDao.decisions.any { it.intentName == "message.draft_sms" && it.requiresConfirmation })
+        assertEquals(1, toolRunner.executedTools.size)
+        assertEquals("draft_sms", toolRunner.executedTools.first().first)
+    }
+
+    @Test
+    fun `unsupported or unwired actions fail closed instead of returning true`() = runBlocking {
+        val scripted = ArrayDeque(
+            listOf(
+                """{"action":"set_alarm","hour":7,"minute":0,"label":"Wake up"}"""
+            )
+        )
+        val actuator = FakeUiActuator()
+        val auditDao = FakeAuditDao()
+        val policyDecisionDao = FakePolicyDecisionDao()
+        val orchestrator = ActionLoopOrchestrator(
+            resourceGovernor = ResourceGovernor(FakeDeviceProfiler(8192L)),
+            llmManager = ScriptedLlmManager(scripted),
+            actionPlanParser = ActionPlanParser(),
+            promptBuilder = ActionPromptBuilder(),
+            ruleEngine = RuleEngine(),
+            uiActuator = actuator,
+            auditDao = auditDao,
+            auditReceiptSigner = FakeReceiptSigner(),
+            redactor = Redactor(),
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = PolicyEngine(auditDao, policyDecisionDao, Dispatchers.Unconfined),
+            toolRunner = null
+        )
+
+        val deferredTrace = async(Dispatchers.Default) {
+            orchestrator.executeGoal("Set alarm for 7am")
+        }
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < deadline) {
+            val traceNow = orchestrator.activeTrace.value
+            if (traceNow != null && traceNow.currentState in setOf(AgentStepState.COMPLETED, AgentStepState.STOPPED, AgentStepState.FAILED)) {
+                break
+            }
+            if (traceNow?.currentState == AgentStepState.AWAITING_CONFIRMATION) {
+                orchestrator.approvePendingStep()
+            }
+            delay(10)
+        }
+        val trace = deferredTrace.await()
+        assertEquals(AgentStepState.FAILED, trace.currentState)
+        assertFalse(trace.steps.last().outcome.contains("Executed"))
     }
 
     @Test

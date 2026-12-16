@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.RuleEngine
-import com.agentdesk.core.common.agent.UiAutomationActuator
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.common.model.RamCapabilityProfile
 import com.agentdesk.core.common.model.RiskLevel
@@ -101,12 +100,8 @@ class SettingsViewModel @Inject constructor(
     private val customRuleDao: CustomRuleDao? = null,
     private val superAgentPreferencesRepository: SuperAgentPreferencesRepository? = null,
     private val capturedMessageDao: CapturedMessageDao? = null,
-    private val uiAutomationActuator: UiAutomationActuator? = null,
     private val deviceProfiler: DeviceProfiler? = null
 ) : ViewModel() {
-
-    fun isAccessibilityAutomationConnected(): Boolean =
-        uiAutomationActuator?.isServiceConnected() == true
 
     fun currentRamCapabilityProfile(): RamCapabilityProfile? =
         deviceProfiler?.ramCapabilityProfile()

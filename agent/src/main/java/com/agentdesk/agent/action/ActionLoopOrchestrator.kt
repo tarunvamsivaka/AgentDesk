@@ -1,7 +1,11 @@
 package com.agentdesk.agent.action
 
+import com.agentdesk.agent.command.Command
+import com.agentdesk.agent.command.CommandResult
 import com.agentdesk.agent.intent.OnDeviceLlmManager
 import com.agentdesk.agent.policy.PolicyDecision
+import com.agentdesk.agent.policy.PolicyEngine
+import com.agentdesk.agent.rule.Intents
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.agent.ActionTraceBus
 import com.agentdesk.core.common.agent.AgentAction
@@ -11,9 +15,12 @@ import com.agentdesk.core.common.agent.AgentTaskTrace
 import com.agentdesk.core.common.agent.ScreenObservation
 import com.agentdesk.core.common.agent.UiAutomationActuator
 import com.agentdesk.core.common.di.IoDispatcher
+import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RamCapabilityProfile
 import com.agentdesk.core.common.model.RamCapabilityTier
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.ResourceGovernor
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
@@ -25,13 +32,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Observe -> Plan -> Act -> Verify execution loop for the AgentDesk v3.0 Action Agent.
+ * Observe -> Plan -> Act -> Verify execution loop for the AgentDesk Action Agent.
  */
 @Singleton
 class ActionLoopOrchestrator @Inject constructor(
@@ -44,7 +52,9 @@ class ActionLoopOrchestrator @Inject constructor(
     private val auditDao: AuditDao,
     private val auditReceiptSigner: AuditReceiptSigner,
     private val redactor: Redactor,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val policyEngine: PolicyEngine? = null,
+    private val toolRunner: ToolRunner? = null
 ) : ActionTraceBus {
 
     private val _activeTrace = MutableStateFlow<AgentTaskTrace?>(null)
@@ -344,8 +354,31 @@ class ActionLoopOrchestrator @Inject constructor(
                 return trace
             }
 
-            // SAFETY GATE: Pause before any irreversible action
-            if (requiresIrreversibleConfirmation(action, observation, successParse.policyDecision)) {
+            // POLICY ENGINE GATE: Every action must pass through PolicyEngine.evaluate()
+            val policyCommand = toPolicyCommand(action, observation)
+            val evaluatedPolicy = policyEngine?.evaluate(policyCommand)
+            if (evaluatedPolicy is CommandResult.Rejected) {
+                trace = appendAndEmit(
+                    trace,
+                    AgentTaskStep(
+                        stepIndex = stepIdx,
+                        state = AgentStepState.FAILED,
+                        action = action,
+                        latencyMs = System.currentTimeMillis() - stepStart,
+                        outcome = evaluatedPolicy.reason
+                    )
+                )
+                writeAuditReceipt(taskId, "ACTION_POLICY_REJECTED", evaluatedPolicy.reason, RiskLevel.HIGH)
+                return trace
+            }
+            val effectivePolicyDecision = when (evaluatedPolicy) {
+                is CommandResult.NeedsConfirmation -> PolicyDecision.CONFIRM
+                is CommandResult.Accepted -> PolicyDecision.ALLOW
+                else -> successParse.policyDecision
+            }
+
+            // SAFETY GATE: Pause before any policy-confirmed or irreversible action (no bypasses)
+            if (requiresIrreversibleConfirmation(action, observation, effectivePolicyDecision)) {
                 val deferred = CompletableDeferred<Boolean>()
                 pendingConfirmation = deferred
                 trace = trace.copy(currentState = AgentStepState.AWAITING_CONFIRMATION)
@@ -424,14 +457,94 @@ class ActionLoopOrchestrator @Inject constructor(
         is AgentAction.UiTypeText -> action.nodeId.toIntOrNull()?.let { uiActuator.typeText(it, action.text) } ?: false
         is AgentAction.UiScroll -> uiActuator.scroll(action.direction)
         is AgentAction.UiBack -> uiActuator.pressBack()
-        is AgentAction.SendDirectMessage,
-        is AgentAction.ReplyNotification,
-        is AgentAction.SetAlarm,
-        is AgentAction.CreateCalendarEvent,
-        is AgentAction.SearchLocalMemory,
-        is AgentAction.AskUserConfirmation -> true
+        is AgentAction.SetAlarm -> toolRunner?.execute(
+            "set_alarm",
+            mapOf(
+                "time" to String.format(Locale.US, "%02d:%02d", action.hour, action.minute),
+                "hour" to action.hour.toString(),
+                "minute" to action.minute.toString(),
+                "label" to action.label
+            ),
+            0L
+        )?.success == true
+        is AgentAction.CreateCalendarEvent -> toolRunner?.execute(
+            "create_calendar_event",
+            mapOf(
+                "title" to action.title,
+                "beginTimeMillis" to action.startMillis.toString(),
+                "endTimeMillis" to action.endMillis.toString()
+            ),
+            0L
+        )?.success == true
+        is AgentAction.SearchLocalMemory -> toolRunner?.execute(
+            "library_search",
+            mapOf("query" to action.query),
+            0L
+        )?.success == true
+        is AgentAction.ReplyNotification -> toolRunner?.execute(
+            "reply_notification",
+            mapOf(
+                "threadKey" to action.threadKey,
+                "senderName" to action.senderName,
+                "replyBody" to action.text
+            ),
+            0L
+        )?.success == true
+        is AgentAction.SendDirectMessage -> toolRunner?.execute(
+            "draft_sms",
+            mapOf(
+                "contact" to action.contactName,
+                "channel" to action.channel,
+                "body" to action.text
+            ),
+            0L
+        )?.success == true
+        is AgentAction.AskUserConfirmation -> false
         is AgentAction.CompleteTask,
         is AgentAction.AbortTask -> true
+    }
+
+    private fun toPolicyCommand(action: AgentAction, observation: ScreenObservation?): Command {
+        val provenance = if (observation != null) {
+            DataProvenance.UNTRUSTED_EXTERNAL
+        } else {
+            DataProvenance.USER_DIRECT
+        }
+        val (intentName, entities) = when (action) {
+            is AgentAction.OpenApp -> Intents.APP_OPEN to mapOf("packageName" to action.packageName)
+            is AgentAction.SendDirectMessage -> Intents.SMS_DRAFT to mapOf(
+                "contact" to action.contactName,
+                "channel" to action.channel,
+                "message" to redactor.redact(action.text)
+            )
+            is AgentAction.ReplyNotification -> Intents.REPLY_NOTIFICATION to mapOf(
+                "threadKey" to action.threadKey,
+                "senderName" to action.senderName,
+                "replyBody" to redactor.redact(action.text)
+            )
+            is AgentAction.UiTap -> "ui.tap" to mapOf("nodeId" to action.nodeId, "label" to action.label)
+            is AgentAction.UiTypeText -> "ui.type_text" to mapOf("nodeId" to action.nodeId)
+            is AgentAction.UiScroll -> "ui.scroll" to mapOf("direction" to action.direction)
+            is AgentAction.UiBack -> "ui.back" to emptyMap()
+            is AgentAction.SetAlarm -> Intents.SET_ALARM to mapOf(
+                "hour" to action.hour.toString(),
+                "minute" to action.minute.toString()
+            )
+            is AgentAction.CreateCalendarEvent -> Intents.CALENDAR_CREATE to mapOf("title" to action.title)
+            is AgentAction.SearchLocalMemory -> Intents.LIBRARY_SEARCH to mapOf("query" to action.query)
+            is AgentAction.AskUserConfirmation -> "ui.confirm" to mapOf("summary" to action.summary)
+            is AgentAction.CompleteTask -> "task.complete" to mapOf("summary" to action.summary)
+            is AgentAction.AbortTask -> "task.abort" to mapOf("reason" to action.reason)
+        }
+        val raw = ActionPromptBuilder.formatActionShort(action)
+        return Command(
+            rawInput = redactor.redact(raw),
+            normalizedInput = redactor.redact(raw).lowercase(),
+            intentName = intentName,
+            entities = entities,
+            source = CommandSource.USER_CHAT,
+            provenance = provenance
+        )
     }
 
     private fun requiresIrreversibleConfirmation(
@@ -439,6 +552,9 @@ class ActionLoopOrchestrator @Inject constructor(
         observation: ScreenObservation?,
         policyDecision: PolicyDecision
     ): Boolean {
+        if (policyDecision == PolicyDecision.CONFIRM) {
+            return true
+        }
         if (action is AgentAction.SendDirectMessage ||
             action is AgentAction.ReplyNotification ||
             action is AgentAction.AskUserConfirmation
@@ -455,11 +571,7 @@ class ActionLoopOrchestrator @Inject constructor(
             ).joinToString(" ").lowercase()
             return IRREVERSIBLE_KEYWORDS.any { candidates.contains(it) }
         }
-        return policyDecision == PolicyDecision.CONFIRM &&
-            action !is AgentAction.OpenApp &&
-            action !is AgentAction.UiTypeText &&
-            action !is AgentAction.UiScroll &&
-            action !is AgentAction.UiBack
+        return false
     }
 
     private fun appendAndEmit(trace: AgentTaskTrace, step: AgentTaskStep): AgentTaskTrace {

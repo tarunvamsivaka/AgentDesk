@@ -65,7 +65,26 @@ class CommunicationTool private constructor(
         }
     }
 
-    private suspend fun draftSms(params: Map<String, String>): ToolResult {
+    private suspend fun draftSms(params: Map<String, String>): ToolResult {
+        val deepLinkUri = params["deep_link_uri"]?.trim()
+        if (!deepLinkUri.isNullOrBlank()) {
+            val contactLabel = params["contact"] ?: params["recipient"] ?: "contact"
+            val intent = if (deepLinkUri.startsWith("https://api.whatsapp.com/send", ignoreCase = true)) {
+                Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else if (deepLinkUri.startsWith("smsto:", ignoreCase = true)) {
+                val body = params["body"] ?: params["message"] ?: ""
+                Intent(Intent.ACTION_SENDTO, Uri.parse(deepLinkUri.substringBefore("?"))).apply {
+                    if (body.isNotBlank()) putExtra("sms_body", body)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                return ToolResult.Error("draft_sms", "Unsupported deep-link URI scheme.")
+            }
+            appContext?.startActivity(intent)
+            return ToolResult.Success("draft_sms", "Messaging draft opened for $contactLabel. Tap Send to deliver.")
+        }
         val contact = params["contact"] ?: params["recipient"] ?: params["phone_number"]
         if (contact.isNullOrBlank()) {
             return ToolResult.Error("draft_sms", "No contact or phone number specified.")
