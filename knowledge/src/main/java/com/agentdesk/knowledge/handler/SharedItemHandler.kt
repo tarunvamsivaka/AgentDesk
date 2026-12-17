@@ -66,12 +66,17 @@ class SharedItemHandler @Inject constructor(
             }
         }
 
-        // Security check: Quarantine path must strictly reside within cacheDir/ingest_quarantine
+        // Security check: Quarantine path must strictly reside inside cacheDir/ingest_quarantine/
         val quarantinePath = intent.getStringExtra("EXTRA_QUARANTINE_PATH")
         val quarantineFile: java.io.File? = if (quarantinePath != null && context != null) {
             val qFile = java.io.File(quarantinePath)
             val quarantineDir = java.io.File(context.cacheDir, "ingest_quarantine").canonicalPath
-            if (!qFile.canonicalPath.startsWith(quarantineDir)) {
+            val requiredPrefix = if (quarantineDir.endsWith(java.io.File.separator)) {
+                quarantineDir
+            } else {
+                quarantineDir + java.io.File.separator
+            }
+            if (!qFile.canonicalPath.startsWith(requiredPrefix)) {
                 throw SecurityException("Quarantine path must reside within ingest_quarantine directory.")
             }
             qFile
@@ -89,7 +94,7 @@ class SharedItemHandler @Inject constructor(
         }
 
         val imageMetadata = if (mimeType.startsWith("image/")) {
-            extractImageMetadata(uri, rawUriString, mimeType)
+            extractImageMetadata(uri, rawUriString, mimeType, quarantineFile)
         } else null
 
         val finalRawContent = when {
@@ -189,10 +194,26 @@ class SharedItemHandler @Inject constructor(
         val dimensions: Pair<Int, Int>?
     )
 
-    private fun extractImageMetadata(uri: Uri?, rawUriString: String?, mimeType: String): ImageMetadata {
+    private fun extractImageMetadata(
+        uri: Uri?,
+        rawUriString: String?,
+        mimeType: String,
+        quarantineFile: java.io.File? = null
+    ): ImageMetadata {
         var fileName: String? = null
         var fileSize: Long? = null
         var dimensions: Pair<Int, Int>? = null
+
+        if (quarantineFile != null && quarantineFile.exists()) {
+            fileSize = quarantineFile.length()
+            try {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(quarantineFile.absolutePath, options)
+                if (options.outWidth > 0 && options.outHeight > 0) {
+                    dimensions = Pair(options.outWidth, options.outHeight)
+                }
+            } catch (_: Throwable) {}
+        }
 
         if (uri != null && context != null) {
             try {
@@ -207,20 +228,22 @@ class SharedItemHandler @Inject constructor(
                         val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (nameIdx >= 0) fileName = cursor.getString(nameIdx)
                         val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
+                        if (fileSize == null && sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
                     }
                 }
             } catch (_: Throwable) {}
 
-            try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeStream(stream, null, options)
-                    if (options.outWidth > 0 && options.outHeight > 0) {
-                        dimensions = Pair(options.outWidth, options.outHeight)
+            if (dimensions == null && quarantineFile == null) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeStream(stream, null, options)
+                        if (options.outWidth > 0 && options.outHeight > 0) {
+                            dimensions = Pair(options.outWidth, options.outHeight)
+                        }
                     }
-                }
-            } catch (_: Throwable) {}
+                } catch (_: Throwable) {}
+            }
         }
 
         if (fileName.isNullOrBlank()) {

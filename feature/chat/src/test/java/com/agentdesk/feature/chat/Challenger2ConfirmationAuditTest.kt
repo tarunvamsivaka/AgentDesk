@@ -128,6 +128,7 @@ class Challenger2ConfirmationAuditTest {
                 records[idx] = records[idx].copy(userConfirmed = confirmed, respondedAt = respondedAt)
             }
         }
+        override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
         override suspend fun deleteAll() {
             records.clear()
         }

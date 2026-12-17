@@ -75,9 +75,16 @@ class ShareReceiverSecurityTest {
 
     @Test
     fun testMagicByteValidationDocxPdfUtf8() {
-        // DOCX magic bytes: PK\x03\x04
+        // DOCX magic bytes: valid OOXML ZIP container
         val docx = File.createTempFile("test", ".docx").apply {
-            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00))
+            java.util.zip.ZipOutputStream(outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("[Content_Types].xml"))
+                zip.write("<Types/>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+                zip.write("<w:document/>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
             deleteOnExit()
         }
         assertTrue("Valid DOCX magic header must pass", IngestSecurityValidator.verifyMagicBytes(docx))

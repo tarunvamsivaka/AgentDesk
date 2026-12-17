@@ -14,7 +14,7 @@ import org.junit.Test
  *
  * Verifies:
  * 1. Intent action, extra keys, and flag constants for MainActivity handoff.
- * 2. Start destination routing contracts for incoming shares (Routes.LIBRARY).
+ * 2. Start destination routing contracts for incoming shares (Routes.LIBRARY) and default launches (Routes.CHAT).
  * 3. Deferral of share processing until successful authentication challenge.
  */
 class ShareReceiverAppLockTest {
@@ -32,34 +32,30 @@ class ShareReceiverAppLockTest {
 
     @Test
     fun testShareRouteDestinationResolvesToLibrary() {
-        fun resolveDestination(action: String?, consentGranted: Boolean): String {
-            return if (consentGranted) {
-                if (action == ShortcutHelper.ACTION_SEARCH_LIBRARY || action == Intent.ACTION_SEND) {
-                    Routes.LIBRARY
-                } else {
-                    Routes.CHAT
-                }
+        fun resolveDestination(action: String?, hasPendingShare: Boolean): String {
+            return if (action == ShortcutHelper.ACTION_SEARCH_LIBRARY || hasPendingShare) {
+                Routes.LIBRARY
             } else {
-                Routes.ONBOARDING
+                Routes.CHAT
             }
         }
 
         assertEquals(
-            "ACTION_SEND with granted consent must direct user to Routes.LIBRARY",
+            "Pending internal share must direct user to Routes.LIBRARY",
             Routes.LIBRARY,
-            resolveDestination(Intent.ACTION_SEND, consentGranted = true)
+            resolveDestination(action = null, hasPendingShare = true)
         )
 
         assertEquals(
-            "Default launch without action must direct user to Routes.CHAT",
+            "Library search shortcut must direct user to Routes.LIBRARY",
+            Routes.LIBRARY,
+            resolveDestination(action = ShortcutHelper.ACTION_SEARCH_LIBRARY, hasPendingShare = false)
+        )
+
+        assertEquals(
+            "Default launch without pending share must direct user to Routes.CHAT",
             Routes.CHAT,
-            resolveDestination(null, consentGranted = true)
-        )
-
-        assertEquals(
-            "First run without consent must direct user to Routes.ONBOARDING regardless of action",
-            Routes.ONBOARDING,
-            resolveDestination(Intent.ACTION_SEND, consentGranted = false)
+            resolveDestination(action = null, hasPendingShare = false)
         )
     }
 
@@ -71,7 +67,7 @@ class ShareReceiverAppLockTest {
         val onUnlockAttempt: (VerifyPinResult) -> Unit = { result ->
             if (result is VerifyPinResult.Unlocked) {
                 isAppLocked = false
-                // Simulates LaunchedEffect(isLocked) in MainActivity
+                // Simulates LaunchedEffect(isLockChecked, isLocked) in MainActivity
                 shareHandled = true
             }
         }

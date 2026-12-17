@@ -67,6 +67,7 @@ class SettingsViewModelTest {
         override suspend fun getLatest(): NoteEntity? = null
         override suspend fun findByTitle(title: String): NoteEntity? = null
         override suspend fun search(query: String): List<NoteEntity> = emptyList()
+        override suspend fun countAll(): Int = 0
         override suspend fun deleteAll() {}
     }
 

@@ -83,6 +83,7 @@ class Phase4EcosystemVerificationTest {
         override suspend fun findByTitle(title: String): NoteEntity? = notes.values.find { it.title.contains(title, true) }
         override suspend fun search(query: String): List<NoteEntity> =
             notes.values.filter { it.body.contains(query, true) || it.title.contains(query, true) }
+        override suspend fun countAll(): Int = notes.size
         override suspend fun deleteAll() { notes.clear() }
     }
 

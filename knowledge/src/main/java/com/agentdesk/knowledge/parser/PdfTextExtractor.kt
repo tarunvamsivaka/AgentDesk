@@ -24,6 +24,8 @@ import java.util.zip.InflaterInputStream
 object PdfTextExtractor {
 
     const val MAX_STREAM_BYTES = 25L * 1024L * 1024L // 25 MB
+    const val MAX_TOTAL_DECOMPRESSED_BYTES = 25L * 1024L * 1024L // 25 MB cumulative cap
+    const val MAX_STREAMS = 2_000
     const val MAX_PAGES = 500
     const val MAX_CHARS = 500_000
 
@@ -54,19 +56,22 @@ object PdfTextExtractor {
             }
             val pdfBytes = buffer.toByteArray()
 
+            // Decode ISO-8859-1 view once to avoid 3x heap amplification on 4 GB devices
+            val pdfContent = String(pdfBytes, StandardCharsets.ISO_8859_1)
+
             // 3. Reject password-protected / encrypted PDFs gracefully
-            if (isEncrypted(pdfBytes)) {
+            if (isEncryptedContent(pdfContent)) {
                 return null
             }
 
             // 4. Count pages and enforce page cap
-            val pageCount = countPages(pdfBytes)
+            val pageCount = countPagesContent(pdfContent)
             if (pageCount > MAX_PAGES) {
                 return null
             }
 
             // 5. Extract text from content streams using CMap and multi-column ordering
-            val extracted = extractStreamsText(pdfBytes)
+            val extracted = extractStreamsText(pdfBytes, pdfContent)
             val metadata = extractMetadata(pdfBytes)
 
             // 6. Check for scanned / image-based PDF (< 20 chars/page)
@@ -98,8 +103,10 @@ object PdfTextExtractor {
     /**
      * Checks if the PDF contains an `/Encrypt` dictionary indicating password protection.
      */
-    internal fun isEncrypted(pdfBytes: ByteArray): Boolean {
-        val content = String(pdfBytes, StandardCharsets.ISO_8859_1)
+    internal fun isEncrypted(pdfBytes: ByteArray): Boolean =
+        isEncryptedContent(String(pdfBytes, StandardCharsets.ISO_8859_1))
+
+    private fun isEncryptedContent(content: String): Boolean {
         val encryptRegex = Regex("""/Encrypt\b""")
         return encryptRegex.containsMatchIn(content)
     }
@@ -107,8 +114,10 @@ object PdfTextExtractor {
     /**
      * Estimates page count by searching for "/Type /Page" occurrences (excluding "/Pages").
      */
-    internal fun countPages(pdfBytes: ByteArray): Int {
-        val content = String(pdfBytes, StandardCharsets.ISO_8859_1)
+    internal fun countPages(pdfBytes: ByteArray): Int =
+        countPagesContent(String(pdfBytes, StandardCharsets.ISO_8859_1))
+
+    private fun countPagesContent(content: String): Int {
         val pageRegex = Regex("""/Type\s*/Page\b(?!\s*s)""")
         val matches = pageRegex.findAll(content).count()
         return if (matches == 0) 1 else matches
@@ -177,12 +186,16 @@ object PdfTextExtractor {
     /**
      * Parses font CMap / ToUnicode streams and all content streams to extract text.
      */
-    private fun extractStreamsText(pdfBytes: ByteArray): String {
-        val text = String(pdfBytes, StandardCharsets.ISO_8859_1)
+    private fun extractStreamsText(
+        pdfBytes: ByteArray,
+        text: String = String(pdfBytes, StandardCharsets.ISO_8859_1)
+    ): String {
         val decompressedStreams = mutableListOf<String>()
+        var cumulativeDecompressedBytes = 0L
+        var streamCount = 0
 
         var searchIndex = 0
-        while (searchIndex < text.length) {
+        while (searchIndex < text.length && streamCount < MAX_STREAMS) {
             val streamStartKeyword = text.indexOf("stream", searchIndex)
             if (streamStartKeyword == -1) break
 
@@ -206,17 +219,25 @@ object PdfTextExtractor {
             if (dataEnd > dataStart && text[dataEnd - 1] == '\r') dataEnd--
 
             if (dataEnd > dataStart) {
+                streamCount++
+                val remainingBudget = MAX_TOTAL_DECOMPRESSED_BYTES - cumulativeDecompressedBytes
+                if (remainingBudget <= 0L) {
+                    throw SecurityException("Cumulative PDF decompression budget exceeded")
+                }
                 val rawStreamBytes = pdfBytes.copyOfRange(dataStart, dataEnd)
                 val decompressedBytes = if (isFlate) {
-                    decompressFlate(rawStreamBytes)
+                    decompressFlate(rawStreamBytes, remainingBudget)
+                        ?: throw SecurityException("PDF FlateDecode stream exceeded decompression budget")
                 } else {
+                    if (rawStreamBytes.size.toLong() > remainingBudget) {
+                        throw SecurityException("Cumulative PDF stream budget exceeded")
+                    }
                     rawStreamBytes
                 }
 
-                if (decompressedBytes != null) {
-                    val streamContent = String(decompressedBytes, StandardCharsets.ISO_8859_1)
-                    decompressedStreams.add(streamContent)
-                }
+                cumulativeDecompressedBytes += decompressedBytes.size.toLong()
+                val streamContent = String(decompressedBytes, StandardCharsets.ISO_8859_1)
+                decompressedStreams.add(streamContent)
             }
 
             searchIndex = streamEndKeyword + 9
@@ -238,6 +259,7 @@ object PdfTextExtractor {
                 if (streamText.isNotBlank()) {
                     if (result.isNotEmpty()) result.append("\n")
                     result.append(streamText)
+                    if (result.length >= MAX_CHARS) break
                 }
             }
         }
@@ -253,16 +275,16 @@ object PdfTextExtractor {
         return result.toString()
     }
 
-    private fun decompressFlate(compressed: ByteArray): ByteArray? {
+    private fun decompressFlate(compressed: ByteArray, maxBytes: Long = MAX_STREAM_BYTES): ByteArray? {
         return try {
             InflaterInputStream(ByteArrayInputStream(compressed)).use { inflater ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(4096)
                 var len: Int
-                var total = 0
+                var total = 0L
                 while (inflater.read(buf).also { len = it } != -1) {
                     total += len
-                    if (total > MAX_STREAM_BYTES) return null
+                    if (total > maxBytes) return null
                     out.write(buf, 0, len)
                 }
                 out.toByteArray()

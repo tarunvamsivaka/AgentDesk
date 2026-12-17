@@ -47,6 +47,8 @@ class NoteDaoTest {
         override suspend fun search(query: String): List<NoteEntity> =
             stored.filter { it.body.contains(query, ignoreCase = true) }.take(10)
 
+        override suspend fun countAll(): Int = stored.size
+
         override suspend fun deleteAll() {
             stored.clear()
             _notes.value = emptyList()

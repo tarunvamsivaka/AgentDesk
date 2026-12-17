@@ -152,6 +152,13 @@ class SettingsViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     init {
+        if (appLockManager != null) {
+            viewModelScope.launch {
+                appLockManager.isLockEnabledFlow.collect { enabled ->
+                    _appLockEnabled.value = enabled
+                }
+            }
+        }
         if (customRuleDao != null) {
             viewModelScope.launch {
                 customRuleDao.observeAll().collect { entities ->
@@ -256,9 +263,14 @@ class SettingsViewModel @Inject constructor(
     // ─── Custom Rules Builder & Test Preview ──────────────────────────────────
 
     fun addCustomRule(triggerPhrase: String, intentName: String, targetAppOrPackage: String? = null) {
+        val normalizedIntent = intentName.trim()
+        if (normalizedIntent in PolicyEngine.FORBIDDEN_INTENTS) {
+            _vaultStatusMessage.value = "Forbidden intent '$normalizedIntent' cannot be added as a custom rule."
+            return
+        }
         val rule = RuleEngine.CustomRule(
             triggerPhrase = triggerPhrase.trim(),
-            intentName = intentName.trim(),
+            intentName = normalizedIntent,
             targetAppOrPackage = targetAppOrPackage?.trim()?.ifBlank { null }
         )
         ruleEngine.registerCustomRule(rule)
@@ -429,12 +441,17 @@ class SettingsViewModel @Inject constructor(
 
                     val payloadBytes = json.toString().toByteArray(Charsets.UTF_8)
                     val backupManager = vaultBackupManager ?: throw IllegalStateException("VaultBackupManager unavailable")
-                    outputStream.use { out ->
-                        backupManager.encryptVaultStream(
-                            inputStream = ByteArrayInputStream(payloadBytes),
-                            outputStream = out,
-                            password = password.toCharArray()
-                        )
+                    val passwordChars = password.toCharArray()
+                    try {
+                        outputStream.use { out ->
+                            backupManager.encryptVaultStream(
+                                inputStream = ByteArrayInputStream(payloadBytes),
+                                outputStream = out,
+                                password = passwordChars
+                            )
+                        }
+                    } finally {
+                        passwordChars.fill('\u0000')
                     }
                 }
                 _vaultStatusMessage.value = "Vault exported successfully."
@@ -452,12 +469,17 @@ class SettingsViewModel @Inject constructor(
                 withContext(Dispatchers.IO) {
                     val backupManager = vaultBackupManager ?: throw IllegalStateException("VaultBackupManager unavailable")
                     val decryptedOut = ByteArrayOutputStream()
-                    inputStream.use { inStream ->
-                        backupManager.decryptVaultStream(
-                            inputStream = inStream,
-                            outputStream = decryptedOut,
-                            password = password.toCharArray()
-                        )
+                    val passwordChars = password.toCharArray()
+                    try {
+                        inputStream.use { inStream ->
+                            backupManager.decryptVaultStream(
+                                inputStream = inStream,
+                                outputStream = decryptedOut,
+                                password = passwordChars
+                            )
+                        }
+                    } finally {
+                        passwordChars.fill('\u0000')
                     }
                     val json = Json.parseToJsonElement(String(decryptedOut.toByteArray(), Charsets.UTF_8)).jsonObject
 

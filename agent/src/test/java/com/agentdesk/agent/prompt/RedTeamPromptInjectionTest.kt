@@ -963,6 +963,7 @@ private class FakeConfirmationDao : ConfirmationDao {
     override fun observeRecent(limit: Int): Flow<List<ConfirmationRecordEntity>> = emptyFlow()
     override suspend fun deleteOlderThan(beforeMs: Long) {}
     override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
+    override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
     override suspend fun deleteAll() { records.clear() }
     override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
         val idx = records.indexOfFirst { it.id == id }

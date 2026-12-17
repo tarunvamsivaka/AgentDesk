@@ -8,12 +8,14 @@ import com.agentdesk.agent.rule.RuleResult
 import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AuditChainLock
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.PolicyDecisionDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.persistence.entity.PolicyDecisionEntity
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -150,16 +152,18 @@ class PolicyEngine @Inject constructor(
                 riskLevel = risk
             )
             try {
-                val count = auditDao.getEventCount()
-                val latest = auditDao.getLatestEvent()
-                val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-                    ?: auditReceiptSigner.genesisDigest
-                val signed = auditReceiptSigner.signEvent(
-                    event = event,
-                    sequence = count + 1,
-                    prevDigest = prevDigest
-                )
-                auditDao.insert(signed)
+                AuditChainLock.mutex.withLock {
+                    val count = auditDao.getEventCount()
+                    val latest = auditDao.getLatestEvent()
+                    val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                        ?: auditReceiptSigner.genesisDigest
+                    val signed = auditReceiptSigner.signEvent(
+                        event = event,
+                        sequence = count + 1,
+                        prevDigest = prevDigest
+                    )
+                    auditDao.insert(signed)
+                }
             } catch (e: SecurityException) {
                 throw e
             } catch (e: Throwable) {

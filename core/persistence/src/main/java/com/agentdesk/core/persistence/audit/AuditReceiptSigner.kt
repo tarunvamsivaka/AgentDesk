@@ -73,3 +73,11 @@ interface AuditReceiptSigner {
         canonicalParams: String = event.redactedDetails
     ): AuditEventEntity
 }
+
+/**
+ * Shared coroutine mutex serializing read-sign-insert audit chain appends across
+ * PolicyEngine and tools so concurrent evaluations never fork sequence numbers.
+ */
+object AuditChainLock {
+    val mutex = kotlinx.coroutines.sync.Mutex()
+}

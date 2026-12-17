@@ -487,6 +487,7 @@ class ClearAllUserDataTest {
         override suspend fun findByTitle(title: String): NoteEntity? = notes.firstOrNull { it.title.contains(title, ignoreCase = true) }
         override fun observeAll(): Flow<List<NoteEntity>> = MutableStateFlow(notes)
         override suspend fun search(query: String): List<NoteEntity> = notes.filter { it.body.contains(query, ignoreCase = true) }
+        override suspend fun countAll(): Int = notes.size
         override suspend fun deleteAll() { notes.clear() }
     }
 
@@ -609,6 +610,7 @@ class ClearAllUserDataTest {
             val idx = confirmations.indexOfFirst { it.id == id }
             if (idx >= 0) confirmations[idx] = confirmations[idx].copy(userConfirmed = confirmed, respondedAt = respondedAt)
         }
+        override suspend fun countPending(): Int = confirmations.count { it.userConfirmed == null }
         override suspend fun deleteAll() { confirmations.clear() }
     }
 

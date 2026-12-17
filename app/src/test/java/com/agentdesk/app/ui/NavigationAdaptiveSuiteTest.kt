@@ -6,17 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Validates NavigationSuite routing, items, and visibility invariants.
+ * Validates NavigationSuite routing, items, and visibility invariants for the agentic core.
  */
 class NavigationAdaptiveSuiteTest {
 
     @Test
     fun testRouteConstantsAreUniqueAndNonEmpty() {
         val routes = listOf(
-            Routes.ONBOARDING,
             Routes.CHAT,
             Routes.LIBRARY,
-            Routes.HEALTH,
             Routes.SETTINGS
         )
 
@@ -28,11 +26,11 @@ class NavigationAdaptiveSuiteTest {
 
     @Test
     fun testBottomNavItemsMatchCoreDestinations() {
-        assertEquals("Bottom nav must have exactly 4 main destinations", 4, bottomNavItems.size)
+        assertEquals("Bottom nav must have exactly 3 agentic destinations", 3, bottomNavItems.size)
 
         val destinationRoutes = bottomNavItems.map { it.route }
         assertEquals(
-            listOf(Routes.CHAT, Routes.LIBRARY, Routes.HEALTH, Routes.SETTINGS),
+            listOf(Routes.CHAT, Routes.LIBRARY, Routes.SETTINGS),
             destinationRoutes
         )
 
@@ -43,15 +41,14 @@ class NavigationAdaptiveSuiteTest {
     }
 
     @Test
-    fun testOnboardingHidesNavigationSuite() {
+    fun testAllAgenticRoutesShowNavigationSuite() {
         fun shouldShowNavigationSuite(currentRoute: String?): Boolean {
-            return currentRoute != Routes.ONBOARDING
+            return currentRoute != null
         }
 
-        assertFalse("Onboarding screen must hide navigation suite", shouldShowNavigationSuite(Routes.ONBOARDING))
+        assertFalse("Null route must not show navigation suite", shouldShowNavigationSuite(null))
         assertTrue("Chat screen must show navigation suite", shouldShowNavigationSuite(Routes.CHAT))
         assertTrue("Library screen must show navigation suite", shouldShowNavigationSuite(Routes.LIBRARY))
-        assertTrue("Health screen must show navigation suite", shouldShowNavigationSuite(Routes.HEALTH))
         assertTrue("Settings screen must show navigation suite", shouldShowNavigationSuite(Routes.SETTINGS))
     }
 }

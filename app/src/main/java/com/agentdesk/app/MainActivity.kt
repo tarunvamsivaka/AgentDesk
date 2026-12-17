@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.agentdesk.app.navigation.AppNavHost
 import com.agentdesk.app.navigation.Routes
+import com.agentdesk.app.share.PendingShareStore
 import com.agentdesk.app.shortcut.ShortcutHelper
 import com.agentdesk.app.ui.lock.LockScreen
 import com.agentdesk.app.ui.theme.AgentDeskTheme
@@ -117,7 +118,7 @@ private fun AgentDeskRoot(
     onUpdateWindowSecure: (Boolean) -> Unit = {}
 ) {
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
-    var isLockEnabled by rememberSaveable { mutableStateOf(false) }
+    val isLockEnabled by appLockManager.isLockEnabledFlow.collectAsStateWithLifecycle()
     val lockState by appLockManager.lockState.collectAsStateWithLifecycle()
     var lockError by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -128,10 +129,15 @@ private fun AgentDeskRoot(
             lockState == com.agentdesk.core.security.AppLockState.LOADING
         )
 
+    LaunchedEffect(isLockEnabled) {
+        if (isLockChecked) {
+            onUpdateWindowSecure(isLockEnabled)
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (!isLockChecked) {
             val lockEnabled = appLockManager.isLockEnabledAsync()
-            isLockEnabled = lockEnabled
             if (lockEnabled) {
                 appLockManager.lock()
                 onUpdateWindowSecure(true)
@@ -142,27 +148,21 @@ private fun AgentDeskRoot(
         }
 
         if (startDestination == null) {
-            val consentState = consentDao.getState(ConsentKeys.AUDIT_LOG)
-            startDestination = if (consentState == ConsentState.GRANTED) {
-                if (activity.intent?.action == ShortcutHelper.ACTION_SEARCH_LIBRARY ||
-                    activity.intent?.action == Intent.ACTION_SEND) {
-                    Routes.LIBRARY
-                } else {
-                    Routes.CHAT
-                }
+            startDestination = if (activity.intent?.action == ShortcutHelper.ACTION_SEARCH_LIBRARY ||
+                PendingShareStore.hasPending()) {
+                Routes.LIBRARY
             } else {
-                Routes.ONBOARDING
+                Routes.CHAT
             }
         }
     }
 
-    LaunchedEffect(isLocked) {
-        if (!isLocked && activity.intent?.action == Intent.ACTION_SEND) {
-            val shareIntent = Intent(activity.intent)
-            activity.intent?.action = null // Prevent duplicate processing on recomposition / rotation
+    LaunchedEffect(isLockChecked, isLocked) {
+        if (isLockChecked && !isLocked) {
+            val pendingShare = PendingShareStore.consume() ?: return@LaunchedEffect
             scope.launch {
                 try {
-                    sharedItemHandler.handle(shareIntent)
+                    sharedItemHandler.handle(pendingShare)
                 } catch (_: Exception) {
                     // Non-fatal: shared item ingestion is best-effort
                 }

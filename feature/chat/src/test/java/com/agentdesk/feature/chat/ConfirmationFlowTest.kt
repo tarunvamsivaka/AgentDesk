@@ -114,6 +114,8 @@ class ConfirmationFlowTest {
             return initial - records.size
         }
 
+        override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
+
         override suspend fun recordResponse(
             id: Long,
             confirmed: Boolean,

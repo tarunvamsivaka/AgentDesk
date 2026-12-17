@@ -123,13 +123,21 @@ class SettingsRulePreviewTest {
 
     @Test
     fun `testRule with forbidden intent evaluates to REJECT and HIGH risk`() {
+        // addCustomRule must refuse to persist forbidden intents at the gate
         viewModel.addCustomRule(
             triggerPhrase = "silent text attack",
             intentName = "message.send_sms_silent",
             targetAppOrPackage = null
         )
+        assertTrue("Forbidden intent must not be persisted as a custom rule", viewModel.customRules.value.isEmpty())
 
-        val result = viewModel.testRule("silent text attack now")
+        // Previewing a forbidden intent candidate must still evaluate to REJECT and HIGH risk
+        val candidate = RuleEngine.CustomRule(
+            triggerPhrase = "silent text attack",
+            intentName = "message.send_sms_silent",
+            targetAppOrPackage = null
+        )
+        val result = viewModel.testRule("silent text attack now", candidateRule = candidate)
         assertTrue(result.matched)
         assertEquals("message.send_sms_silent", result.matchedIntent)
         assertEquals(PolicyDecision.REJECT, result.policyDecision)

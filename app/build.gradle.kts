@@ -61,7 +61,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android.txt"),
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
             signingConfigs.findByName("release")?.takeIf { it.storeFile?.exists() == true }?.let {
@@ -125,11 +125,9 @@ dependencies {
     implementation(project(":tools"))
     implementation(project(":knowledge"))
 
-    // Features
-    implementation(project(":feature:onboarding"))
+    // Features (Agentic Core + RAG + Security)
     implementation(project(":feature:chat"))
     implementation(project(":feature:library"))
-    implementation(project(":feature:health"))
     implementation(project(":feature:settings"))
 
     // AndroidX

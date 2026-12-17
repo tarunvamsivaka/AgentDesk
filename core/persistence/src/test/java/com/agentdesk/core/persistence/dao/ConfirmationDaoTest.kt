@@ -56,6 +56,8 @@ class ConfirmationDaoTest {
             return removed
         }
 
+        override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
+
         override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
             val idx = records.indexOfFirst { it.id == id }
             if (idx >= 0) {

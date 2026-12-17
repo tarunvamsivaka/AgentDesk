@@ -45,7 +45,6 @@ Lcom/agentdesk/feature/chat/ChatUiState;
 Lcom/agentdesk/app/MainActivity;
 Lcom/agentdesk/app/overlay/AssistantOverlayActivity;
 Lcom/agentdesk/app/service/AgentDeskTileService;
-Lcom/agentdesk/app/widget/AgentDeskAppWidgetProvider;
 Lcom/agentdesk/app/shortcut/ShortcutHelper;
 Lcom/agentdesk/app/voice/OfflineVoiceController;
 

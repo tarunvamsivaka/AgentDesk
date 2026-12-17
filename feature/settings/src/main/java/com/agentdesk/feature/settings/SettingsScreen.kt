@@ -80,7 +80,7 @@ fun SettingsScreen(
     val testRuleResult by viewModel.testRuleResult.collectAsStateWithLifecycle()
     val notificationCaptureEnabled by viewModel.notificationCaptureEnabled.collectAsStateWithLifecycle()
     val enabledMessagingPackages by viewModel.enabledMessagingPackages.collectAsStateWithLifecycle()
-    val callScreeningEnabled by viewModel.callScreeningEnabled.collectAsStateWithLifecycle()
+
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -102,17 +102,18 @@ fun SettingsScreen(
     var auditExpanded by rememberSaveable { mutableStateOf(false) }
     var helpExpanded by rememberSaveable { mutableStateOf(false) }
 
-    var exportPendingPassword by rememberSaveable { mutableStateOf("") }
+    var exportPendingPassword by remember { mutableStateOf("") }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportVaultLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null && exportPendingPassword.isNotBlank()) {
+        val pwd = exportPendingPassword
+        exportPendingPassword = ""
+        if (uri != null && pwd.isNotBlank()) {
             context.contentResolver.openOutputStream(uri)?.let { stream ->
-                viewModel.exportVault(exportPendingPassword, stream) { _, _ -> }
+                viewModel.exportVault(pwd, stream) { _, _ -> }
             }
-            exportPendingPassword = ""
         }
     }
 
@@ -458,10 +459,8 @@ fun SettingsScreen(
         SuperAgentOptInCard(
             notificationCaptureEnabled = notificationCaptureEnabled,
             enabledMessagingPackages = enabledMessagingPackages,
-            callScreeningEnabled = callScreeningEnabled,
             onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
             onToggleMessagingPackage = viewModel::setMessagingPackageEnabled,
-            onToggleCallScreening = viewModel::setCallScreeningEnabled,
             onPurgeCapturedMessages = viewModel::purgeCapturedMessages,
             onOpenNotificationAccessSettings = {
                 runCatching {
@@ -470,22 +469,6 @@ fun SettingsScreen(
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                     )
-                }
-            },
-            onOpenCallScreeningSettings = {
-                runCatching {
-                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val roleManager = context.getSystemService(RoleManager::class.java)
-                        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
-                            roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
-                        } else {
-                            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-                        }
-                    } else {
-                        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-                    }
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
                 }
             }
         )
@@ -656,7 +639,7 @@ private fun VaultPasswordDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -841,7 +824,7 @@ private fun PinDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var pin by rememberSaveable { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1099,13 +1082,10 @@ fun RuleTestPreviewCard(
 private fun SuperAgentOptInCard(
     notificationCaptureEnabled: Boolean,
     enabledMessagingPackages: Set<String>,
-    callScreeningEnabled: Boolean,
     onToggleNotificationCapture: (Boolean) -> Unit,
     onToggleMessagingPackage: (String, Boolean) -> Unit,
-    onToggleCallScreening: (Boolean) -> Unit,
     onPurgeCapturedMessages: () -> Unit,
-    onOpenNotificationAccessSettings: () -> Unit,
-    onOpenCallScreeningSettings: () -> Unit
+    onOpenNotificationAccessSettings: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1113,7 +1093,7 @@ private fun SuperAgentOptInCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Smart Message & Caller Helper",
+                text = "Smart Message Helper",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -1175,52 +1155,13 @@ private fun SuperAgentOptInCard(
                 }
             }
 
-            Row(
+            OutlinedButton(
+                onClick = onOpenNotificationAccessSettings,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .defaultMinSize(minHeight = 48.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Caller context helper",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "Shows relevant local notes on your phone when someone calls.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = callScreeningEnabled,
-                    onCheckedChange = onToggleCallScreening,
-                    modifier = Modifier.semantics {
-                        contentDescription = "Toggle caller context helper"
-                    }
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenNotificationAccessSettings,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Notification Access", style = MaterialTheme.typography.labelSmall)
-                }
-                OutlinedButton(
-                    onClick = onOpenCallScreeningSettings,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Call Screening Role", style = MaterialTheme.typography.labelSmall)
-                }
+                Text("Notification Access", style = MaterialTheme.typography.labelSmall)
             }
 
             OutlinedButton(

@@ -201,6 +201,8 @@ private class FakeConfirmationDaoForGateway : ConfirmationDao {
         }
     }
 
+    override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
+
     override suspend fun deleteAll() {
         records.clear()
     }

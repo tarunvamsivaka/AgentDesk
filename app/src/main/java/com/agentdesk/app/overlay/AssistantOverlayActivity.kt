@@ -49,6 +49,7 @@ import com.agentdesk.core.common.model.CommandSource
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.core.security.lock.VerifyPinResult
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -78,6 +79,9 @@ class AssistantOverlayActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
+    private val autoStartVoiceFlow = MutableStateFlow(false)
+    private var stoppedTimestamp: Long = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -87,9 +91,10 @@ class AssistantOverlayActivity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        val autoStartVoice = intent?.action == ShortcutHelper.ACTION_VOICE_COMMAND
+        autoStartVoiceFlow.value = intent?.action == ShortcutHelper.ACTION_VOICE_COMMAND
 
         setContent {
+            val autoStartVoice by autoStartVoiceFlow.collectAsStateWithLifecycle()
             AgentDeskTheme {
                 AssistantOverlayRoot(
                     appLockManager = appLockManager,
@@ -111,6 +116,27 @@ class AssistantOverlayActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        autoStartVoiceFlow.value = intent.action == ShortcutHelper.ACTION_VOICE_COMMAND
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedTimestamp = System.currentTimeMillis()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            val lockEnabled = appLockManager.isLockEnabledAsync()
+            if (lockEnabled && stoppedTimestamp > 0L) {
+                appLockManager.lock()
+            }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         voiceController.destroy()
@@ -128,16 +154,22 @@ private fun AssistantOverlayRoot(
     onOpenFullChat: (String) -> Unit
 ) {
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
-    var isLocked by rememberSaveable { mutableStateOf(false) }
+    val isLockEnabled by appLockManager.isLockEnabledFlow.collectAsStateWithLifecycle()
+    val lockState by appLockManager.lockState.collectAsStateWithLifecycle()
     var lockError by rememberSaveable { mutableStateOf<String?>(null) }
     var lockoutSeconds by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
 
+    val isLocked = isLockEnabled && (
+        lockState == com.agentdesk.core.security.AppLockState.LOCKED ||
+            lockState == com.agentdesk.core.security.AppLockState.LOADING
+        )
+
     LaunchedEffect(Unit) {
         if (!isLockChecked) {
             val lockEnabled = appLockManager.isLockEnabledAsync()
-            isLocked = lockEnabled
             if (lockEnabled) {
+                appLockManager.lock()
                 lockoutSeconds = appLockManager.getRemainingLockoutMillis() / 1000L
             }
             isLockChecked = true
@@ -163,7 +195,7 @@ private fun AssistantOverlayRoot(
                     appLockManager.authenticate(
                         activity = activity,
                         onSuccess = {
-                            isLocked = false
+                            appLockManager.unlock()
                             lockError = null
                             lockoutSeconds = 0L
                         },
@@ -179,7 +211,7 @@ private fun AssistantOverlayRoot(
                     scope.launch {
                         when (val result = appLockManager.verifyPin(pin)) {
                             is VerifyPinResult.Unlocked -> {
-                                isLocked = false
+                                appLockManager.unlock()
                                 lockError = null
                                 lockoutSeconds = 0L
                             }

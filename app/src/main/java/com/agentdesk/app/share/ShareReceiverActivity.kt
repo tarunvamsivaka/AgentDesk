@@ -117,16 +117,18 @@ class ShareReceiverActivity : FragmentActivity() {
                         }
 
                         if (isLocked) {
-                            // App is locked: Hand off pending share to MainActivity for authentication challenge
-                            val mainIntent = Intent(this@ShareReceiverActivity, MainActivity::class.java).apply {
-                                setAction(Intent.ACTION_SEND)
+                            // App is locked: Store validated share in process-internal handoff store
+                            // and launch MainActivity for authentication challenge without trusting external extras.
+                            val deferredShare = Intent(Intent.ACTION_SEND).apply {
                                 type = intent.type
                                 streamUri?.let { putExtra(Intent.EXTRA_STREAM, it) }
                                 quarantinePath?.let { putExtra("EXTRA_QUARANTINE_PATH", it) }
                                 intent.getStringExtra(Intent.EXTRA_TEXT)?.let { putExtra(Intent.EXTRA_TEXT, it) }
                                 intent.getStringExtra(Intent.EXTRA_SUBJECT)?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+                            }
+                            PendingShareStore.store(deferredShare)
+                            val mainIntent = Intent(this@ShareReceiverActivity, MainActivity::class.java).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             startActivity(mainIntent)
                             handedOffToMainActivity = true

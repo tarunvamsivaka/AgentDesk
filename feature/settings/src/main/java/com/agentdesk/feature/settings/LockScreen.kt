@@ -41,13 +41,18 @@ fun SecureWindowProtection(enabled: Boolean = true) {
         if (!enabled) return@DisposableEffect onDispose {}
         val window = context.findActivity()?.window
         if (window != null) {
-            window.setFlags(
-                WindowManager.LayoutParams.FLAG_SECURE,
-                WindowManager.LayoutParams.FLAG_SECURE
-            )
+            val alreadySecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            if (!alreadySecure) {
+                window.setFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE,
+                    WindowManager.LayoutParams.FLAG_SECURE
+                )
+            }
             onDispose {
-                // Window protection lifecycle ends with composition
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // Only clear FLAG_SECURE if this composable added it (never strip Activity-level FLAG_SECURE)
+                if (!alreadySecure) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             }
         } else {
             onDispose {}
@@ -81,7 +86,7 @@ fun LockScreen(
     // Automatically apply hardware-enforced FLAG_SECURE window protection
     SecureWindowProtection(enabled = true)
 
-    var pin by rememberSaveable { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
     val isLockedOut = remainingLockoutSeconds > 0L
 
     Surface(

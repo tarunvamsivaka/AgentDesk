@@ -82,6 +82,7 @@ class InferenceTierTransparencyTest {
         override suspend fun deleteOlderThan(beforeMs: Long) {}
         override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {}
         override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
+        override suspend fun countPending(): Int = 0
         override suspend fun deleteAll() {}
     }
 

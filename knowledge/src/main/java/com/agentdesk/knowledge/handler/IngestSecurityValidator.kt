@@ -200,8 +200,9 @@ object IngestSecurityValidator {
 
         val header = ByteArray(8)
         val readBytes = file.inputStream().use { it.read(header) }
+        val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase()
         if (readBytes < 4) {
-            return mimeType?.startsWith("text/", ignoreCase = true) == true && isValidUtf8(file)
+            return (normalizedMime == null || normalizedMime.startsWith("text/")) && isValidUtf8(file)
         }
 
         // Reject binary executable blobs (e.g., ELF \x7fELF)
@@ -210,24 +211,48 @@ object IngestSecurityValidator {
             return false
         }
 
-        // Check DOCX magic (PK\x03\x04)
-        if (header[0] == DOCX_MAGIC[0] && header[1] == DOCX_MAGIC[1] &&
-            header[2] == DOCX_MAGIC[2] && header[3] == DOCX_MAGIC[3]) {
-            return true
+        val isZipHeader = header[0] == DOCX_MAGIC[0] && header[1] == DOCX_MAGIC[1] &&
+            header[2] == DOCX_MAGIC[2] && header[3] == DOCX_MAGIC[3]
+        val isPdfHeader = readBytes >= 5 && header.copyOf(5).contentEquals(PDF_MAGIC)
+        val isImage = isImageHeader(header, readBytes)
+
+        // Bind magic bytes strictly to declared MIME type when specific
+        if (normalizedMime != null && normalizedMime != "*/*" && normalizedMime != "application/octet-stream") {
+            return when {
+                normalizedMime == "application/pdf" -> isPdfHeader
+                normalizedMime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ->
+                    isZipHeader && isLikelyDocxContainer(file)
+                normalizedMime.startsWith("image/") -> isImage
+                normalizedMime.startsWith("text/") -> isValidUtf8(file)
+                else -> isPdfHeader || (isZipHeader && isLikelyDocxContainer(file)) || isImage || isValidUtf8(file)
+            }
         }
 
-        // Check PDF magic (%PDF-)
-        if (readBytes >= 5 && header.copyOf(5).contentEquals(PDF_MAGIC)) {
-            return true
-        }
-
-        // Check images (PNG, JPEG, GIF)
-        if (isImageHeader(header, readBytes)) {
-            return true
-        }
-
-        // Check UTF-8 validity for text / markdown
+        if (isPdfHeader) return true
+        if (isZipHeader) return isLikelyDocxContainer(file)
+        if (isImage) return true
         return isValidUtf8(file)
+    }
+
+    private fun isLikelyDocxContainer(file: File): Boolean {
+        return try {
+            java.util.zip.ZipInputStream(file.inputStream().buffered()).use { zip ->
+                var checked = 0
+                var entry = zip.nextEntry
+                while (entry != null && checked < 64) {
+                    val name = entry.name
+                    if (name == "word/document.xml" || name == "[Content_Types].xml") {
+                        return true
+                    }
+                    checked++
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -258,22 +283,46 @@ object IngestSecurityValidator {
 
     private fun isValidUtf8(file: File): Boolean {
         return try {
-            val sampleSize = minOf(file.length(), 65536L).toInt()
-            val sample = ByteArray(sampleSize)
-            file.inputStream().use { it.read(sample) }
-
-            // Check for NUL bytes which indicate binary data (not valid text/md)
-            var nullCount = 0
-            for (b in sample) {
-                if (b == 0.toByte()) nullCount++
-            }
-            if (nullCount > 2) return false
-
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-            decoder.decode(java.nio.ByteBuffer.wrap(sample))
-            true
+            val inBuf = ByteArray(65536)
+            val outBuf = java.nio.CharBuffer.allocate(65536)
+            var carryLen = 0
+            val carry = ByteArray(4)
+            file.inputStream().use { stream ->
+                while (true) {
+                    val read = stream.read(inBuf, carryLen, inBuf.size - carryLen)
+                    val total = if (read == -1) carryLen else carryLen + read
+                    val endOfInput = (read == -1)
+                    if (carryLen > 0) {
+                        System.arraycopy(carry, 0, inBuf, 0, carryLen)
+                    }
+                    for (i in 0 until total) {
+                        if (inBuf[i] == 0.toByte()) return false
+                    }
+                    val byteBuffer = java.nio.ByteBuffer.wrap(inBuf, 0, total)
+                    while (true) {
+                        outBuf.clear()
+                        val res = decoder.decode(byteBuffer, outBuf, endOfInput)
+                        if (res.isError) return false
+                        if (!res.isOverflow) break
+                    }
+                    carryLen = byteBuffer.remaining()
+                    if (carryLen > 0) {
+                        if (endOfInput || carryLen > carry.size) return false
+                        byteBuffer.get(carry, 0, carryLen)
+                    }
+                    if (endOfInput) break
+                }
+                while (true) {
+                    outBuf.clear()
+                    val flushRes = decoder.flush(outBuf)
+                    if (flushRes.isError) return false
+                    if (!flushRes.isOverflow) break
+                }
+                true
+            }
         } catch (_: Exception) {
             false
         }

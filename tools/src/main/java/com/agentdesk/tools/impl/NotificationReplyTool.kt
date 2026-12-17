@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.persistence.audit.AuditChainLock
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
+import kotlinx.coroutines.sync.withLock
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.security.Redactor
 import com.agentdesk.tools.executor.ToolRequest
@@ -121,15 +123,17 @@ class NotificationReplyTool(
             summary = summary,
             riskLevel = RiskLevel.HIGH
         )
-        val count = auditDao.getEventCount()
-        val latest = auditDao.getLatestEvent()
-        val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-            ?: auditReceiptSigner.genesisDigest
-        val signed = auditReceiptSigner.signEvent(
-            event = event,
-            sequence = count + 1,
-            prevDigest = prevDigest
-        )
-        auditDao.insert(signed)
+        AuditChainLock.mutex.withLock {
+            val count = auditDao.getEventCount()
+            val latest = auditDao.getLatestEvent()
+            val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                ?: auditReceiptSigner.genesisDigest
+            val signed = auditReceiptSigner.signEvent(
+                event = event,
+                sequence = count + 1,
+                prevDigest = prevDigest
+            )
+            auditDao.insert(signed)
+        }
     }
 }

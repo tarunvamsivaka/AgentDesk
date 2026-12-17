@@ -330,6 +330,7 @@ class FakeConfirmationDao : ConfirmationDao {
 
     override suspend fun deleteOlderThan(beforeMs: Long) {}
     override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
+    override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
     override suspend fun deleteAll() { records.clear() }
 
 
@@ -403,6 +404,8 @@ class FakeNoteDao : NoteDao {
 
 
     override fun observeAll(): Flow<List<NoteEntity>> = notesFlow.asStateFlow()
+
+    override suspend fun countAll(): Int = notes.size
 
 
 

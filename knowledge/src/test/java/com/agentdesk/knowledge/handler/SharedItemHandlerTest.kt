@@ -179,7 +179,14 @@ class SharedItemHandlerTest {
 
         // Magic bytes validation: DOCX
         val docxFile = File.createTempFile("test_docx", ".docx").apply {
-            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00, 0x00))
+            java.util.zip.ZipOutputStream(outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("[Content_Types].xml"))
+                zip.write("<Types/>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+                zip.write("<w:document/>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
             deleteOnExit()
         }
         org.junit.Assert.assertTrue(IngestSecurityValidator.verifyMagicBytes(docxFile))

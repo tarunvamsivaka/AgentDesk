@@ -557,10 +557,11 @@ class AppLockManagerTest {
         val expected600k = appLockManager.pbkdf2("135790", salt, 600_000)
         assertTrue(MessageDigest.isEqual(expected600k, Base64.getDecoder().decode(upgradedB64)))
 
-        // Also test 10k legacy upgrade
+        // Also test 10k legacy upgrade (simulate legacy install without KDF_ITERATIONS_KEY)
         val legacy10k = appLockManager.pbkdf2("246810", salt, AppLockManager.LEGACY_PBKDF2_ITERATIONS)
         testDataStore.edit { prefs ->
             prefs[AppLockManager.HASH_KEY] = Base64.getEncoder().encodeToString(legacy10k)
+            prefs.remove(AppLockManager.KDF_ITERATIONS_KEY)
         }
         val res10k = appLockManager.verifyPin("246810")
         assertEquals(VerifyPinResult.Unlocked, res10k)

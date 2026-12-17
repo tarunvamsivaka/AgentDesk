@@ -35,6 +35,9 @@ interface ConfirmationDao {
         respondedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("SELECT COUNT(*) FROM confirmation_record WHERE user_confirmed IS NULL")
+    suspend fun countPending(): Int
+
     @Query("DELETE FROM confirmation_record")
     suspend fun deleteAll()
 }

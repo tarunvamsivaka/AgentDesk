@@ -143,30 +143,6 @@
             </intent-filter>
         </service>
 
-        <!-- Opt-in Call Screening Service (zero-egress local caller context) -->
-        <service
-            android:name=".service.AgentDeskCallScreeningService"
-            android:label="AgentDesk Caller Context"
-            android:permission="android.permission.BIND_SCREENING_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.telecom.CallScreeningService" />
-            </intent-filter>
-        </service>
-
-        <!-- Home Screen AppWidget Provider -->
-        <receiver
-            android:name=".widget.AgentDeskAppWidgetProvider"
-            android:exported="true"
-            android:label="@string/widget_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/agentdesk_appwidget_info" />
-        </receiver>
-
         <!-- Share Bridge: receives shared content from other apps -->
         <activity
             android:name=".share.ShareReceiverActivity"
