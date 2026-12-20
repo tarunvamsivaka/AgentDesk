@@ -169,12 +169,12 @@ jobs:
           mkdir -p release-artifacts
           find app/build/outputs/apk/release/ -type f -name "*.apk" -exec cp {} release-artifacts/ \;
           find app/build/outputs/bundle/release/ -type f -name "*.aab" -exec cp {} release-artifacts/ \;
-          ./gradlew cyclonedxBom --no-daemon || true
+          ./gradlew cyclonedxBom --no-daemon
           if [ -f build/reports/bom.json ]; then
             cp build/reports/bom.json release-artifacts/agentdesk-sbom.json
           fi
           echo "[*] Generating project dependency SBOM report..."
-          ./gradlew -q app:dependencies --configuration releaseRuntimeClasspath > release-artifacts/agentdesk-sbom-dependencies.txt || true
+          ./gradlew -q app:dependencies --configuration releaseRuntimeClasspath > release-artifacts/agentdesk-sbom-dependencies.txt
           cd release-artifacts
           sha256sum * > SHA256SUMS.txt
           cp SHA256SUMS.txt checksums.txt

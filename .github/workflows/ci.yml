@@ -62,6 +62,7 @@ jobs:
 
       - name: Run Semgrep SAST
         run: |
+          # TODO(ci): pin exact semgrep==X.Y.Z after verifying runner compatibility
           python3 -m pip install --upgrade semgrep
           if [ -n "${{ secrets.SEMGREP_APP_TOKEN }}" ]; then
             semgrep ci --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
@@ -78,7 +79,7 @@ jobs:
           fail-on-severity: moderate
 
   unit-and-tiered-e2e-tests:
-    name: Unit & Tiered E2E Suites (14 Modules)
+    name: Unit & Tiered E2E Suites (12 Modules)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -141,8 +142,13 @@ jobs:
           echo "[✓] Zero INTERNET / ACCESS_NETWORK_STATE in merged APKs."
 
       - name: Verify Release APK Signature
-        if: env.KEYSTORE_PATH != ''
+        env:
+          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
         run: |
+          if [ -z "${KEYSTORE_PATH}" ]; then
+            echo "INFO: KEYSTORE_PATH is not configured in CI; skipping release APK signature verification."
+            exit 0
+          fi
           APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
           if [ -z "$APK_PATH" ]; then
             echo "ERROR: No release APK found"
