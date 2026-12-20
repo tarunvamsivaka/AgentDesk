@@ -38,8 +38,9 @@ import javax.inject.Singleton
  * Manages app lock state using device biometrics or PIN fallback.
  *
  * Cryptographic Specifications (Phase 1.1 Hardened):
- * - Key Derivation: PBKDF2WithHmacSHA256 with 100,000 rounds and 16-byte cryptographically
- *   secure random salt. Transparently upgrades legacy 10,000-round hashes upon successful verification.
+ * - Key Derivation: PBKDF2WithHmacSHA256 with 600,000 rounds (`PBKDF2_ITERATIONS = 600_000`) and
+ *   16-byte cryptographically secure random salt. Transparently upgrades legacy 100,000-round and
+ *   10,000-round hashes upon successful verification.
  * - Brute-Force & Denial-of-Service Defense:
  *   - Failed attempt counter persisted in DataStore.
  *   - Exponential lockout delay: after 5 failed attempts, enforces exponential backoff
