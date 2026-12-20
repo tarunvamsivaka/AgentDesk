@@ -46,7 +46,7 @@ cd AgentDesk
 # Verify dependencies and run static analysis
 ./gradlew lintDebug
 
-# Execute all unit tests across all 14 modules
+# Execute all unit tests across all 12 modules
 ./gradlew testDebugUnitTest
 
 # Assemble debug APK
@@ -111,7 +111,7 @@ type(scope): short description in imperative mood
 ### 5.2 Pre-PR Submission Checklist
 Before opening a pull request, run this verification checklist locally:
 - [ ] `./gradlew lintDebug` exits with code 0 (zero errors).
-- [ ] `./gradlew testDebugUnitTest` passes 100% across all 14 modules.
+- [ ] `./gradlew testDebugUnitTest` passes 100% across all 12 modules.
 - [ ] `ZeroCloudEgressVerificationTest` passes unmodified.
 - [ ] `RedTeamPromptInjectionTest` passes with zero regressions.
 - [ ] Merged manifest contains exactly 0 `android.permission.INTERNET` declarations.

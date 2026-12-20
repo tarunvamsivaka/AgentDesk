@@ -34,7 +34,6 @@ The table below outlines every permission declared in `app/src/main/AndroidManif
 | `android.permission.POST_NOTIFICATIONS` | Dangerous (Runtime) | System Notifications | Alerting user when background document indexing completes or when multi-step tasks require confirmation (API 33+). |
 | `android.permission.USE_BIOMETRIC` | Normal (Install-Time) | `AppLockManager` | Biometric authentication (fingerprint / face) for unlocking the application and accessing private vaults. |
 | `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` | Special Access (Opt-In Service) | `AgentDeskNotificationListenerService` | Optional quick-reply helper (`RemoteInput`) and local message search for user-selected messaging apps (disabled by default). |
-| `android.permission.BIND_SCREENING_SERVICE` | Special Access (Opt-In Role) | `AgentDeskCallScreeningService` | Optional local caller context helper surfacing relevant notes on incoming calls (disabled by default). |
 
 ---
 
@@ -227,10 +226,10 @@ The table below outlines every permission declared in `app/src/main/AndroidManif
 
 ---
 
-### 3.8 Opt-In System Services (`BIND_NOTIFICATION_LISTENER_SERVICE` & `BIND_SCREENING_SERVICE`)
+### 3.8 Opt-In System Service (`BIND_NOTIFICATION_LISTENER_SERVICE`)
 
-* **Service Declarations:** Declared on `AgentDeskNotificationListenerService` and `AgentDeskCallScreeningService` in `app/src/main/AndroidManifest.xml`, gated behind system-enforced bind permissions and disabled by default in `SuperAgentPreferencesRepository`.
-* **User Rationale & Benefit:** Enables the optional **Smart Message & Caller Helper** (quick-reply via `RemoteInput` and local caller context notes) only when explicitly enabled by the user in Android Settings and AgentDesk Settings.
+* **Service Declaration:** Declared on `AgentDeskNotificationListenerService` in `app/src/main/AndroidManifest.xml`, gated behind system-enforced bind permissions and disabled by default in `SuperAgentPreferencesRepository`.
+* **User Rationale & Benefit:** Enables the optional **Smart Message Helper** (quick-reply via `RemoteInput` and local message search) only when explicitly enabled by the user in Android Settings and AgentDesk Settings.
 * **Privacy & Security Controls:**
   * Zero cloud egress; all captured message text is scrubbed by `Redactor` and subject to automatic retention pruning.
   * When disabled or ungranted, AgentDesk degrades gracefully and uses manual confirmation-gated deep-links (`smsto:`, WhatsApp) instead.

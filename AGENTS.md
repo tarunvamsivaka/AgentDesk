@@ -47,7 +47,7 @@ All agents MUST obey docs/ANTIGRAVITY_CONSTITUTION.md and load matching files fr
 ### 2.1 Secrets and keys
 
 - MUST NOT commit, print, or log keystores, passwords, tokens, signing keys, or HMAC seeds. MUST NOT paste secrets into docs, tests, issues, or PRs.
-- MUST NOT hardcode cryptographic keys or seeds in source. The existing static audit key in `DefaultAuditReceiptSigner` is a **known defect, not a pattern to copy**. New code uses per-install keys held in AndroidKeyStore.
+- MUST NOT hardcode cryptographic keys or seeds in source. `DefaultAuditReceiptSigner` was moved to `core/persistence/src/testFixtures/` as a **test-only fixture**, not a production signer. New production code uses per-install keys held in AndroidKeyStore.
 - MUST NOT enable release signing by committing a keystore. Signing uses CI secrets or a local, git-ignored keystore only.
 
 ### 2.2 Destructive and irreversible actions
@@ -143,7 +143,7 @@ An agent MUST get explicit approval before:
 - Do not write sensitive data to external storage, shared storage, or world-readable files. Use the app sandbox and the app's own `FileProvider` paths only when needed.
 - Never log user text, contact data, notes, document content, model prompts, or keys. If a log is necessary, log redacted or hashed identifiers and strip `Log.d/v` from release builds.
 - Deleting data means deleting it everywhere: Room tables, FTS and vector tables, DataStore, quarantine and cache files. Use a transaction where possible.
-- The Room database is currently not encrypted at rest. Do not describe it as encrypted in code, docs or UI until it is.
+- On Android, `PersistenceModule` enforces fail-closed SQLCipher `4.6.1` database encryption at rest (host JVM unit tests run unencrypted SQLite). Do not describe JVM test storage or unencrypted fallback paths as encrypted.
 
 ### 5.4 Ingestion, parsing, and components (`:knowledge`, `:app`)
 

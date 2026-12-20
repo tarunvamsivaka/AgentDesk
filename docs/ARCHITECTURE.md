@@ -1,10 +1,10 @@
-# Architecture — AgentDesk (v2.0.0 Production Release)
+# Architecture — AgentDesk (v3.0.0-rc2)
 
 ## Overview
 
 AgentDesk is an adaptive, privacy-first, on-device AI copilot for Android built with **mathematical zero cloud egress**. It operates entirely within the Android security sandbox without requesting or declaring `android.permission.INTERNET`.
 
-The codebase enforces a **strict layered, modular architecture** across 14 modules with a unidirectional dependency graph:
+The codebase enforces a **strict layered, modular architecture** across 12 modules with a unidirectional dependency graph:
 `:app` &rarr; `:feature:*` &rarr; `:agent` / `:tools` / `:knowledge` &rarr; `:core:*`.
 
 Circular dependencies, upward dependencies, and cross-feature dependencies are strictly forbidden and enforced by Gradle module boundaries.
@@ -13,13 +13,13 @@ Circular dependencies, upward dependencies, and cross-feature dependencies are s
 ┌────────────────────────────────────────────────────────┐
 │                        :app                            │  Application Shell, DI Container, System Overlays
 ├────────────────────────────────────────────────────────┤
-│                :feature:*  (5 modules)                 │  Compose UI Screens & ViewModels
-│  :chat  │  :library  │  :health  │  :settings  │:onboard │
+│                :feature:*  (3 modules)                 │  Compose UI Screens & ViewModels
+│          :chat      │     :library     │   :settings   │
 ├────────────┬───────────────────────────┬───────────────┤
 │   :agent   │          :tools           │  :knowledge   │  Orchestration, Execution & Semantic Retrieval
 ├────────────┴───────────────────────────┴───────────────┤
-│                :core:*  (5 modules)                    │  Foundations: Security, Persistence, Device, Settings
-│  :security │  :persistence  │  :device  │  :settings   │
+│                :core:*  (5 modules)                    │  Foundations: Common, Security, Persistence, Device, Settings
+│ :common │ :security │ :persistence │ :device │:settings│
 └────────────────────────────────────────────────────────┘
 ```
 
@@ -37,12 +37,10 @@ Circular dependencies, upward dependencies, and cross-feature dependencies are s
 | **`:agent`** | Orchestration | `:core:common`, `:core:persistence`, `:core:settings` |
 | **`:tools`** | Execution | `:core:common`, `:core:persistence`, `:core:settings` |
 | **`:knowledge`** | Knowledge & Retrieval | `:core:common`, `:core:persistence`, `:core:device` |
-| **`:feature:onboarding`** | Feature UI | `:core:common`, `:core:persistence`, `:core:settings`, `:core:device` |
 | **`:feature:chat`** | Feature UI | `:core:common`, `:core:persistence`, `:agent`, `:tools` |
 | **`:feature:library`** | Feature UI | `:core:common`, `:core:persistence`, `:knowledge` |
-| **`:feature:health`** | Feature UI | `:core:common`, `:core:persistence`, `:core:device` |
 | **`:feature:settings`** | Feature UI | `:core:common`, `:core:settings`, `:core:security`, `:core:persistence` |
-| **`:app`** | Application Shell | *All 14 modules (Hilt DI assembly, system components)* |
+| **`:app`** | Application Shell | *All 12 modules (Hilt DI assembly, system components)* |
 
 ---
 
@@ -94,7 +92,7 @@ Every command execution surfaces its active inference tier in the UI (`ChatUiSta
 ## Security & Storage Subsystems
 
 ### 1. SQLCipher Room Database Encryption at Rest
-All local data—including notes, document chunks, vector embeddings, chat messages, and audit events—is encrypted at rest using **SQLCipher for Android** (`net.zetetic:sqlcipher-android:4.5.4`):
+All local data—including notes, document chunks, vector embeddings, chat messages, and audit events—is encrypted at rest using **SQLCipher for Android** (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android; host JVM tests run unencrypted SQLite):
 - **Passphrase Derivation:** `DatabaseKeyProvider` generates a cryptographically secure 256-bit (32-byte) passphrase using `SecureRandom`. The passphrase is encrypted and stored in `EncryptedSharedPreferences` backed by `AndroidKeyStore`.
 - **Factory Integration:** Room database initialization in `PersistenceModule` uses `SupportOpenHelperFactory(passphrase)`.
 - **One-Time Plaintext Migration:** `DatabasePlaintextMigrator` detects unencrypted legacy databases, executing an atomic migration to SQLCipher ciphertext via `ATTACH DATABASE` and `sqlcipher_export()`, securely unlinking the plaintext database file upon completion.
@@ -182,8 +180,7 @@ To prevent OutOfMemory crashes on large datasets (50,000+ chunks), `HybridRetrie
 2. **Assistant Overlay Bottom-Sheet (`AssistantOverlayActivity`):** Handles `android.intent.action.ASSIST`. Intercepts power-button hold or navigation-corner swipes, secured with `FLAG_SECURE` and AppLock challenge.
 3. **Quick Settings Tile (`AgentDeskTileService`):** System quick-settings tile for one-tap assistant activation.
 4. **Dynamic Launcher Shortcuts (`ShortcutHelper`):** Home-screen dynamic shortcuts for *"Quick Note"*, *"Voice Command"*, and *"Search Library"*.
-5. **Interactive AppWidget (`AgentDeskAppWidgetProvider`):** Home screen widget with quick prompt bar and task status.
-6. **Custom Rules Engine (`RuleEngine` & `CustomRuleDao`):** Room-persisted custom user regex rules with live test preview in Settings (`MIGRATION_9_10`).
+5. **Custom Rules Engine (`RuleEngine` & `CustomRuleDao`):** Room-persisted custom user regex rules with live test preview in Settings (`MIGRATION_9_10`).
 
 ---
 
@@ -235,7 +232,7 @@ To satisfy both high-security production requirements and reproducible, hermetic
 ## Release Signing & Binary Verification Pipeline
 
 Release builds undergo a mandatory 7-stage CI gate in `.github/workflows/release.yml`:
-1. **Unit & Lint Gate:** `testDebugUnitTest` and `lintDebug` across all 14 modules.
+1. **Unit & Lint Gate:** `testDebugUnitTest` and `lintDebug` across all 12 modules.
 2. **Signed Release Assembly:** Signed using an air-gapped PKCS#12 release keystore.
 3. **Cryptographic `apksigner` Verification:** Scheme v2 and v3 signatures validated; certificate SHA-256 fingerprint verified.
 4. **Zero-Cloud Egress Audit:** `aapt dump badging` verifies exactly 0 network permissions.

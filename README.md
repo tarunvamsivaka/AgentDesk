@@ -36,17 +36,14 @@ graph TD
         A1[MainActivity]
         A2[AssistantOverlayActivity - android.intent.action.ASSIST]
         A3[AgentDeskTileService - Quick Settings]
-        A4[AgentDeskAppWidgetProvider - Home Widget]
-        A5[ShareReceiverActivity - System Shares]
-        A6[ShortcutHelper - Dynamic Launcher Shortcuts]
+        A4[ShareReceiverActivity - System Shares]
+        A5[ShortcutHelper - Dynamic Launcher Shortcuts]
     end
 
     subgraph Feature_Layer["Feature Layer (:feature:*)"]
         F1[:feature:chat - ChatScreen & ViewModel]
         F2[:feature:library - Document & Knowledge UI]
-        F3[:feature:health - Device Metrics & Diagnostics]
-        F4[:feature:settings - AppLock, Vault & Rules Builder]
-        F5[:feature:onboarding - First-Run Consent & Permissions]
+        F3[:feature:settings - AppLock, Vault & Rules Builder]
     end
 
     subgraph Domain_Layer["Orchestration & Intelligence"]
@@ -70,18 +67,16 @@ graph TD
 
 ---
 
-## 14-Module Architecture Breakdown
+## 12-Module Architecture Breakdown
 
 AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*` &rarr; `:agent` / `:tools` / `:knowledge` &rarr; `:core:*`.
 
 | Module | Architectural Layer | Key Responsibilities & Capabilities |
 | :--- | :--- | :--- |
-| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, `onTrimMemory` native ML eviction, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), opt-in `AgentDeskNotificationListenerService`, opt-in `AgentDeskCallScreeningService`, guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), AppWidget, and dynamic launcher shortcuts. |
+| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, `onTrimMemory` native ML eviction, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), opt-in `AgentDeskNotificationListenerService`, guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), and dynamic launcher shortcuts. |
 | **`:feature:chat`** | Feature UI | Conversational UI, active inference tier chip (`Tier 0: Rules`, `Tier 1: Gemini Nano`, `Tier 2: Local SLM`), multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
 | **`:feature:library`** | Feature UI | Document import center, index synchronization status, semantic document viewer, and local knowledge search. |
-| **`:feature:health`** | Feature UI | Real-time device health dashboard (battery thermals, memory pressure, internal storage stats, and battery optimization state). |
 | **`:feature:settings`** | Feature UI | App lock PIN (6–8 digits with monotonic lockout)/Biometric configuration, user-defined custom prompt rules builder with live regex preview, hardware audit receipt viewer, and 64 KB streaming AEAD vault export/import. |
-| **`:feature:onboarding`** | Feature UI | First-run privacy consent wizard, transparent permission onboarding, and zero-egress architecture verification display. |
 | **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary (including `TIER_3_INTENTS` HITL confirmation for `REPLY_NOTIFICATION`), Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models with cached SHA-256 & 120s idle eviction, and multi-step `TaskDao` execution DAG. |
 | **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), `NotificationReplyTool` (`RemoteInput` + `NotificationReplyRegistry` LRU/TTL), `MessageSearchTool`, offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer` with 2048px downsampling), and offline voice (`VoiceAudioTool` via offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`). |
 | **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), `NotificationMessageIngestor` (zero-ML-load Room ingestion), 384-dim dense embeddings via **Google LiteRT (`1.0.1`)** with real WordPiece `vocab.txt` tokenization (`INT32`/`INT64`, honest `HEURISTIC_FALLBACK` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
@@ -101,7 +96,7 @@ No unmeasured physical-device latency numbers are claimed in this document. JVM 
 | :--- | :--- | :--- |
 | **Zero-Cloud Egress & Privacy Permissions** | `0` `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_SMS`, `READ_CALL_LOG`, `CALL_PHONE`, `BIND_ACCESSIBILITY_SERVICE` | **Verified** (`aapt2 dump permissions` on split `arm64-v8a` release APK) |
 | **16 KB Page-Size & Lean Binary Footprint** | `6/6` `arm64-v8a` `.so` libs `PT_LOAD p_align >= 0x4000`; `55.57 MB` split release APK | **Verified** (`-PenableAbiSplits=true`, `SQLCipher 4.6.1`, `zipalign -c -P 16`) |
-| **JVM Unit & E2E Test Suite (14 Modules)** | `915` tests across `116` XML suites (`0` failures, `0` errors, `0` skipped) | **Verified** (`./gradlew testDebugUnitTest`) |
+| **JVM Unit & E2E Test Suite (12 Modules)** | Pending post-rebuild Cleanup/QA run (historical pre-rebuild `v3.0.0-rc2` baseline: `915` tests across `116` XML suites on 14 modules) | *To be updated after Cleanup/QA run* (`./gradlew testDebugUnitTest`) |
 | **Deterministic Rule Engine (P99)** | `< 5.0 ms` (`RuleEngineStressTest`) | **Verified (JVM)** |
 | **Redactor Scrub (10k / 50k chars)** | `< 200 ms` / `< 500 ms` (`RedactorStressTest`) | **Verified (JVM)** |
 | **Hybrid RRF Search (5,000 chunks)** | `< 50 ms` (`HybridRetrieverTest`) | **Verified (JVM)** |
@@ -110,7 +105,7 @@ No unmeasured physical-device latency numbers are claimed in this document. JVM 
 
 ---
 
-## Native Android OS Integration (v2.0.0)
+## Native Android OS Integration (`v3.0.0-rc2`)
 
 AgentDesk integrates directly into native Android system surfaces:
 
@@ -119,23 +114,24 @@ AgentDesk integrates directly into native Android system surfaces:
 * **Share Target Authentication Gating (`ShareReceiverActivity`):** Sanitizes and quarantines incoming shared content (25 MB cap) and defers execution to `MainActivity` when locked.
 * **Quick Settings Tile (`AgentDeskTileService`):** Provides a 1-tap quick tile in the notification shade to launch the assistant or query quick actions without opening the full launcher app.
 * **Dynamic Launcher Shortcuts (`ShortcutHelper`):** Exposes native app shortcuts on the home screen icon: *"Quick Note"*, *"Voice Command"*, and *"Search Library"*.
-* **Interactive AppWidget (`AgentDeskAppWidgetProvider`):** Home screen widget featuring a quick-prompt action bar, live pinned note counters, and pending task confirmation alerts.
 * **Hardware-Bound Biometric Security (`KeyStoreManager` & `AppLockManager`):** Hardware-isolated AES-256-GCM cipher binding with StrongBox/TEE protection and 6–8 digit PIN fallback with monotonic exponential lockout.
 * **Streaming Encrypted Vault Backup v2 (`VaultBackupManager`):** Export encrypted notes and custom rules in 64 KB AES-256-GCM AEAD blocks with 600,000 PBKDF2 iterations.
 * **Direct Calendar Fast-Path (`CalendarEventTool`):** High-speed direct calendar event creation via `ContentResolver` when `WRITE_CALENDAR` is granted, with graceful system intent fallback.
 
+> *Note:* `AgentDeskAppWidgetProvider` and `AgentDeskCallScreeningService` (along with `:feature:health` and `:feature:onboarding`) were pruned in the 12-module rebuild (`cec9535c`).
+
 ---
 
-## Security Hardening & Zero-Debt Architecture (v2.0.0)
+## Security Hardening & Zero-Debt Architecture (`v3.0.0-rc2`, supersedes `v2.0.0`)
 
-Version 2.0.0 (`versionCode = 15`, `AgentDeskDatabase` v14) hardens on-device execution and persistence:
+Current release `v3.0.0-rc2` (`versionCode = 17`, `AgentDeskDatabase` v15, 29 entities) builds on the historical `v2.0.0` (`versionCode = 15`, `AgentDeskDatabase` v14) hardening foundation:
 
-* **Fail-Closed SQLCipher & Audit Keys:** Guaranteed 256-bit AES database encryption (`PersistenceModule`) and fail-closed `AndroidKeyStore` HMAC key provisioning (`DefaultAuditKeyProvider`) on Android devices.
+* **Fail-Closed SQLCipher & Audit Keys:** Guaranteed 256-bit AES database encryption (`PersistenceModule`, SQLCipher `4.6.1`) and fail-closed `AndroidKeyStore` HMAC key provisioning (`DefaultAuditKeyProvider`) on Android devices (host JVM tests use unencrypted SQLite).
 * **Side-Channel Resistant Receipts:** Constant-time `MessageDigest.isEqual` validation across all cryptographic HMAC-SHA256 audit digests.
 * **Immutable Policy Engine Gating:** Mandatory re-evaluation of all user-confirmed intents before execution against the immutable `FORBIDDEN_INTENTS` set.
 * **Overlay Biometric Lock:** `AssistantOverlayActivity` enforces dynamic `AppLockManager` challenge before displaying queries or actions.
 * **Sideloaded On-Device AI Models:** Zero model weights are bundled in the APK/AAB. Users sideload `.tflite` (LiteRT embeddings) or `.task`/`.bin` (MediaPipe GenAI SLM) into `filesDir/models/` with SHA-256 and license verification; when absent, AgentDesk reports `HEURISTIC_FALLBACK` or Tier 0 deterministic rules honestly.
-* **Verified Test Suite:** `897` passing JVM unit tests across `109` test suites in all 14 modules.
+* **Test Suite:** Historical `v2.0.0` baseline reported `897` passing JVM unit tests across `109` test suites (14 modules). Exact current 12-module test counts will be updated after the Cleanup/QA run.
 * **Changelog:** Detailed version history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -172,7 +168,7 @@ chmod +x gradlew
 # Run Android Lint static analysis
 ./gradlew lintDebug
 
-# Run complete unit and tiered E2E test suites across all 14 modules
+# Run complete unit and tiered E2E test suites across all 12 modules
 ./gradlew testDebugUnitTest
 ```
 
