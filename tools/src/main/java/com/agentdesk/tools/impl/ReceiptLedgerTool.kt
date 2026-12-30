@@ -23,7 +23,7 @@ class ReceiptLedgerTool @Inject constructor(
         id = "parse_receipt",
         name = "Offline Receipt & Bill Parser",
         description = "Parse receipts, bills, or UPI payment texts offline into categorized expense summaries.",
-        category = ToolCategory.NOTES,
+        category = ToolCategory.SYSTEM,
         riskLevel = RiskLevel.LOW,
         requiresConfirmation = false
     )
@@ -37,7 +37,7 @@ class ReceiptLedgerTool @Inject constructor(
         if (rawText.isBlank()) {
             return ToolResult.Error(
                 toolId = definition.id,
-                message = "Please provide receipt, bill, or UPI payment text to parse."
+                reason = "Please provide receipt, bill, or UPI payment text to parse."
             )
         }
 
@@ -54,7 +54,7 @@ class ReceiptLedgerTool @Inject constructor(
         if (entries.isEmpty()) {
             return ToolResult.Error(
                 toolId = definition.id,
-                message = "No valid currency amount found in the provided receipt text."
+                reason = "No valid currency amount found in the provided receipt text."
             )
         }
 

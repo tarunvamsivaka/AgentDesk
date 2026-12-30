@@ -43,7 +43,7 @@ class SmartOrganizerTool @Inject constructor(
         if (names.isEmpty()) {
             return ToolResult.Error(
                 toolId = definition.id,
-                message = "Please provide one or more filenames to organize."
+                reason = "Please provide one or more filenames to organize."
             )
         }
 
