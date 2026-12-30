@@ -1,10 +1,14 @@
 package com.agentdesk.app.overlay
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,8 +50,13 @@ import com.agentdesk.app.ui.lock.LockScreen
 import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.app.voice.OfflineVoiceController
 import com.agentdesk.core.common.model.CommandSource
+import com.agentdesk.core.persistence.dao.CapturedMessageDao
+import com.agentdesk.core.persistence.dao.NoteDao
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.core.security.lock.VerifyPinResult
+import com.agentdesk.knowledge.recall.RecallCopyExtractor
+import com.agentdesk.knowledge.recall.RecallSnippet
+import com.agentdesk.knowledge.recall.RecallSnippetType
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -79,6 +88,15 @@ class AssistantOverlayActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
+    @Inject
+    lateinit var noteDao: NoteDao
+
+    @Inject
+    lateinit var capturedMessageDao: CapturedMessageDao
+
+    @Inject
+    lateinit var recallCopyExtractor: RecallCopyExtractor
+
     private val autoStartVoiceFlow = MutableStateFlow(false)
     private var stoppedTimestamp: Long = 0L
 
@@ -100,6 +118,9 @@ class AssistantOverlayActivity : FragmentActivity() {
                     appLockManager = appLockManager,
                     commandGateway = commandGateway,
                     voiceController = voiceController,
+                    noteDao = noteDao,
+                    capturedMessageDao = capturedMessageDao,
+                    recallCopyExtractor = recallCopyExtractor,
                     autoStartVoice = autoStartVoice,
                     activity = this,
                     onDismiss = { finish() },
@@ -148,6 +169,9 @@ private fun AssistantOverlayRoot(
     appLockManager: AppLockManager,
     commandGateway: CommandGateway,
     voiceController: OfflineVoiceController,
+    noteDao: NoteDao,
+    capturedMessageDao: CapturedMessageDao,
+    recallCopyExtractor: RecallCopyExtractor,
     autoStartVoice: Boolean,
     activity: FragmentActivity,
     onDismiss: () -> Unit,
@@ -255,6 +279,9 @@ private fun AssistantOverlayRoot(
         AssistantOverlayContent(
             commandGateway = commandGateway,
             voiceController = voiceController,
+            noteDao = noteDao,
+            capturedMessageDao = capturedMessageDao,
+            recallCopyExtractor = recallCopyExtractor,
             autoStartVoice = autoStartVoice,
             onDismiss = onDismiss,
             onOpenFullChat = onOpenFullChat
@@ -266,6 +293,9 @@ private fun AssistantOverlayRoot(
 private fun AssistantOverlayContent(
     commandGateway: CommandGateway,
     voiceController: OfflineVoiceController,
+    noteDao: NoteDao,
+    capturedMessageDao: CapturedMessageDao,
+    recallCopyExtractor: RecallCopyExtractor,
     autoStartVoice: Boolean,
     onDismiss: () -> Unit,
     onOpenFullChat: (String) -> Unit
@@ -320,6 +350,22 @@ private fun AssistantOverlayContent(
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
+    }
+
+    val recentNotes by noteDao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val recentMessages by capturedMessageDao.observeRecent(limit = 8)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val recallSnippets: List<RecallSnippet> = remember(recentNotes, recentMessages) {
+        val extracted = mutableListOf<RecallSnippet>()
+        recentNotes.take(5).forEach { note ->
+            extracted += recallCopyExtractor.extract(note.body, note.title.ifBlank { "Note" })
+                .filter { it.type != RecallSnippetType.NOTE_SNIPPET }
+        }
+        recentMessages.forEach { msg ->
+            extracted += recallCopyExtractor.extract(msg.redactedText, msg.senderName)
+                .filter { it.type != RecallSnippetType.NOTE_SNIPPET }
+        }
+        extracted.distinctBy { "${it.type.name}:${it.copyValue}" }.take(6)
     }
 
     val suggestionChips = listOf(
@@ -396,6 +442,46 @@ private fun AssistantOverlayContent(
                             contentDescription = "Close overlay",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                // Recall & Copy 1-tap chips (PNRs, Order IDs, UPI IDs, Bills, Phones)
+                if (recallSnippets.isNotEmpty()) {
+                    Text(
+                        text = "Recall & Copy",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(recallSnippets) { snippet ->
+                            SuggestionChip(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText(snippet.label, snippet.copyValue)
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "Copied ${snippet.label}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                label = {
+                                    Text(
+                                        text = "${snippet.label}: ${snippet.copyValue}",
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
 
