@@ -313,15 +313,12 @@ class ChatViewModel private constructor(
         viewModelScope.launch(ioDispatcher) {
             try {
                 val threadId = getOrCreateThreadId()
-                // Persist the user's approval (user_confirmed = true) on the existing confirmation record
-                if (pending.confirmationId > 0L) {
-                    confirmationDao.recordResponse(pending.confirmationId, confirmed = true)
-                }
                 val commandToExecute = if (wasEdited) {
                     commandGateway.updatePendingConfirmation(pending.command)
                 } else {
                     pending.command
                 }
+                // CommandGateway verifies TOCTOU hash, checks replay, and records confirmed = true atomically.
                 val outcome = commandGateway.executeConfirmed(commandToExecute, threadId = threadId)
                 val message = when (outcome) {
                     is CommandOutcome.Executed -> outcome.message

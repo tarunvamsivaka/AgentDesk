@@ -39,8 +39,8 @@ data class Command(
         fun computeCommandHash(intentName: String, entities: Map<String, String>): String {
             val serializedEntities = entities.entries
                 .sortedBy { it.key }
-                .joinToString("|") { "${it.key}=${it.value}" }
-            val payload = "$intentName|$serializedEntities"
+                .joinToString("|") { (k, v) -> "${k.length}:$k=${v.length}:$v" }
+            val payload = "${intentName.length}:$intentName|$serializedEntities"
             val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
         }

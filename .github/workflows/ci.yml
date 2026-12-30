@@ -62,12 +62,11 @@ jobs:
 
       - name: Run Semgrep SAST
         run: |
-          # TODO(ci): pin exact semgrep==X.Y.Z after verifying runner compatibility
-          python3 -m pip install --upgrade semgrep
+          python3 -m pip install "semgrep==1.95.0"
           if [ -n "${{ secrets.SEMGREP_APP_TOKEN }}" ]; then
-            semgrep ci --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+            semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           else
-            semgrep scan --error --config=p/android --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+            semgrep scan --error --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           fi
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}

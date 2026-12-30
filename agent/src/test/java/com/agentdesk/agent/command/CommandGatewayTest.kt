@@ -453,7 +453,17 @@ class CommandGatewayTest {
             normalizedInput = "draft sms to bob",
             intentName = "message.draft_sms",
             entities = mapOf("contact" to "Bob", "message" to "Hello"),
-            source = CommandSource.USER_CHAT
+            source = CommandSource.USER_CHAT,
+            taskId = 1001L
+        )
+        confirmationDao.insert(
+            ConfirmationRecordEntity(
+                taskId = 1001L,
+                promptShown = "Open SMS draft to Bob?",
+                userConfirmed = null,
+                promptedAt = System.currentTimeMillis(),
+                commandHash = smsCommand.commandHash
+            )
         )
 
         val outcome = gateway.executeConfirmed(smsCommand)
@@ -470,7 +480,17 @@ class CommandGatewayTest {
             normalizedInput = "dial 555-0199",
             intentName = Intents.DIAL_NUMBER,
             entities = mapOf("contact" to "555-0199"),
-            source = CommandSource.USER_CHAT
+            source = CommandSource.USER_CHAT,
+            taskId = 1002L
+        )
+        confirmationDao.insert(
+            ConfirmationRecordEntity(
+                taskId = 1002L,
+                promptShown = "Open dialer for 555-0199?",
+                userConfirmed = null,
+                promptedAt = System.currentTimeMillis(),
+                commandHash = dialerCommand.commandHash
+            )
         )
 
         val dialerOutcome = gateway.executeConfirmed(dialerCommand)
@@ -628,7 +648,17 @@ class CommandGatewayTest {
             rawInput = "draft sms to Alice",
             normalizedInput = "draft sms to alice",
             intentName = "message.draft_sms",
-            source = CommandSource.USER_CHAT
+            source = CommandSource.USER_CHAT,
+            taskId = 1003L
+        )
+        confirmationDao.insert(
+            ConfirmationRecordEntity(
+                taskId = 1003L,
+                promptShown = "Open SMS draft to Alice?",
+                userConfirmed = null,
+                promptedAt = System.currentTimeMillis(),
+                commandHash = command.commandHash
+            )
         )
 
         val outcome = gateway.executeConfirmed(command, threadId = null)
@@ -703,6 +733,157 @@ class CommandGatewayTest {
         val result = gateway.executeConfirmedCommand(pending.command)
         assertTrue("Expected Executed outcome when hash matches", result is CommandOutcome.Executed)
         assertEquals(TaskStatus.COMPLETED, taskDao.tasks.single().status)
+    }
+
+    @Test
+    fun `computeCommandHash prevents delimiter collision attacks`() {
+        val hash1 = Command.computeCommandHash("message.draft_sms", mapOf("a" to "1|b=2"))
+        val hash2 = Command.computeCommandHash("message.draft_sms", mapOf("a" to "1", "b" to "2"))
+        assertTrue("Length-prefixed command hashes must not collide on '|' or '='", hash1 != hash2)
+    }
+
+    @Test
+    fun `executeConfirmedCommand fails closed when taskId is null`() = runBlocking {
+        val command = Command(
+            rawInput = "draft sms to Alice",
+            normalizedInput = "draft sms to alice",
+            intentName = "message.draft_sms",
+            entities = mapOf("contact" to "Alice", "message" to "Hi"),
+            taskId = null
+        )
+
+        try {
+            gateway.executeConfirmedCommand(command)
+            fail("Expected SecurityException when taskId is null")
+        } catch (e: SecurityException) {
+            assertTrue(e.message?.contains("Missing taskId") == true)
+        }
+        assertTrue(toolRunner.invoked.isEmpty())
+        assertEquals("SECURITY_VIOLATION", auditDao.events.last().eventType)
+        assertEquals(RiskLevel.HIGH, auditDao.events.last().riskLevel)
+    }
+
+    @Test
+    fun `executeConfirmedCommand fails closed when confirmation record is missing or hash is blank`() = runBlocking {
+        val missingCmd = Command(
+            rawInput = "draft sms to Alice",
+            normalizedInput = "draft sms to alice",
+            intentName = "message.draft_sms",
+            taskId = 9999L
+        )
+        try {
+            gateway.executeConfirmedCommand(missingCmd)
+            fail("Expected SecurityException for missing confirmation record")
+        } catch (_: SecurityException) {
+            // Expected
+        }
+        assertTrue(toolRunner.invoked.isEmpty())
+
+        val blankHashCmd = missingCmd.copy(taskId = 9998L)
+        confirmationDao.insert(
+            ConfirmationRecordEntity(
+                taskId = 9998L,
+                promptShown = "Open SMS draft?",
+                userConfirmed = null,
+                promptedAt = System.currentTimeMillis(),
+                commandHash = ""
+            )
+        )
+        try {
+            gateway.executeConfirmedCommand(blankHashCmd)
+            fail("Expected SecurityException for blank commandHash")
+        } catch (_: SecurityException) {
+            // Expected
+        }
+        assertTrue(toolRunner.invoked.isEmpty())
+    }
+
+    @Test
+    fun `executeConfirmedCommand rejects confirmation replay`() = runBlocking {
+        toolRunner.nextResult = ToolRunResult("draft_sms", true, "SMS drafted.")
+        val cmd = Command(
+            rawInput = "draft sms to Alice",
+            normalizedInput = "draft sms to alice",
+            intentName = "message.draft_sms",
+            entities = mapOf("contact" to "Alice", "message" to "Hello"),
+            taskId = 2001L
+        )
+        confirmationDao.insert(
+            ConfirmationRecordEntity(
+                taskId = 2001L,
+                promptShown = "Open SMS draft to Alice?",
+                userConfirmed = null,
+                promptedAt = System.currentTimeMillis(),
+                commandHash = cmd.commandHash
+            )
+        )
+
+        val first = gateway.executeConfirmedCommand(cmd)
+        assertTrue(first is CommandOutcome.Executed)
+        assertEquals(true, confirmationDao.getForTask(2001L)?.userConfirmed)
+
+        try {
+            gateway.executeConfirmedCommand(cmd)
+            fail("Expected SecurityException on confirmation replay")
+        } catch (e: SecurityException) {
+            assertTrue(e.message?.contains("replay") == true)
+        }
+        assertEquals("Tool must execute only once", 1, toolRunner.invoked.size)
+        assertEquals("SECURITY_VIOLATION", auditDao.events.last().eventType)
+        assertEquals(RiskLevel.HIGH, auditDao.events.last().riskLevel)
+    }
+
+    @Test
+    fun `insertAuditEvent fails closed when audit signer throws`() = runBlocking {
+        val failingSigner = object : com.agentdesk.core.persistence.audit.AuditReceiptSigner {
+            override val genesisDigest: String = "genesis"
+            override fun computeActionHash(intentName: String, canonicalParams: String, timestamp: Long): String =
+                throw RuntimeException("signer boom")
+            override fun computeReceipt(
+                sequence: Long,
+                timestamp: Long,
+                actor: String,
+                intent: String,
+                verdict: String,
+                actionHash: String,
+                prevDigest: String
+            ): String = throw RuntimeException("signer boom")
+            override fun verifyChain(events: List<AuditEventEntity>): Boolean = false
+            override fun signEvent(
+                event: AuditEventEntity,
+                sequence: Long,
+                prevDigest: String,
+                canonicalParams: String
+            ): AuditEventEntity = throw RuntimeException("signer boom")
+        }
+        val failingAuditDao = FakeAuditDao()
+        val failingPolicyEngine = PolicyEngine(failingAuditDao, policyDecisionDao, Dispatchers.Unconfined, failingSigner)
+        val failingGateway = CommandGateway(
+            ruleEngine = RuleEngine(),
+            policyEngine = failingPolicyEngine,
+            toolRunner = toolRunner,
+            commandDao = commandDao,
+            auditDao = failingAuditDao,
+            redactor = Redactor(),
+            dispatcher = Dispatchers.Unconfined,
+            taskDao = taskDao,
+            confirmationDao = confirmationDao,
+            auditReceiptSigner = failingSigner
+        )
+        val cmd = Command(
+            rawInput = "draft sms",
+            normalizedInput = "draft sms",
+            intentName = "message.draft_sms",
+            taskId = null
+        )
+
+        try {
+            failingGateway.executeConfirmedCommand(cmd)
+            fail("Expected SecurityException when audit signer fails")
+        } catch (_: SecurityException) {
+            // Expected fail-closed behavior
+        }
+        assertTrue("Unsigned audit rows must never be persisted on signer failure", failingAuditDao.events.isEmpty())
     }
 
     // ─── Decompose Clauses Tests (P-02) ──────────────────────────────────────

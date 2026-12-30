@@ -43,6 +43,11 @@ object Migrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `extracted_entity` ADD COLUMN `expires_at` INTEGER")
             db.execSQL("ALTER TABLE `extracted_entity` ADD COLUMN `created_at` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `audit_event` ADD COLUMN `sequence_number` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `audit_event` ADD COLUMN `action_hash` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `audit_event` ADD COLUMN `prev_digest` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `audit_event` ADD COLUMN `receipt_digest` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_audit_event_sequence_number` ON `audit_event` (`sequence_number`)")
         }
     }
 

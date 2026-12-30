@@ -100,7 +100,26 @@ class RedactedCommandRecordTest {
             commandDao = commandDao,
             auditDao = RedactedFakeAuditDao(),
             redactor = Redactor(),
-            dispatcher = Dispatchers.Unconfined
+            dispatcher = Dispatchers.Unconfined,
+            confirmationDao = object : com.agentdesk.core.persistence.dao.ConfirmationDao {
+                private val records = mutableListOf<com.agentdesk.core.persistence.entity.ConfirmationRecordEntity>()
+                private var nextId = 1L
+                override suspend fun insert(confirmation: com.agentdesk.core.persistence.entity.ConfirmationRecordEntity): Long {
+                    val id = if (confirmation.id == 0L) nextId++ else confirmation.id
+                    records.add(confirmation.copy(id = id))
+                    return id
+                }
+                override suspend fun getForTask(taskId: Long) = records.lastOrNull { it.taskId == taskId }
+                override fun observeRecent(limit: Int) = kotlinx.coroutines.flow.emptyFlow<List<com.agentdesk.core.persistence.entity.ConfirmationRecordEntity>>()
+                override suspend fun deleteOlderThan(beforeMs: Long) {}
+                override suspend fun deleteStalePendingBefore(cutoffMs: Long): Int = 0
+                override suspend fun recordResponse(id: Long, confirmed: Boolean, respondedAt: Long) {
+                    val idx = records.indexOfFirst { it.id == id }
+                    if (idx >= 0) records[idx] = records[idx].copy(userConfirmed = confirmed, respondedAt = respondedAt)
+                }
+                override suspend fun countPending(): Int = records.count { it.userConfirmed == null }
+                override suspend fun deleteAll() = records.clear()
+            }
         )
     }
 

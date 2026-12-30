@@ -258,6 +258,7 @@ class ActionLoopOrchestratorTest {
 
     @Test
     fun `TIER_4GB_LITE blocks cross-app UI automation gracefully`() = runBlocking {
+        val auditDao = FakeAuditDao()
         val orchestrator = ActionLoopOrchestrator(
             resourceGovernor = ResourceGovernor(FakeDeviceProfiler(4096L)),
             llmManager = ScriptedLlmManager(ArrayDeque()),
@@ -265,10 +266,11 @@ class ActionLoopOrchestratorTest {
             promptBuilder = ActionPromptBuilder(),
             ruleEngine = RuleEngine(),
             uiActuator = FakeUiActuator(),
-            auditDao = FakeAuditDao(),
+            auditDao = auditDao,
             auditReceiptSigner = FakeReceiptSigner(),
             redactor = Redactor(),
-            ioDispatcher = Dispatchers.Unconfined
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = PolicyEngine(auditDao, FakePolicyDecisionDao(), Dispatchers.Unconfined)
         )
 
         val trace = orchestrator.executeGoal("Message TARUN Hello on WhatsApp")
@@ -284,6 +286,7 @@ class ActionLoopOrchestratorTest {
                 """{"action":"ui_tap","nodeId":"3","label":"Send"}"""
             )
         )
+        val auditDao = FakeAuditDao()
         val orchestrator = ActionLoopOrchestrator(
             resourceGovernor = ResourceGovernor(FakeDeviceProfiler(8192L)),
             llmManager = ScriptedLlmManager(scripted),
@@ -291,10 +294,11 @@ class ActionLoopOrchestratorTest {
             promptBuilder = ActionPromptBuilder(),
             ruleEngine = RuleEngine(),
             uiActuator = FakeUiActuator(),
-            auditDao = FakeAuditDao(),
+            auditDao = auditDao,
             auditReceiptSigner = FakeReceiptSigner(),
             redactor = Redactor(),
-            ioDispatcher = Dispatchers.Unconfined
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = PolicyEngine(auditDao, FakePolicyDecisionDao(), Dispatchers.Unconfined)
         )
 
         val deferredTrace = async(Dispatchers.Default) {
@@ -355,7 +359,8 @@ class ActionLoopOrchestratorTest {
             auditDao = auditDao,
             auditReceiptSigner = FakeReceiptSigner(),
             redactor = Redactor(),
-            ioDispatcher = Dispatchers.Unconfined
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = PolicyEngine(auditDao, FakePolicyDecisionDao(), Dispatchers.Unconfined)
         )
 
         val trace1 = orchestrator.executeGoal("Open app")
@@ -376,7 +381,8 @@ class ActionLoopOrchestratorTest {
             auditDao = auditDao,
             auditReceiptSigner = FakeReceiptSigner(),
             redactor = Redactor(),
-            ioDispatcher = Dispatchers.Unconfined
+            ioDispatcher = Dispatchers.Unconfined,
+            policyEngine = PolicyEngine(auditDao, FakePolicyDecisionDao(), Dispatchers.Unconfined)
         )
 
         val trace2 = orchestrator2.executeGoal("Open vault")

@@ -139,7 +139,7 @@ class Tier3CrossFeatureCombinationTest {
             )
         )
 
-        val record = harness.confirmationDao.records.first()
+        val record = harness.confirmationDao.records.first { it.id == confirmationId }
         assertEquals(false, record.userConfirmed)
         assertNotNull(record.respondedAt)
 

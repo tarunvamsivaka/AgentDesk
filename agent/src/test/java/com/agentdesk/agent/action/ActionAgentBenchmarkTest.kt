@@ -2,6 +2,7 @@ package com.agentdesk.agent.action
 
 import com.agentdesk.agent.intent.ClassifiedIntent
 import com.agentdesk.agent.intent.OnDeviceLlmManager
+import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.RuleEngine
 import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.ScreenObservation
@@ -13,7 +14,9 @@ import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
+import com.agentdesk.core.persistence.dao.PolicyDecisionDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
+import com.agentdesk.core.persistence.entity.PolicyDecisionEntity
 import com.agentdesk.core.security.Redactor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -147,8 +150,19 @@ class ActionAgentBenchmarkTest {
         auditDao = auditDao,
         auditReceiptSigner = TestReceiptSigner(),
         redactor = Redactor(),
-        ioDispatcher = Dispatchers.Unconfined
+        ioDispatcher = Dispatchers.Unconfined,
+        policyEngine = PolicyEngine(auditDao, NoOpPolicyDecisionDao(), Dispatchers.Unconfined)
     )
+
+    private class NoOpPolicyDecisionDao : PolicyDecisionDao {
+        override suspend fun insert(decision: PolicyDecisionEntity): Long = 1L
+        override fun observeRecent(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override fun observeByIntent(intent: String, limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
+        override suspend fun deleteOlderThan(beforeMs: Long) {}
+        override suspend fun count(): Int = 0
+        override suspend fun deleteAll() {}
+    }
 
     @Test
     fun `1 - 4GB fast-path notification reply completes without AccessibilityService`() = runBlocking {

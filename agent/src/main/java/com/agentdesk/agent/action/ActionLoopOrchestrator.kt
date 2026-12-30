@@ -22,15 +22,18 @@ import com.agentdesk.core.common.model.RamCapabilityTier
 import com.agentdesk.core.common.model.RiskLevel
 import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.ResourceGovernor
+import com.agentdesk.core.persistence.audit.AuditChainLock
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
 import com.agentdesk.core.security.Redactor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
@@ -53,7 +56,7 @@ class ActionLoopOrchestrator @Inject constructor(
     private val auditReceiptSigner: AuditReceiptSigner,
     private val redactor: Redactor,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val policyEngine: PolicyEngine? = null,
+    private val policyEngine: PolicyEngine,
     private val toolRunner: ToolRunner? = null
 ) : ActionTraceBus {
 
@@ -356,7 +359,7 @@ class ActionLoopOrchestrator @Inject constructor(
 
             // POLICY ENGINE GATE: Every action must pass through PolicyEngine.evaluate()
             val policyCommand = toPolicyCommand(action, observation)
-            val evaluatedPolicy = policyEngine?.evaluate(policyCommand)
+            val evaluatedPolicy = policyEngine.evaluate(policyCommand)
             if (evaluatedPolicy is CommandResult.Rejected) {
                 trace = appendAndEmit(
                     trace,
@@ -374,7 +377,22 @@ class ActionLoopOrchestrator @Inject constructor(
             val effectivePolicyDecision = when (evaluatedPolicy) {
                 is CommandResult.NeedsConfirmation -> PolicyDecision.CONFIRM
                 is CommandResult.Accepted -> PolicyDecision.ALLOW
-                else -> successParse.policyDecision
+                is CommandResult.Rejected -> return trace
+                is CommandResult.Unknown -> {
+                    val reason = "PolicyEngine returned Unknown for action: ${action.javaClass.simpleName}"
+                    trace = appendAndEmit(
+                        trace,
+                        AgentTaskStep(
+                            stepIndex = stepIdx,
+                            state = AgentStepState.FAILED,
+                            action = action,
+                            latencyMs = System.currentTimeMillis() - stepStart,
+                            outcome = reason
+                        )
+                    )
+                    writeAuditReceipt(taskId, "ACTION_POLICY_REJECTED", reason, RiskLevel.HIGH)
+                    return trace
+                }
             }
 
             // SAFETY GATE: Pause before any policy-confirmed or irreversible action (no bypasses)
@@ -587,25 +605,35 @@ class ActionLoopOrchestrator @Inject constructor(
         risk: RiskLevel
     ) {
         withContext(ioDispatcher) {
-            val event = AuditEventEntity(
-                eventType = eventType,
-                actor = "ACTION_AGENT",
-                targetType = "TASK",
-                targetId = taskId,
-                summary = redactor.redact(summary),
-                redactedDetails = "",
-                riskLevel = risk
-            )
-            val count = auditDao.getEventCount()
-            val latest = auditDao.getLatestEvent()
-            val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-                ?: auditReceiptSigner.genesisDigest
-            val signed = auditReceiptSigner.signEvent(
-                event = event,
-                sequence = count + 1,
-                prevDigest = prevDigest
-            )
-            auditDao.insert(signed)
+            AuditChainLock.mutex.withLock {
+                try {
+                    val event = AuditEventEntity(
+                        eventType = eventType,
+                        actor = "ACTION_AGENT",
+                        targetType = "TASK",
+                        targetId = taskId,
+                        summary = redactor.redact(summary),
+                        redactedDetails = "",
+                        riskLevel = risk
+                    )
+                    val count = auditDao.getEventCount()
+                    val latest = auditDao.getLatestEvent()
+                    val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                        ?: auditReceiptSigner.genesisDigest
+                    val signed = auditReceiptSigner.signEvent(
+                        event = event,
+                        sequence = count + 1,
+                        prevDigest = prevDigest
+                    )
+                    auditDao.insert(signed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    throw e
+                } catch (e: Throwable) {
+                    throw SecurityException("Audit receipt signing failed", e)
+                }
+            }
         }
     }
 

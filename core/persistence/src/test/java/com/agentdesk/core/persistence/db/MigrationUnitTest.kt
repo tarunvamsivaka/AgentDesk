@@ -101,6 +101,7 @@ class MigrationUnitTest {
         assertNotNull(Migrations.MIGRATION_8_9)
         assertNotNull(Migrations.MIGRATION_9_10)
         assertNotNull(Migrations.MIGRATION_7_10)
+        assertNotNull(Migrations.MIGRATION_14_15)
     }
 
     @Test
@@ -135,6 +136,42 @@ class MigrationUnitTest {
     }
 
     @Test
+    fun testJumpMigrationsTo14EnsureCustomRulesAndCommandHashIdempotently() {
+        val jumpMigrations = listOf(
+            Migrations.MIGRATION_7_14,
+            Migrations.MIGRATION_8_14,
+            Migrations.MIGRATION_11_14,
+            Migrations.MIGRATION_12_14
+        )
+        for (migration in jumpMigrations) {
+            val db = FakeSqliteDatabase().apply {
+                createTable(
+                    "confirmation_record",
+                    listOf("id", "task_id", "prompt_shown", "user_confirmed")
+                )
+            }
+
+            migration.migrate(db)
+            assertTrue(
+                "${migration.startVersion}->${migration.endVersion} must create custom_rules table",
+                db.hasTable("custom_rules")
+            )
+            assertTrue(
+                "${migration.startVersion}->${migration.endVersion} must add commandHash column",
+                db.hasColumn("confirmation_record", "commandHash")
+            )
+
+            // Re-running must be idempotent and not duplicate commandHash
+            migration.migrate(db)
+            assertEquals(
+                "${migration.startVersion}->${migration.endVersion} must keep exactly one commandHash column",
+                1,
+                db.columns("confirmation_record").count { it == "commandHash" }
+            )
+        }
+    }
+
+    @Test
     fun testEnsureCustomRulesAndCommandHashSkipsDuplicateColumnWhenAlreadyPresent() {
         val db = FakeSqliteDatabase().apply {
             createTable(
@@ -161,6 +198,7 @@ class MigrationUnitTest {
             createTable("extracted_entity", listOf("id", "entity_type", "value"))
             createTable("text_chunk", listOf("id", "content"))
             createTable("confirmation_record", listOf("id", "task_id"))
+            createTable("audit_event", listOf("id", "event_type"))
         }
 
         Migrations.MIGRATION_1_2.migrate(db)
@@ -178,6 +216,16 @@ class MigrationUnitTest {
         Migrations.MIGRATION_4_5.migrate(db)
         assertTrue(db.hasColumn("extracted_entity", "expires_at"))
         assertTrue(db.hasColumn("extracted_entity", "created_at"))
+        assertTrue(db.hasColumn("audit_event", "sequence_number"))
+        assertTrue(db.hasColumn("audit_event", "action_hash"))
+        assertTrue(db.hasColumn("audit_event", "prev_digest"))
+        assertTrue(db.hasColumn("audit_event", "receipt_digest"))
+        assertTrue(
+            "MIGRATION_4_5 must create index_audit_event_sequence_number",
+            db.executedSql.any {
+                it.contains("CREATE INDEX IF NOT EXISTS `index_audit_event_sequence_number` ON `audit_event` (`sequence_number`)")
+            }
+        )
 
         Migrations.MIGRATION_5_6.migrate(db)
         assertTrue(db.hasTable("user_habit_stats"))

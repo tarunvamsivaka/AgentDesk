@@ -14,6 +14,7 @@ import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.device.DeviceProfiler
 import com.agentdesk.core.device.ResourceGovernor
 import com.agentdesk.core.persistence.audit.AndroidKeyStoreAuditReceiptSigner
+import com.agentdesk.core.persistence.audit.AuditChainLock
 import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.CommandDao
@@ -25,11 +26,15 @@ import com.agentdesk.core.persistence.entity.ConfirmationRecordEntity
 import com.agentdesk.core.persistence.entity.TaskExecutionEntity
 import com.agentdesk.core.persistence.entity.TaskStepEntity
 import com.agentdesk.core.security.Redactor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -333,44 +338,93 @@ open class CommandGateway @Inject constructor(
             throw SecurityException(reason)
         }
 
-        // 1. TOCTOU Guard: Cryptographic integrity verification against confirmation record
+        // 1. TOCTOU & Replay Guard: Fail-closed cryptographic integrity verification
         val taskId = command.taskId
-        if (taskId != null) {
-            val confirmationRecord = confirmationDao.getForTask(taskId)
-            if (confirmationRecord != null && confirmationRecord.commandHash != null) {
-                val computedHash = Command.computeCommandHash(command.intentName, command.entities)
-                if (computedHash != confirmationRecord.commandHash) {
-                    val reason = "TOCTOU security violation: Command hash mismatch. Expected ${confirmationRecord.commandHash}, got $computedHash"
-
-                    val allSteps = taskDao.stepsForTask(taskId)
-                    val currentStep = allSteps.getOrNull(command.stepIndex)
-                    currentStep?.let {
-                        taskDao.updateStep(
-                            it.copy(
-                                status = StepStatus.FAILED,
-                                outputSummary = reason,
-                                completedAt = System.currentTimeMillis()
-                            )
-                        )
-                    }
-                    markRemainingStepsSkipped(taskId, command.stepIndex + 1)
-                    updateTaskStatus(taskId, TaskStatus.FAILED, reason)
-
-                    insertAuditEvent(
-                        AuditEventEntity(
-                            eventType = "SECURITY_VIOLATION",
-                            actor = command.source.name,
-                            targetType = "COMMAND",
-                            targetId = command.intentName,
-                            summary = reason,
-                            riskLevel = RiskLevel.CRITICAL
-                        )
-                    )
-
-                    return@withContext CommandOutcome.SecurityViolation(reason)
-                }
-            }
+        if (taskId == null) {
+            val reason = "TOCTOU security violation: Missing taskId for confirmed command execution."
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "SECURITY_VIOLATION",
+                    actor = command.source.name,
+                    targetType = "COMMAND",
+                    targetId = command.intentName.ifBlank { "unknown" },
+                    summary = reason,
+                    riskLevel = RiskLevel.HIGH
+                )
+            )
+            throw SecurityException(reason)
         }
+
+        val confirmationRecord = confirmationDao.getForTask(taskId)
+        val expectedHash = confirmationRecord?.commandHash
+        if (confirmationRecord == null || expectedHash.isNullOrBlank()) {
+            val reason = "TOCTOU security violation: Missing confirmation record or command hash for task $taskId."
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "SECURITY_VIOLATION",
+                    actor = command.source.name,
+                    targetType = "COMMAND",
+                    targetId = command.intentName.ifBlank { "unknown" },
+                    summary = reason,
+                    riskLevel = RiskLevel.HIGH
+                )
+            )
+            throw SecurityException(reason)
+        }
+
+        if (confirmationRecord.userConfirmed != null) {
+            val reason = "TOCTOU replay violation: Confirmation record ${confirmationRecord.id} for task $taskId was already consumed or rejected."
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "SECURITY_VIOLATION",
+                    actor = command.source.name,
+                    targetType = "COMMAND",
+                    targetId = command.intentName.ifBlank { "unknown" },
+                    summary = reason,
+                    riskLevel = RiskLevel.HIGH
+                )
+            )
+            throw SecurityException(reason)
+        }
+
+        val computedHash = Command.computeCommandHash(command.intentName, command.entities)
+        val hashesMatch = MessageDigest.isEqual(
+            computedHash.toByteArray(StandardCharsets.UTF_8),
+            expectedHash.toByteArray(StandardCharsets.UTF_8)
+        )
+        if (!hashesMatch) {
+            val reason = "TOCTOU security violation: Command hash mismatch. Expected $expectedHash, got $computedHash"
+
+            val allSteps = taskDao.stepsForTask(taskId)
+            val currentStep = allSteps.getOrNull(command.stepIndex)
+            currentStep?.let {
+                taskDao.updateStep(
+                    it.copy(
+                        status = StepStatus.FAILED,
+                        outputSummary = reason,
+                        completedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            markRemainingStepsSkipped(taskId, command.stepIndex + 1)
+            updateTaskStatus(taskId, TaskStatus.FAILED, reason)
+
+            insertAuditEvent(
+                AuditEventEntity(
+                    eventType = "SECURITY_VIOLATION",
+                    actor = command.source.name,
+                    targetType = "COMMAND",
+                    targetId = command.intentName,
+                    summary = reason,
+                    riskLevel = RiskLevel.CRITICAL
+                )
+            )
+
+            return@withContext CommandOutcome.SecurityViolation(reason)
+        }
+
+        // Consume confirmation record before executing side effects to prevent replay
+        confirmationDao.recordResponse(confirmationRecord.id, confirmed = true)
 
         // Case 1: Multi-step task continuation
         val isMultiStep = command.taskId != null && taskDao.stepsForTask(command.taskId).isNotEmpty()
@@ -1015,19 +1069,25 @@ open class CommandGateway @Inject constructor(
     }
 
     private suspend fun insertAuditEvent(event: AuditEventEntity) {
-        try {
-            val count = auditDao.getEventCount()
-            val latest = auditDao.getLatestEvent()
-            val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-                ?: auditReceiptSigner.genesisDigest
-            val signedEvent = auditReceiptSigner.signEvent(
-                event = event,
-                sequence = count + 1,
-                prevDigest = prevDigest
-            )
-            auditDao.insert(signedEvent)
-        } catch (_: Throwable) {
-            auditDao.insert(event)
+        AuditChainLock.mutex.withLock {
+            try {
+                val count = auditDao.getEventCount()
+                val latest = auditDao.getLatestEvent()
+                val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
+                    ?: auditReceiptSigner.genesisDigest
+                val signedEvent = auditReceiptSigner.signEvent(
+                    event = event,
+                    sequence = count + 1,
+                    prevDigest = prevDigest
+                )
+                auditDao.insert(signedEvent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Throwable) {
+                throw SecurityException("Audit receipt signing failed", e)
+            }
         }
     }
 

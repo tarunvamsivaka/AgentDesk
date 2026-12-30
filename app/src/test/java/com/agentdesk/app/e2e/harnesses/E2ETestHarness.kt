@@ -1001,7 +1001,9 @@ class E2ETestHarness {
 
         redactor = redactor,
 
-        dispatcher = Dispatchers.Unconfined
+        dispatcher = Dispatchers.Unconfined,
+
+        confirmationDao = confirmationDao
 
     )
 

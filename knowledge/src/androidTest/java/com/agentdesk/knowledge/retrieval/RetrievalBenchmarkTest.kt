@@ -216,6 +216,8 @@ class RetrievalBenchmarkTest {
         override suspend fun deleteAllChunks() {}
         override suspend fun deleteAllDocuments() {}
         override suspend fun deleteAllSources() {}
+        override suspend fun deleteAllIndexJobs() {}
+        override suspend fun deleteAllIndexBudgets() {}
         override suspend fun deleteAllSharedItems() {}
         override suspend fun deleteSharedItemsOlderThan(beforeMs: Long) {}
         override suspend fun deleteExpiredEntities(nowMs: Long, cutoffMs: Long) {}
