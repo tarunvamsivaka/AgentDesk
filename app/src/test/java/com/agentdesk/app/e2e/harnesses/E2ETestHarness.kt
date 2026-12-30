@@ -175,90 +175,53 @@ class FakeAuditDao(private val signer: AndroidKeyStoreAuditReceiptSigner = Andro
 
 
 
-    override suspend fun insert(event: AuditEventEntity): Long {
-
+    override suspend fun insert(event: AuditEventEntity): Long = synchronized(this) {
         sequenceCounter++
-
         val prevDigest = events.lastOrNull()?.receiptDigest ?: signer.genesisDigest
-
         val actionHash = signer.computeActionHash(event.eventType, event.summary, event.occurredAt)
-
         val receiptDigest = signer.computeReceipt(
-
             sequence = sequenceCounter,
-
             timestamp = event.occurredAt,
-
             actor = event.actor,
-
             intent = event.eventType,
-
             verdict = event.summary,
-
             actionHash = actionHash,
-
             prevDigest = prevDigest
-
         )
-
-
 
         val signedEvent = event.copy(
-
             id = sequenceCounter,
-
             sequenceNumber = sequenceCounter,
-
             prevDigest = prevDigest,
-
             actionHash = actionHash,
-
             receiptDigest = receiptDigest
-
         )
-
         events.add(signedEvent)
-
         eventsFlow.value = events.toList()
-
-        return sequenceCounter
-
+        sequenceCounter
     }
 
-
-
-    override suspend fun deleteOlderThan(beforeEpoch: Long) {
-
+    override suspend fun deleteOlderThan(beforeEpoch: Long) = synchronized(this) {
         events.removeAll { it.occurredAt < beforeEpoch }
-
         eventsFlow.value = events.toList()
-
     }
 
+    override suspend fun getLatestEvent(): AuditEventEntity? = synchronized(this) {
+        events.lastOrNull()
+    }
 
-
-    override suspend fun getLatestEvent(): AuditEventEntity? = events.lastOrNull()
-
-
-
-    override suspend fun getEventsBySequenceRange(startSeq: Long, endSeq: Long): List<AuditEventEntity> =
-
+    override suspend fun getEventsBySequenceRange(startSeq: Long, endSeq: Long): List<AuditEventEntity> = synchronized(this) {
         events.filter { it.sequenceNumber in startSeq..endSeq }
+    }
 
+    override suspend fun getEventCount(): Long = synchronized(this) {
+        events.size.toLong()
+    }
 
-
-    override suspend fun getEventCount(): Long = events.size.toLong()
-
-
-
-    override suspend fun deleteAll() {
-
+    override suspend fun deleteAll() = synchronized(this) {
         events.clear()
-
         eventsFlow.value = emptyList()
-
         sequenceCounter = 0L
-
     }
 
 }
@@ -271,28 +234,18 @@ class FakePolicyDecisionDao : PolicyDecisionDao {
 
 
 
-    override suspend fun insert(decision: PolicyDecisionEntity): Long {
-
+    override suspend fun insert(decision: PolicyDecisionEntity): Long = synchronized(this) {
         val id = (decisions.size + 1).toLong()
-
         decisions.add(decision.copy(id = id))
-
-        return id
-
+        id
     }
 
-
-
     override fun observeRecent(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
-
     override fun observeByIntent(intent: String, limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
-
     override fun observeRejected(limit: Int): Flow<List<PolicyDecisionEntity>> = emptyFlow()
-
     override suspend fun deleteOlderThan(beforeMs: Long) {}
-
-    override suspend fun count(): Int = decisions.size
-    override suspend fun deleteAll() { decisions.clear() }
+    override suspend fun count(): Int = synchronized(this) { decisions.size }
+    override suspend fun deleteAll() = synchronized(this) { decisions.clear() }
 
 }
 
