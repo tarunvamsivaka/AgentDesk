@@ -96,7 +96,8 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.AgentDesk">
 
-        <!-- Main activity -->
+        <!-- Main activity (intentional launcher entry point) -->
+        <!-- nosemgrep -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -108,7 +109,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Assistant Overlay: Translucent bottom sheet handling ASSIST -->
+        <!-- Assistant Overlay: Translucent bottom sheet handling ASSIST (intentional system ASSIST entry point) -->
+        <!-- nosemgrep -->
         <activity
             android:name=".overlay.AssistantOverlayActivity"
             android:exported="true"
@@ -144,7 +146,8 @@
             </intent-filter>
         </service>
 
-        <!-- Share Bridge: receives shared content from other apps -->
+        <!-- Share Bridge: receives shared content from other apps (intentional ACTION_SEND target) -->
+        <!-- nosemgrep -->
         <activity
             android:name=".share.ShareReceiverActivity"
             android:exported="true"
@@ -182,7 +185,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Highlight-Text Action: offline Scam & Phishing check from any app -->
+        <!-- Highlight-Text Action: offline Scam & Phishing check from any app (intentional PROCESS_TEXT target) -->
+        <!-- nosemgrep -->
         <activity
             android:name=".share.ProcessTextActionActivity"
             android:label="Check with AgentDesk"

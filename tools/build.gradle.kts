@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":core:persistence"))
     implementation(project(":core:security"))
     implementation(project(":core:settings"))
+    implementation(project(":knowledge"))
     implementation(libs.android.core.ktx)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

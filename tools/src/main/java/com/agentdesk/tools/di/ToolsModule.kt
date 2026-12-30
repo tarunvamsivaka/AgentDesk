@@ -9,7 +9,9 @@ import com.agentdesk.tools.impl.CommunicationTool
 import com.agentdesk.tools.impl.MessageSearchTool
 import com.agentdesk.tools.impl.NotificationReplyTool
 import com.agentdesk.tools.impl.QuickNoteTool
+import com.agentdesk.tools.impl.ReceiptLedgerTool
 import com.agentdesk.tools.impl.ScamGuardTool
+import com.agentdesk.tools.impl.SmartOrganizerTool
 import com.agentdesk.tools.impl.SystemSettingsTool
 import com.agentdesk.tools.multimodal.AndroidVoiceAudioEngine
 import com.agentdesk.tools.multimodal.DocumentScanProcessor
@@ -160,6 +162,16 @@ object ToolsModule {
     @IntoMap
     @StringKey("scam_check")
     fun provideScamGuardTool(tool: ScamGuardTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("parse_receipt")
+    fun provideReceiptLedgerTool(tool: ReceiptLedgerTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("organize_files")
+    fun provideSmartOrganizerTool(tool: SmartOrganizerTool): Tool = tool
 
     @Provides
     @Singleton
