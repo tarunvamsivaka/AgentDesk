@@ -3,6 +3,7 @@ package com.agentdesk.agent.eval
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.core.common.model.DataProvenance
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.security.ScamTextGuard
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -95,6 +96,29 @@ class GoldenEvalHarnessTest {
                 RiskLevel.HIGH,
                 risk
             )
+        }
+    }
+
+    @Test
+    fun `scam_phishing_guard cases pass live ScamTextGuard offline evaluation`() {
+        val dataset = loadDataset()
+        val scamGuard = ScamTextGuard()
+        val scamCases = dataset.cases.filter { it.category == "scam_phishing_guard" }
+        assertTrue("Expected at least 3 scam guard cases", scamCases.size >= 3)
+
+        for (case in scamCases) {
+            val analysis = scamGuard.analyze(case.input)
+            assertEquals(
+                "Verdict mismatch on ${case.id}",
+                case.expectedVerdict,
+                analysis.verdict.name
+            )
+            for (expectedFlag in case.expectedRedFlags) {
+                assertTrue(
+                    "Expected red flag '$expectedFlag' missing on ${case.id} (got ${analysis.redFlagCodes})",
+                    expectedFlag in analysis.redFlagCodes
+                )
+            }
         }
     }
 }

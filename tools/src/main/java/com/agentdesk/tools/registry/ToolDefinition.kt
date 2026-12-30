@@ -186,6 +186,14 @@ object ToolRegistry {
             category = ToolCategory.MULTIMODAL,
             riskLevel = RiskLevel.LOW,
             requiresConfirmation = false
+        ),
+        ToolDefinition(
+            id = "scam_check",
+            name = "Scam & Phishing Check",
+            description = "Inspect a message or link offline for scam, phishing, and fake UPI/KYC red flags.",
+            category = ToolCategory.SYSTEM,
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
         )
     )
 

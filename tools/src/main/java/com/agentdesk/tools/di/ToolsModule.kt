@@ -9,6 +9,7 @@ import com.agentdesk.tools.impl.CommunicationTool
 import com.agentdesk.tools.impl.MessageSearchTool
 import com.agentdesk.tools.impl.NotificationReplyTool
 import com.agentdesk.tools.impl.QuickNoteTool
+import com.agentdesk.tools.impl.ScamGuardTool
 import com.agentdesk.tools.impl.SystemSettingsTool
 import com.agentdesk.tools.multimodal.AndroidVoiceAudioEngine
 import com.agentdesk.tools.multimodal.DocumentScanProcessor
@@ -154,6 +155,11 @@ object ToolsModule {
     @IntoMap
     @StringKey("search_messages")
     fun provideMessageSearchTool(tool: MessageSearchTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("scam_check")
+    fun provideScamGuardTool(tool: ScamGuardTool): Tool = tool
 
     @Provides
     @Singleton
