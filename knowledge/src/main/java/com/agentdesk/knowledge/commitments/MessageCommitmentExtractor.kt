@@ -78,6 +78,6 @@ class MessageCommitmentExtractor @Inject constructor() {
         private val DEADLINE_KEYWORDS = listOf("deadline", "due by", "due on", "last date", "submit before", "eod")
         private val MEETING_KEYWORDS = listOf("let's meet", "meeting at", "call at", "sync at", "join the call", "schedule a call")
         private val PROMISE_KEYWORDS = listOf("i will send", "i'll send", "i'll share", "will get back", "i promised")
-        private val REQUEST_KEYWORDS = listOf("can you send", "please share", "could you check", "please review", "let me know")
+        private val REQUEST_KEYWORDS = listOf("can you send", "please send", "please share", "could you check", "please review", "let me know")
     }
 }

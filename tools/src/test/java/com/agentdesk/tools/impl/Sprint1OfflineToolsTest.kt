@@ -58,13 +58,14 @@ class Sprint1OfflineToolsTest {
                 toolId = "extract_commitments",
                 parameters = mapOf(
                     "sender" to "Ravi",
-                    "message" to "Please send the slides by 5 pm tomorrow."
+                    "message" to "The slides are due by 5 pm tomorrow, please send them."
                 )
             )
         )
         assertTrue(result is ToolResult.Success)
         val msg = (result as ToolResult.Success).message
         assertTrue(msg.contains("Ravi"))
+        assertTrue(msg.contains("Deadline"))
         assertTrue(msg.contains("Draft reply"))
     }
 
