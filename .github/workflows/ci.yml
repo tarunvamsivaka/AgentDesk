@@ -62,11 +62,12 @@ jobs:
 
       - name: Run Semgrep SAST
         run: |
-          python3 -m pip install "semgrep==1.95.0"
-          if [ -n "${{ secrets.SEMGREP_APP_TOKEN }}" ]; then
-            semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+          python3 -m venv /tmp/semgrep-venv
+          /tmp/semgrep-venv/bin/pip install --quiet "semgrep==1.95.0"
+          if [ -n "${SEMGREP_APP_TOKEN}" ]; then
+            /tmp/semgrep-venv/bin/semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           else
-            semgrep scan --error --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+            /tmp/semgrep-venv/bin/semgrep scan --error --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           fi
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
@@ -122,23 +123,40 @@ jobs:
       - name: Assemble Debug & Release APK
         run: ./gradlew assembleDebug assembleRelease
 
-      - name: Verify Merged APK Permissions (Zero Cloud Egress)
+      - name: Verify Merged APK Permissions (Zero Cloud Egress & 8 Forbidden Permissions)
         run: |
           AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -1)
           if [ -z "$AAPT2" ]; then
             echo "ERROR: aapt2 binary not found in ANDROID_HOME"
             exit 1
           fi
+          FORBIDDEN="android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|READ_SMS|READ_CALL_LOG|CALL_PHONE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE)"
           for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
             [ -f "$apk" ] || continue
             PERMS=$("$AAPT2" dump permissions "$apk")
-            if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
-              echo "[!] VIOLATION: Network permission found in merged APK $apk"
+            if echo "$PERMS" | grep -qE "$FORBIDDEN"; then
+              echo "[!] VIOLATION: Forbidden permission found in merged APK $apk"
               echo "$PERMS"
               exit 1
             fi
           done
-          echo "[✓] Zero INTERNET / ACCESS_NETWORK_STATE in merged APKs."
+          echo "[✓] Zero forbidden permissions confirmed across all merged APKs."
+
+      - name: Verify 16 KB ELF Page-Size & zipalign Gate (Feb 1, 2027)
+        run: |
+          ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -1)
+          if [ -z "$ZIPALIGN" ]; then
+            echo "ERROR: zipalign binary not found in ANDROID_HOME"
+            exit 1
+          fi
+          python3 scripts/verify_16kb_elf.py --self-test
+          for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            [ -f "$apk" ] || continue
+            echo "[*] Auditing 16 KB alignment on $apk..."
+            python3 scripts/verify_16kb_elf.py "$apk"
+            "$ZIPALIGN" -c -P 16 -v 4 "$apk" > /dev/null
+          done
+          echo "[✓] All built APKs passed 16 KB ELF PT_LOAD and zipalign checks."
 
       - name: Verify Release APK Signature
         env:
@@ -189,7 +207,7 @@ jobs:
         include:
           - api-level: 29
             target: default
-            arch: x86
+            arch: x86_64
           - api-level: 35
             target: google_apis
             arch: x86_64
