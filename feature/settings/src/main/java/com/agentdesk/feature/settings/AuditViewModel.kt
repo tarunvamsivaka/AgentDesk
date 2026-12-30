@@ -2,6 +2,7 @@ package com.agentdesk.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.PolicyDecisionDao
 import com.agentdesk.core.persistence.entity.AuditEventEntity
@@ -54,8 +55,9 @@ class AuditViewModel(
     @Inject
     constructor(
         auditDao: AuditDao,
-        policyDecisionDao: PolicyDecisionDao
-    ) : this(auditDao, policyDecisionDao, Dispatchers.IO, null)
+        policyDecisionDao: PolicyDecisionDao,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher
+    ) : this(auditDao, policyDecisionDao, ioDispatcher, null)
 
     private val scope = coroutineScope ?: viewModelScope
 

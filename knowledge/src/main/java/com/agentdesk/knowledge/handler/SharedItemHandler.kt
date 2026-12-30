@@ -6,10 +6,12 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.persistence.dao.KnowledgeDao
 import com.agentdesk.core.persistence.entity.ExtractedEntityEntity
 import com.agentdesk.core.persistence.entity.SharedItemEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -25,9 +27,10 @@ import javax.inject.Singleton
 class SharedItemHandler @Inject constructor(
     private val knowledgeDao: KnowledgeDao,
     private val entityExtractor: EntityExtractor,
-    @ApplicationContext private val context: Context? = null
+    @ApplicationContext private val context: Context? = null,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    suspend fun handle(intent: Intent) = withContext(Dispatchers.IO) {
+    suspend fun handle(intent: Intent) = withContext(ioDispatcher) {
         val mimeType = intent.type ?: "text/plain"
         val rawText: String? = intent.getStringExtra(Intent.EXTRA_TEXT)
         val rawUriString: String? = intent.getStringExtra("EXTRA_URI_STRING") ?: intent.dataString

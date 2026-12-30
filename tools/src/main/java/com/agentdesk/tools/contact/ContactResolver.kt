@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
+import com.agentdesk.core.common.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -42,14 +44,15 @@ sealed class Resolution {
  */
 @Singleton
 open class ContactResolver @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     fun hasContactsPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
                 PackageManager.PERMISSION_GRANTED
 
-    open suspend fun resolve(input: String): Resolution = withContext(Dispatchers.IO) {
+    open suspend fun resolve(input: String): Resolution = withContext(ioDispatcher) {
         val trimmed = input.trim()
         if (looksLikePhoneNumber(trimmed)) {
             return@withContext Resolution.IsNumber(trimmed)
@@ -62,7 +65,7 @@ open class ContactResolver @Inject constructor(
      * Reverse-looks up a contact's display name from an incoming phone number
      * strictly via local `ContactsContract.PhoneLookup` (zero network).
      */
-    open suspend fun resolveDisplayNameForNumber(phoneNumber: String): String? = withContext(Dispatchers.IO) {
+    open suspend fun resolveDisplayNameForNumber(phoneNumber: String): String? = withContext(ioDispatcher) {
         val trimmed = phoneNumber.trim()
         if (trimmed.isEmpty() || !hasContactsPermission()) return@withContext null
         try {

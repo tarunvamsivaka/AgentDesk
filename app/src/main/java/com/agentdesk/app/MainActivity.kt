@@ -170,7 +170,8 @@ private fun AgentDeskRoot(
         }
     }
 
-    if (!isLockChecked || startDestination == null) {
+    val resolvedStart = startDestination
+    if (!isLockChecked || resolvedStart == null) {
         // Safe empty container while initial security status and start destination are resolved
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -219,6 +220,6 @@ private fun AgentDeskRoot(
             remainingLockoutSeconds = lockoutSeconds
         )
     } else {
-        AppNavHost(startDestination = startDestination!!)
+        AppNavHost(startDestination = resolvedStart)
     }
 }

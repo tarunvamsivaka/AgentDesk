@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.common.tools.ToolRunResult
 import com.agentdesk.core.persistence.dao.DeviceDao
@@ -18,6 +19,7 @@ import com.agentdesk.tools.contact.ContactResolver
 import com.agentdesk.tools.contact.Resolution
 import com.agentdesk.tools.registry.Tool
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -42,7 +44,8 @@ class ToolExecutor @Inject constructor(
     private val noteDao: NoteDao,
     private val ftsSearchDao: FtsSearchDao,
     private val deviceDao: DeviceDao,
-    private val contactResolver: ContactResolver
+    private val contactResolver: ContactResolver,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ToolRunner {
 
     override suspend fun execute(
@@ -158,10 +161,10 @@ class ToolExecutor @Inject constructor(
     // ---------------------------------------------------------------------------
 
     private suspend fun deviceHealth(): ToolResult {
-        val (freeStorageMb, totalStorageMb) = withContext(Dispatchers.IO) {
+        val (freeStorageMb, totalStorageMb) = withContext(ioDispatcher) {
             readStorageMb()
         }
-        val (batteryPercent, isCharging) = withContext(Dispatchers.IO) {
+        val (batteryPercent, isCharging) = withContext(ioDispatcher) {
             readBattery()
         }
         val tier = deviceDao.latestCapabilitySnapshot()?.deviceTier?.name

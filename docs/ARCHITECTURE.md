@@ -96,6 +96,10 @@ All local data—including notes, document chunks, vector embeddings, chat messa
 - **Passphrase Derivation:** `DatabaseKeyProvider` generates a cryptographically secure 256-bit (32-byte) passphrase using `SecureRandom`. The passphrase is encrypted and stored in `EncryptedSharedPreferences` backed by `AndroidKeyStore`.
 - **Factory Integration:** Room database initialization in `PersistenceModule` uses `SupportOpenHelperFactory(passphrase)`.
 - **One-Time Plaintext Migration:** `DatabasePlaintextMigrator` detects unencrypted legacy databases, executing an atomic migration to SQLCipher ciphertext via `ATTACH DATABASE` and `sqlcipher_export()`, securely unlinking the plaintext database file upon completion.
+- **Schema Snapshots & Migration Path:**
+  - `core/persistence/schemas/com.agentdesk.core.persistence.db.AgentDeskDatabase/` contains exported JSON snapshots for versions `1`–`10`, `14`, and `15` (`11.json`–`13.json` are absent).
+  - `Migrations.kt` bridges versions `11`–`13` directly to `v14` (`MIGRATION_11_14`, `MIGRATION_12_14`, `MIGRATION_13_14`) via the idempotent `ensureCustomRulesAndCommandHash` helper, with `MIGRATION_14_15` adding `captured_messages` and its 4 indexes (`thread_key`, `package_name`, `timestamp_millis`, `retention_expires_at`).
+  - `MigrationUnitTest.kt` runs against a JVM `FakeSqliteDatabase` rather than Room's `MigrationTestHelper` with historical v11–v13 JSONs.
 
 ### 2. Hardware-Backed Audit Receipt Signer
 - Every agent policy decision, tool execution, and user confirmation is cryptographically chained and signed using `AndroidKeyStoreAuditReceiptSigner`.

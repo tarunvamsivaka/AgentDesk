@@ -10,11 +10,13 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import com.agentdesk.core.common.di.IoDispatcher
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -33,14 +35,15 @@ import kotlin.coroutines.resumeWithException
  */
 @Singleton
 class MlKitDocumentScanProcessor @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : DocumentScanProcessor {
 
     private val recognizer by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    override suspend fun scanDocument(uri: String): ScanResult = withContext(Dispatchers.IO) {
+    override suspend fun scanDocument(uri: String): ScanResult = withContext(ioDispatcher) {
         val parsedUri = Uri.parse(uri)
         val mimeType = context.contentResolver.getType(parsedUri)?.lowercase().orEmpty()
         val isPdf = mimeType == "application/pdf" || uri.lowercase().endsWith(".pdf")
@@ -103,7 +106,7 @@ class MlKitDocumentScanProcessor @Inject constructor(
         }
     }
 
-    override suspend fun preprocessImage(uri: String, mode: PreprocessMode): String = withContext(Dispatchers.IO) {
+    override suspend fun preprocessImage(uri: String, mode: PreprocessMode): String = withContext(ioDispatcher) {
         val parsedUri = Uri.parse(uri)
         val src = decodeBitmap(parsedUri)
             ?: throw IllegalArgumentException("Unable to decode image for preprocessing: $uri")
@@ -120,7 +123,7 @@ class MlKitDocumentScanProcessor @Inject constructor(
         }
     }
 
-    override suspend fun detectDocumentBounds(uri: String): DocumentBounds = withContext(Dispatchers.IO) {
+    override suspend fun detectDocumentBounds(uri: String): DocumentBounds = withContext(ioDispatcher) {
         val parsedUri = Uri.parse(uri)
         val bitmap = decodeBitmap(parsedUri)
             ?: throw IllegalArgumentException("Unable to decode image for boundary detection: $uri")

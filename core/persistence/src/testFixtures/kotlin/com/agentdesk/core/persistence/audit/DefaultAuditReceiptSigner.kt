@@ -4,6 +4,7 @@ import com.agentdesk.core.persistence.entity.AuditEventEntity
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import javax.crypto.Mac
+import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -14,12 +15,21 @@ import javax.crypto.spec.SecretKeySpec
  * no static keys or fallback signers are bundled into production releases.
  */
 class DefaultAuditReceiptSigner(
-    private val auditKey: ByteArray
+    private val keyProvider: AuditKeyProvider
 ) : AuditReceiptSigner {
 
-    init {
-        require(auditKey.size >= 16) { "Audit HMAC key must be at least 128 bits (16 bytes)" }
-    }
+    constructor() : this(DefaultAuditKeyProvider())
+
+    constructor(secretKey: SecretKey) : this(object : AuditKeyProvider {
+        override fun getOrCreateHmacKey(): SecretKey = secretKey
+    })
+
+    constructor(auditKey: ByteArray) : this(
+        SecretKeySpec(
+            auditKey.also { require(it.size >= 16) { "Audit HMAC key must be at least 128 bits (16 bytes)" } },
+            "HmacSHA256"
+        )
+    )
 
     companion object {
         const val GENESIS_PAYLOAD = "AGENTDESK_GENESIS_BLOCK"
@@ -118,7 +128,7 @@ class DefaultAuditReceiptSigner(
 
     private fun hmacSha256(data: String): String {
         val mac = Mac.getInstance("HmacSHA256")
-        val secretKey = SecretKeySpec(auditKey, "HmacSHA256")
+        val secretKey = keyProvider.getOrCreateHmacKey()
         mac.init(secretKey)
         val digestBytes = mac.doFinal(data.toByteArray(StandardCharsets.UTF_8))
         return bytesToHex(digestBytes)

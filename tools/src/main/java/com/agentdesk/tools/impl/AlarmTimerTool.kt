@@ -58,8 +58,9 @@ class AlarmTimerTool private constructor(
         var minuteStr = params["minute"] ?: "0"
 
         // Fallback: parse from 'time' parameter if 'hour' is omitted
-        if (hourStr.isNullOrBlank() && !params["time"].isNullOrBlank()) {
-            val timeRaw = params["time"]!!.trim().lowercase()
+        val timeParam = params["time"]
+        if (hourStr.isNullOrBlank() && !timeParam.isNullOrBlank()) {
+            val timeRaw = timeParam.trim().lowercase()
             val timeMatch = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""").find(timeRaw)
             if (timeMatch != null) {
                 val rawH = timeMatch.groupValues[1].toIntOrNull() ?: 7

@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.tools.multimodal.VoiceAudioEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -54,11 +55,14 @@ class OfflineVoiceController(
 ) {
 
     @Inject
-    constructor(@ApplicationContext context: Context) : this(
+    constructor(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher
+    ) : this(
         context = context,
         voiceAudioEngine = null,
         coroutineScope = CoroutineScope(Dispatchers.Main.immediate),
-        ioDispatcher = Dispatchers.IO,
+        ioDispatcher = ioDispatcher,
         customModelsDir = null
     )
 

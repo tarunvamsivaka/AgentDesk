@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.agentdesk.agent.policy.PolicyDecision
 import com.agentdesk.agent.policy.PolicyEngine
 import com.agentdesk.agent.rule.RuleEngine
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.ConsentState
 import com.agentdesk.core.common.model.RamCapabilityProfile
 import com.agentdesk.core.common.model.RiskLevel
@@ -27,6 +28,7 @@ import com.agentdesk.core.settings.repository.SuperAgentPreferencesRepository
 import com.agentdesk.tools.notification.NotificationReplyRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,7 +108,8 @@ class SettingsViewModel @Inject constructor(
     private val capturedMessageDao: CapturedMessageDao? = null,
     private val deviceProfiler: DeviceProfiler? = null,
     private val notificationReplyRegistry: NotificationReplyRegistry? = null,
-    @ApplicationContext private val appContext: Context? = null
+    @ApplicationContext private val appContext: Context? = null,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     fun currentRamCapabilityProfile(): RamCapabilityProfile? =
@@ -218,7 +221,7 @@ class SettingsViewModel @Inject constructor(
     /** Destructive: clears all local knowledge, notes, preferences, lock state, quarantine, and audit data. Requires prior user confirmation. */
     fun deleteAllLocalData() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 userDataCleaner?.clearAllUserData()
                 superAgentPreferencesRepository?.clearAll()
                 appLockManager?.disableLock()
@@ -253,7 +256,7 @@ class SettingsViewModel @Inject constructor(
 
     fun purgeCapturedMessages() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 capturedMessageDao?.deleteAll()
             }
             _vaultStatusMessage.value = "Captured notification messages purged."
@@ -393,7 +396,7 @@ class SettingsViewModel @Inject constructor(
     fun exportVault(password: String, outputStream: OutputStream, onComplete: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     val notes = noteDao?.observeAll()?.first() ?: emptyList()
                     val rules = ruleEngine.getCustomRules()
 
@@ -466,7 +469,7 @@ class SettingsViewModel @Inject constructor(
     fun importVault(password: String, inputStream: InputStream, onComplete: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     val backupManager = vaultBackupManager ?: throw IllegalStateException("VaultBackupManager unavailable")
                     val decryptedOut = ByteArrayOutputStream()
                     val passwordChars = password.toCharArray()

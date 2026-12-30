@@ -29,6 +29,11 @@ android {
     testFixtures {
         enable = true
     }
+    sourceSets {
+        getByName("test") {
+            kotlin.srcDir("src/testFixtures/kotlin")
+        }
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach {

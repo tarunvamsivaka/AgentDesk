@@ -1,5 +1,6 @@
 package com.agentdesk.core.device
 
+import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.DeviceTier
 import com.agentdesk.core.common.model.TaskStatus
 import com.agentdesk.core.persistence.dao.AuditDao
@@ -71,6 +72,7 @@ open class LocalDiagnosticsManager(
         policyDecisionDao: PolicyDecisionDao,
         permissionDao: PermissionDao,
         redactor: Redactor,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
         taskDao: TaskDao
     ) : this(
         profiler = profiler,
@@ -79,8 +81,8 @@ open class LocalDiagnosticsManager(
         policyDecisionDao = policyDecisionDao,
         permissionDao = permissionDao,
         redactor = redactor,
-        taskDao = taskDao,
-        ioDispatcher = Dispatchers.IO
+        taskDao = taskDao as TaskDao?,
+        ioDispatcher = ioDispatcher
     )
 
     private val inMemoryErrors = ConcurrentLinkedQueue<DiagnosticLogEntry>()
