@@ -182,6 +182,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Highlight-Text Action: offline Scam & Phishing check from any app -->
+        <activity
+            android:name=".share.ProcessTextActionActivity"
+            android:label="Check with AgentDesk"
+            android:exported="true"
+            android:theme="@style/Theme.AgentDesk.Overlay"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- WorkManager initialization via Hilt -->
         <provider
             android:name="androidx.startup.InitializationProvider"

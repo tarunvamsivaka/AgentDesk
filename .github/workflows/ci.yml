@@ -63,11 +63,12 @@ jobs:
       - name: Run Semgrep SAST
         run: |
           python3 -m venv /tmp/semgrep-venv
-          /tmp/semgrep-venv/bin/pip install --quiet "semgrep==1.95.0"
+          export PATH="/tmp/semgrep-venv/bin:$PATH"
+          pip install --quiet "semgrep==1.95.0"
           if [ -n "${SEMGREP_APP_TOKEN}" ]; then
-            /tmp/semgrep-venv/bin/semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+            semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           else
-            /tmp/semgrep-venv/bin/semgrep scan --error --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
+            semgrep scan --error --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           fi
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
