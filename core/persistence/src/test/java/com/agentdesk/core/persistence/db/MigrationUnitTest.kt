@@ -102,6 +102,7 @@ class MigrationUnitTest {
         assertNotNull(Migrations.MIGRATION_9_10)
         assertNotNull(Migrations.MIGRATION_7_10)
         assertNotNull(Migrations.MIGRATION_14_15)
+        assertNotNull(Migrations.MIGRATION_15_16)
     }
 
     @Test
@@ -260,6 +261,32 @@ class MigrationUnitTest {
         }
         // Idempotent re-run of 14->15 must not fail
         Migrations.MIGRATION_14_15.migrate(db)
+
+        // Running 15->16 must create expense_entries, commitments, and compiled_skills
+        Migrations.MIGRATION_15_16.migrate(db)
+        assertTrue("expense_entries table must exist after 15->16", db.hasTable("expense_entries"))
+        listOf(
+            "id", "vendor", "amount_minor_units", "currency", "category",
+            "due_date_text", "source_snippet", "captured_at_millis"
+        ).forEach { col ->
+            assertTrue("expense_entries must have column $col", db.hasColumn("expense_entries", col))
+        }
+        assertTrue("commitments table must exist after 15->16", db.hasTable("commitments"))
+        listOf(
+            "id", "sender", "summary", "kind", "time_hint",
+            "suggested_draft_reply", "is_completed", "captured_at_millis"
+        ).forEach { col ->
+            assertTrue("commitments must have column $col", db.hasColumn("commitments", col))
+        }
+        assertTrue("compiled_skills table must exist after 15->16", db.hasTable("compiled_skills"))
+        listOf(
+            "id", "name", "trigger_pattern", "steps_json", "risk_tier",
+            "created_at_millis", "last_run_at_millis"
+        ).forEach { col ->
+            assertTrue("compiled_skills must have column $col", db.hasColumn("compiled_skills", col))
+        }
+        // Idempotent re-run of 15->16 must not fail
+        Migrations.MIGRATION_15_16.migrate(db)
     }
 
     /**

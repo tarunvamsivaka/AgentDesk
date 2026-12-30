@@ -1,6 +1,7 @@
 package com.agentdesk.app.service
 
 import android.app.Notification
+import android.content.ComponentCallbacks2
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
@@ -135,6 +136,18 @@ class AgentDeskNotificationListenerService : NotificationListenerService() {
             .firstOrNull { it.packageName == packageName }
             ?.displayName
             ?: packageName
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::replyRegistry.isInitialized &&
+            (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        ) {
+            replyRegistry.clear()
+        }
     }
 
     override fun onDestroy() {

@@ -135,10 +135,11 @@
             </intent-filter>
         </service>
 
-        <!-- Opt-in Notification Listener Service (on-device messaging ingestion) -->
+        <!-- Opt-in Notification Listener Service (isolated lightweight process for 4 GB RAM budgets, AD-014) -->
         <service
             android:name=".service.AgentDeskNotificationListenerService"
             android:label="AgentDesk Message Context"
+            android:process=":notif_listener"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>

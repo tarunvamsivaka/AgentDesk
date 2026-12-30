@@ -189,6 +189,63 @@ object Migrations {
         }
     }
 
+    val MIGRATION_15_16 = object : Migration(15, 16) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `expense_entries` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `vendor` TEXT NOT NULL,
+                    `amount_minor_units` INTEGER NOT NULL,
+                    `currency` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `due_date_text` TEXT,
+                    `source_snippet` TEXT NOT NULL,
+                    `captured_at_millis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_entries_category` ON `expense_entries` (`category`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_entries_captured_at_millis` ON `expense_entries` (`captured_at_millis`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_entries_due_date_text` ON `expense_entries` (`due_date_text`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `commitments` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `sender` TEXT NOT NULL,
+                    `summary` TEXT NOT NULL,
+                    `kind` TEXT NOT NULL,
+                    `time_hint` TEXT,
+                    `suggested_draft_reply` TEXT NOT NULL,
+                    `is_completed` INTEGER NOT NULL,
+                    `captured_at_millis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_commitments_sender` ON `commitments` (`sender`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_commitments_kind` ON `commitments` (`kind`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_commitments_is_completed` ON `commitments` (`is_completed`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_commitments_captured_at_millis` ON `commitments` (`captured_at_millis`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `compiled_skills` (
+                    `id` TEXT NOT NULL PRIMARY KEY,
+                    `name` TEXT NOT NULL,
+                    `trigger_pattern` TEXT NOT NULL,
+                    `steps_json` TEXT NOT NULL,
+                    `risk_tier` TEXT NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `last_run_at_millis` INTEGER
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_compiled_skills_name` ON `compiled_skills` (`name`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_compiled_skills_created_at_millis` ON `compiled_skills` (`created_at_millis`)")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -207,6 +264,7 @@ object Migrations {
         MIGRATION_8_9,
         MIGRATION_9_10,
         MIGRATION_7_10,
-        MIGRATION_14_15
+        MIGRATION_14_15,
+        MIGRATION_15_16
     )
 }

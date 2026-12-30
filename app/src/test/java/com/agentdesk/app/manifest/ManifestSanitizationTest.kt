@@ -88,4 +88,18 @@ class ManifestSanitizationTest {
             content.contains("optional cloud feature")
         )
     }
+
+    @Test
+    fun testNotificationListenerRunsInIsolatedProcessAndLargeHeapDisabled() {
+        val manifest = getAppManifestFile()
+        val content = manifest.readText()
+        assertTrue(
+            "android:largeHeap=\"false\" must remain enforced for 4 GB RAM targets",
+            content.contains("""android:largeHeap="false"""")
+        )
+        assertTrue(
+            "AgentDeskNotificationListenerService must run in isolated :notif_listener process (AD-014)",
+            content.contains("""android:process=":notif_listener"""")
+        )
+    }
 }

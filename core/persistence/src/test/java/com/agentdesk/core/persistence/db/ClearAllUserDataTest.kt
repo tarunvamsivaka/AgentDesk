@@ -351,6 +351,9 @@ class ClearAllUserDataTest {
         val fakeUserHabitDao = FakeUserHabitDao()
         val fakeCustomRuleDao = FakeCustomRuleDao()
         val fakeCapturedMessageDao = FakeCapturedMessageDao()
+        val fakeExpenseEntryDao = FakeExpenseEntryDao()
+        val fakeCommitmentDao = FakeCommitmentDao()
+        val fakeCompiledSkillDao = FakeCompiledSkillDao()
 
         override fun consentDao(): ConsentDao = fakeConsentDao
         override fun permissionDao(): PermissionDao = fakePermissionDao
@@ -367,6 +370,9 @@ class ClearAllUserDataTest {
         override fun userHabitDao(): UserHabitDao = fakeUserHabitDao
         override fun customRuleDao(): CustomRuleDao = fakeCustomRuleDao
         override fun capturedMessageDao(): CapturedMessageDao = fakeCapturedMessageDao
+        override fun expenseEntryDao(): ExpenseEntryDao = fakeExpenseEntryDao
+        override fun commitmentDao(): CommitmentDao = fakeCommitmentDao
+        override fun compiledSkillDao(): CompiledSkillDao = fakeCompiledSkillDao
 
         private val directExecutor = Executor { it.run() }
         override val transactionExecutor: Executor = directExecutor
@@ -759,6 +765,42 @@ class ClearAllUserDataTest {
         override suspend fun deleteExpired(nowMs: Long): Int = 0
         override suspend fun count(): Int = items.size
         override suspend fun deleteAll() { items.clear() }
+    }
+
+    class FakeExpenseEntryDao : ExpenseEntryDao {
+        val entries = mutableListOf<ExpenseEntryEntity>()
+        override suspend fun insert(entry: ExpenseEntryEntity): Long {
+            entries.add(entry)
+            return entries.size.toLong()
+        }
+        override fun observeRecent(limit: Int): Flow<List<ExpenseEntryEntity>> = kotlinx.coroutines.flow.emptyFlow()
+        override suspend fun totalMinorUnitsSince(sinceMillis: Long): Long = entries.sumOf { it.amountMinorUnits }
+        override suspend fun count(): Int = entries.size
+        override suspend fun deleteById(id: Long) { entries.removeAll { it.id == id } }
+        override suspend fun deleteAll() { entries.clear() }
+    }
+
+    class FakeCommitmentDao : CommitmentDao {
+        val items = mutableListOf<CommitmentEntity>()
+        override suspend fun insert(commitment: CommitmentEntity): Long {
+            items.add(commitment)
+            return items.size.toLong()
+        }
+        override fun observeOpen(limit: Int): Flow<List<CommitmentEntity>> = kotlinx.coroutines.flow.emptyFlow()
+        override suspend fun markCompleted(id: Long, completed: Boolean) {}
+        override suspend fun count(): Int = items.size
+        override suspend fun deleteAll() { items.clear() }
+    }
+
+    class FakeCompiledSkillDao : CompiledSkillDao {
+        val skills = mutableListOf<CompiledSkillEntity>()
+        override suspend fun upsert(skill: CompiledSkillEntity) { skills.add(skill) }
+        override fun observeAll(): Flow<List<CompiledSkillEntity>> = kotlinx.coroutines.flow.emptyFlow()
+        override suspend fun findById(id: String): CompiledSkillEntity? = skills.firstOrNull { it.id == id }
+        override suspend fun markLastRun(id: String, timestampMillis: Long) {}
+        override suspend fun deleteById(id: String) { skills.removeAll { it.id == id } }
+        override suspend fun count(): Int = skills.size
+        override suspend fun deleteAll() { skills.clear() }
     }
 
     class FakeCustomRuleDao : CustomRuleDao {

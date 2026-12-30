@@ -125,4 +125,13 @@ object PersistenceModule {
 
     @Provides
     fun provideCapturedMessageDao(db: AgentDeskDatabase): CapturedMessageDao = db.capturedMessageDao()
+
+    @Provides
+    fun provideExpenseEntryDao(db: AgentDeskDatabase): ExpenseEntryDao = db.expenseEntryDao()
+
+    @Provides
+    fun provideCommitmentDao(db: AgentDeskDatabase): CommitmentDao = db.commitmentDao()
+
+    @Provides
+    fun provideCompiledSkillDao(db: AgentDeskDatabase): CompiledSkillDao = db.compiledSkillDao()
 }

@@ -65,8 +65,21 @@ class AgentDeskApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        if (isIsolatedBackgroundProcess()) {
+            // AD-014: Keep :notif_listener lightweight (< 25 MB PSS) — skip WorkManager & rule hydration.
+            return
+        }
         scheduleRetentionCleanup()
         hydrateRuleEngine()
+    }
+
+    private fun isIsolatedBackgroundProcess(): Boolean {
+        val processName = try {
+            getProcessName()
+        } catch (_: Throwable) {
+            null
+        }
+        return processName?.endsWith(":notif_listener") == true
     }
 
     @Suppress("DEPRECATION")
