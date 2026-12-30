@@ -52,7 +52,8 @@
         "^androidx\\.",
         "^com\\.google\\.android\\.material"
       ],
-      "groupName": "AndroidX & Jetpack"
+      "groupName": "AndroidX & Jetpack",
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "Group Kotlin, KSP, and Android Gradle Plugin updates to ensure toolchain compatibility",
@@ -61,14 +62,16 @@
         "^com\\.google\\.devtools\\.ksp",
         "^com\\.android\\."
       ],
-      "groupName": "Kotlin & Android Gradle Plugin"
+      "groupName": "Kotlin & Android Gradle Plugin",
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "Group Hilt and Dagger dependencies",
       "matchPackagePatterns": [
         "^com\\.google\\.dagger"
       ],
-      "groupName": "Hilt & Dagger"
+      "groupName": "Hilt & Dagger",
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "Group WorkManager and related worker extensions",
@@ -76,7 +79,8 @@
         "^androidx\\.work",
         "^androidx\\.hilt:hilt-work"
       ],
-      "groupName": "WorkManager"
+      "groupName": "WorkManager",
+      "minimumReleaseAge": "7 days"
     }
   ]
 }
