@@ -363,8 +363,10 @@ class Tier1FeatureCoverageTest {
         root.walkTopDown()
             .filter { file ->
                 file.name == "AndroidManifest.xml" &&
-                        !file.absolutePath.contains("${File.separator}build${File.separator}") &&
-                        !file.absolutePath.contains("${File.separator}.gradle${File.separator}")
+                    !file.absolutePath.contains("${File.separator}build${File.separator}") &&
+                    !file.absolutePath.contains("${File.separator}.gradle${File.separator}") &&
+                    !file.absolutePath.contains("${File.separator}.gradle-validation${File.separator}") &&
+                    !file.absolutePath.contains("${File.separator}.agentdesk-tmp${File.separator}")
             }
             .toCollection(manifests)
 
