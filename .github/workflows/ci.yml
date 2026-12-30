@@ -64,7 +64,7 @@ jobs:
         run: |
           python3 -m venv /tmp/semgrep-venv
           export PATH="/tmp/semgrep-venv/bin:$PATH"
-          pip install --quiet "semgrep==1.95.0"
+          pip install --quiet "semgrep==1.189.0"
           if [ -n "${SEMGREP_APP_TOKEN}" ]; then
             semgrep ci --config=p/kotlin --config=p/secrets --config=p/owasp-top-ten
           else
