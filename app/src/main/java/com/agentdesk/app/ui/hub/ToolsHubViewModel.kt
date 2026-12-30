@@ -215,7 +215,7 @@ class ToolsHubViewModel @Inject constructor(
             val result = withContext(ioDispatcher) {
                 toolRunner.execute(
                     toolId = tool.toolId,
-                    params = params,
+                    parameters = params,
                     commandId = 0L
                 )
             }

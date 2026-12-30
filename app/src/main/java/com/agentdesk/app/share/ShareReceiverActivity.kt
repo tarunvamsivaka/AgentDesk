@@ -243,7 +243,7 @@ class ShareReceiverActivity : FragmentActivity() {
                             val res = withContext(ioDispatcher) {
                                 toolRunner.execute(
                                     toolId = toolId,
-                                    params = mapOf(paramKey to sharedText),
+                                    parameters = mapOf(paramKey to sharedText),
                                     commandId = 0L
                                 )
                             }

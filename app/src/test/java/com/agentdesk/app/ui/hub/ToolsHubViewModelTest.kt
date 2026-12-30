@@ -41,11 +41,11 @@ class ToolsHubViewModelTest {
         val fakeRunner = object : ToolRunner {
             override suspend fun execute(
                 toolId: String,
-                params: Map<String, String>,
+                parameters: Map<String, String>,
                 commandId: Long
             ): ToolRunResult {
                 capturedToolId = toolId
-                capturedParams = params
+                capturedParams = parameters
                 return ToolRunResult(toolId = toolId, success = true, message = "Offline OK: $toolId")
             }
         }
@@ -75,7 +75,7 @@ class ToolsHubViewModelTest {
         val failingRunner = object : ToolRunner {
             override suspend fun execute(
                 toolId: String,
-                params: Map<String, String>,
+                parameters: Map<String, String>,
                 commandId: Long
             ): ToolRunResult = ToolRunResult(toolId = toolId, success = false, message = "Blocked external script")
         }
