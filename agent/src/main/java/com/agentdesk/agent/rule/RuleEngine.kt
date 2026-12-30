@@ -141,6 +141,88 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:set\s+a?\s*)?timer\s+(?:for\s+)?(\d+)\s*(minute|second|hour)s?"""),
                 extractor = { m -> mapOf("duration" to m.groupValues[1], "unit" to m.groupValues[2]) }
             ),
+            // Explicit prefix-anchored offline tool commands (Wave 1-3): must precede NOTE_CREATE and communication
+            // rules so pasted payloads containing words like "remember" or "email" are not hijacked.
+            Rule(
+                intentName = Intents.SCAM_CHECK,
+                pattern = Regex(
+                    """^(?:check\s+(?:for\s+)?scam|scam\s+check|phishing\s+check|is\s+this\s+(?:a\s+)?scam)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.PARSE_RECEIPT,
+                pattern = Regex(
+                    """^(?:parse\s+(?:receipt|bill)|log\s+(?:expense|receipt)|track\s+expense)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.ORGANIZE_FILES,
+                pattern = Regex(
+                    """^(?:organize\s+files?|sort\s+files?|clean\s+up\s+downloads?)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("files" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.STUDY_DIGEST,
+                pattern = Regex(
+                    """^(?:study\s+digest|make\s+flashcards?|summarize\s+notes?)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.AUDIO_DIGEST,
+                pattern = Regex(
+                    """^(?:audio\s+(?:memo|digest)|voice\s+memo\s+(?:summary|digest)|summarize\s+transcript)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("transcript" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.EXTRACT_COMMITMENTS,
+                pattern = Regex(
+                    """^(?:extract\s+commitments?|check\s+commitments?|find\s+deadlines?)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("message" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.DIFF_DOCS,
+                pattern = Regex(
+                    """^(?:diff\s+docs?|compare\s+(?:docs?|drafts?))[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.VISUAL_QA,
+                pattern = Regex(
+                    """^(?:visual\s+qa|inspect\s+screen|ask\s+screen)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("ocr" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.POCKET_DEV,
+                pattern = Regex(
+                    """^(?:pocket\s+dev|format\s+json|audit\s+html)[:\s]+(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("code" to m.groupValues[1].trim()) }
+            ),
+            Rule(
+                intentName = Intents.SCREENSHOT_SEARCH,
+                pattern = Regex(
+                    """^(?:search\s+screenshots?|find\s+screenshots?|classify\s+screenshot)[:\s]+(?:for\s+)?(.+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                extractor = { m -> mapOf("ocr" to m.groupValues[1].trim()) }
+            ),
             // Communication drafting: EMAIL_DRAFT and body-bearing SMS_DRAFT must precede contact-only
             // SMS_DRAFT and NOTE_CREATE so "saying/that/:" isn't consumed as part of the recipient/note.
             Rule(
@@ -205,87 +287,7 @@ class RuleEngine @Inject constructor() {
                 pattern = Regex("""(?:check\s+)?(?:device\s+health|battery\s+(?:status|level|pct)|storage\s+(?:status|space|free))"""),
                 extractor = { emptyMap() }
             ),
-            // Offline intelligence & productivity rules (Wave 1-3): must precede LIBRARY_SEARCH and APP_OPEN
-            Rule(
-                intentName = Intents.SCAM_CHECK,
-                pattern = Regex(
-                    """(?:check\s+(?:for\s+)?scam|scam\s+check|phishing\s+check|is\s+this\s+(?:a\s+)?scam)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.PARSE_RECEIPT,
-                pattern = Regex(
-                    """(?:parse\s+(?:receipt|bill)|log\s+(?:expense|receipt)|track\s+expense)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.ORGANIZE_FILES,
-                pattern = Regex(
-                    """(?:organize\s+files?|sort\s+files?|clean\s+up\s+downloads?)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("files" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.STUDY_DIGEST,
-                pattern = Regex(
-                    """(?:study\s+digest|make\s+flashcards?|summarize\s+notes?)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.AUDIO_DIGEST,
-                pattern = Regex(
-                    """(?:audio\s+(?:memo|digest)|voice\s+memo\s+(?:summary|digest)|summarize\s+transcript)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("transcript" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.EXTRACT_COMMITMENTS,
-                pattern = Regex(
-                    """(?:extract\s+commitments?|check\s+commitments?|find\s+deadlines?)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("message" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.DIFF_DOCS,
-                pattern = Regex(
-                    """(?:diff\s+docs?|compare\s+(?:docs?|drafts?))[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("text" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.VISUAL_QA,
-                pattern = Regex(
-                    """(?:visual\s+qa|inspect\s+screen|ask\s+screen)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("ocr" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.POCKET_DEV,
-                pattern = Regex(
-                    """(?:pocket\s+dev|format\s+json|audit\s+html)[:\s]+(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("code" to m.groupValues[1].trim()) }
-            ),
-            Rule(
-                intentName = Intents.SCREENSHOT_SEARCH,
-                pattern = Regex(
-                    """(?:search\s+screenshots?|find\s+screenshots?|classify\s+screenshot)[:\s]+(?:for\s+)?(.+)""",
-                    RegexOption.IGNORE_CASE
-                ),
-                extractor = { m -> mapOf("ocr" to m.groupValues[1].trim()) }
-            ),
+
             // DIAL_NUMBER phone/contact lookup rules must precede LIBRARY_SEARCH so "find phone number for X"
             // matches DIAL_NUMBER rather than the generic LIBRARY_SEARCH "find ..." pattern
             Rule(
