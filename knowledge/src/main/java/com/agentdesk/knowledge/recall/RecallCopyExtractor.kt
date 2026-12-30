@@ -99,7 +99,7 @@ class RecallCopyExtractor @Inject constructor() {
         )
 
         private val UPI_ID_REGEX = Regex(
-            pattern = """\b[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}\b"""
+            pattern = """\b[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}(?!\.[a-zA-Z]{2,})(?![\w-])"""
         )
 
         private val BILL_AMOUNT_REGEX = Regex(
