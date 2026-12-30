@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -19,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.agentdesk.app.ui.hub.ToolsHubScreen
 import com.agentdesk.app.ui.theme.accessibleFocusRing
 import com.agentdesk.app.ui.theme.accessibleTouchTarget
 import com.agentdesk.feature.chat.ChatScreen
@@ -30,11 +32,12 @@ import kotlin.coroutines.cancellation.CancellationException
 /** Route constants for the agentic NavHost. */
 object Routes {
     const val CHAT = "chat"
+    const val HUB = "hub"
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
 }
 
-/** Bottom nav destinations for the agentic core (Chat, RAG Library, Security/Settings). */
+/** Bottom nav destinations for the agentic core (Chat, Offline Tools Hub, RAG Library, Security/Settings). */
 data class BottomNavItem(
     val route: String,
     val label: String,
@@ -43,6 +46,7 @@ data class BottomNavItem(
 
 val bottomNavItems = listOf(
     BottomNavItem(Routes.CHAT, "Chat", Icons.AutoMirrored.Filled.Chat),
+    BottomNavItem(Routes.HUB, "Tools", Icons.Default.Build),
     BottomNavItem(Routes.LIBRARY, "Library", Icons.AutoMirrored.Filled.MenuBook),
     BottomNavItem(Routes.SETTINGS, "Settings", Icons.Default.Settings)
 )
@@ -112,6 +116,7 @@ fun AppNavHost(
             modifier = Modifier.fillMaxSize()
         ) {
             composable(Routes.CHAT) { ChatScreen() }
+            composable(Routes.HUB) { ToolsHubScreen() }
             composable(Routes.LIBRARY) { LibraryScreen() }
             composable(Routes.SETTINGS) { SettingsScreen() }
         }

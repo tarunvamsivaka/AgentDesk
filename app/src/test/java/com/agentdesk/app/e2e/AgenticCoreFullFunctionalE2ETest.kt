@@ -53,9 +53,9 @@ class AgenticCoreFullFunctionalE2ETest {
 
     @Test
     fun e2e01_adaptiveThreeTabAgenticNavigationHasNoLegacySurfaces() {
-        assertEquals(3, bottomNavItems.size)
+        assertEquals(4, bottomNavItems.size)
         val routes = bottomNavItems.map { it.route }
-        assertEquals(listOf(Routes.CHAT, Routes.LIBRARY, Routes.SETTINGS), routes)
+        assertEquals(listOf(Routes.CHAT, Routes.HUB, Routes.LIBRARY, Routes.SETTINGS), routes)
         assertFalse("Onboarding route must not appear in agentic nav", routes.any { it.contains("onboarding", true) })
         assertFalse("Health route must not appear in agentic nav", routes.any { it.contains("health", true) })
     }

@@ -1,12 +1,53 @@
 package com.agentdesk.app.share
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.agentdesk.app.MainActivity
+import com.agentdesk.app.ui.theme.AgentDeskTheme
 import com.agentdesk.core.common.di.IoDispatcher
+import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.core.security.AppLockManager
 import com.agentdesk.knowledge.handler.IngestSecurityValidator
 import com.agentdesk.knowledge.handler.SharedItemHandler
@@ -25,16 +66,13 @@ import javax.inject.Inject
 /**
  * ShareReceiverActivity — handles content shared from other apps.
  *
- * This is a one-shot, no-UI activity:
- * 1. Receives the ACTION_SEND intent.
- * 2. Copies incoming stream to quarantine cache file so large PDF/DOCX shares never abort mid-copy.
- * 3. AppLock Gating: If AppLock is active, hands off the sanitized pending share to [MainActivity]
- *    requiring user authentication before persistence.
- * 4. If unlocked, dispatches the shared content using a NonCancellable coroutine scope to [SharedItemHandler].
- * 5. Finishes immediately upon completion.
- *
- * Privacy: shared content is stored locally only. No network calls.
- * Policy: no silent actions. Content is surfaced in the Library screen for user review.
+ * 1. Validates URIs strictly (rejects file://, path traversal, private storage).
+ * 2. Copies incoming streams to quarantine cache with 25 MB cap & magic-byte validation.
+ * 3. AppLock Gating: If AppLock is active, hands off the sanitized pending share to [MainActivity].
+ * 4. If unlocked:
+ *    - File/stream shares ingest directly into the local encrypted Library via [SharedItemHandler].
+ *    - Plain-text shares open a FLAG_SECURE offline action chooser (Scam Check, Log Receipt,
+ *      Study Flashcards, Find Deadlines, or Save to Library) with zero network egress.
  */
 @AndroidEntryPoint
 class ShareReceiverActivity : FragmentActivity() {
@@ -44,6 +82,12 @@ class ShareReceiverActivity : FragmentActivity() {
 
     @Inject
     lateinit var appLockManager: AppLockManager
+
+    @Inject
+    lateinit var shareTextActionClassifier: ShareTextActionClassifier
+
+    @Inject
+    lateinit var toolRunner: ToolRunner
 
     @Inject
     @IoDispatcher
@@ -56,6 +100,11 @@ class ShareReceiverActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
 
         val action = intent?.action
         if (action == Intent.ACTION_SEND) {
@@ -92,9 +141,12 @@ class ShareReceiverActivity : FragmentActivity() {
             }
 
             val safeIntent = Intent(intent)
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+
             scope.launch {
                 var quarantinedFile: File? = null
                 var handedOffToMainActivity = false
+                var showingActionChooser = false
                 try {
                     withContext(NonCancellable) {
                         val isLocked = appLockManager.isLockEnabledAsync()
@@ -132,15 +184,25 @@ class ShareReceiverActivity : FragmentActivity() {
                             }
                             startActivity(mainIntent)
                             handedOffToMainActivity = true
+                        } else if (streamUri == null && sharedText.isNotBlank()) {
+                            showingActionChooser = true
+                            val recommended = shareTextActionClassifier.recommendPrimaryAction(sharedText)
+                            withContext(Dispatchers.Main) {
+                                showOfflineActionChooser(
+                                    sharedText = sharedText,
+                                    safeIntent = safeIntent,
+                                    recommended = recommended
+                                )
+                            }
                         } else {
-                            // App is unlocked: Process directly in background
+                            // App is unlocked: Process file/stream share directly in background
                             sharedItemHandler.handle(safeIntent)
                         }
                     }
                 } catch (_: Exception) {
                     // Non-fatal: shared item ingestion is best-effort
                 } finally {
-                    if (!handedOffToMainActivity) {
+                    if (!handedOffToMainActivity && !showingActionChooser) {
                         withContext(NonCancellable) {
                             quarantinedFile?.let { file ->
                                 if (file.exists()) {
@@ -149,7 +211,7 @@ class ShareReceiverActivity : FragmentActivity() {
                             }
                         }
                     }
-                    if (!isFinishing && !isDestroyed) {
+                    if (!showingActionChooser && !isFinishing && !isDestroyed) {
                         finish()
                     }
                 }
@@ -159,8 +221,172 @@ class ShareReceiverActivity : FragmentActivity() {
         }
     }
 
+    private fun showOfflineActionChooser(
+        sharedText: String,
+        safeIntent: Intent,
+        recommended: OfflineShareAction
+    ) {
+        setContent {
+            AgentDeskTheme {
+                OfflineShareChooserSheet(
+                    sharedText = sharedText,
+                    recommended = recommended,
+                    onRunAction = { selectedAction ->
+                        val toolId = selectedAction.toolId
+                        if (toolId == null) {
+                            withContext(ioDispatcher) {
+                                sharedItemHandler.handle(safeIntent)
+                            }
+                            "Saved to your offline Library."
+                        } else {
+                            val paramKey = if (toolId == "extract_commitments") "message" else "text"
+                            val res = withContext(ioDispatcher) {
+                                toolRunner.execute(
+                                    toolId = toolId,
+                                    params = mapOf(paramKey to sharedText),
+                                    commandId = 0L
+                                )
+                            }
+                            res.message
+                        }
+                    },
+                    onCopyOutput = { text ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("AgentDesk Offline Result", text))
+                        Toast.makeText(this, "Copied offline result", Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { finish() }
+                )
+            }
+        }
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfflineShareChooserSheet(
+    sharedText: String,
+    recommended: OfflineShareAction,
+    onRunAction: suspend (OfflineShareAction) -> String,
+    onCopyOutput: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf(recommended) }
+    var isRunning by remember { mutableStateOf(false) }
+    var outputText by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = {}
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "AgentDesk Offline Action",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = sharedText.take(180),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OfflineShareAction.entries.forEach { action ->
+                        FilterChip(
+                            selected = selected == action,
+                            onClick = { selected = action },
+                            label = {
+                                val suffix = if (action == recommended) " ★" else ""
+                                Text("${action.label}$suffix")
+                            }
+                        )
+                    }
+                }
+
+                if (outputText != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = outputText.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (!isRunning) {
+                                isRunning = true
+                                coroutineScope.launch {
+                                    outputText = onRunAction(selected)
+                                    isRunning = false
+                                }
+                            }
+                        },
+                        enabled = !isRunning,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(if (isRunning) "Running…" else "Run ${selected.label}")
+                    }
+                    if (outputText != null) {
+                        OutlinedButton(
+                            onClick = { onCopyOutput(outputText.orEmpty()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Copy")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Done")
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
     }
 }

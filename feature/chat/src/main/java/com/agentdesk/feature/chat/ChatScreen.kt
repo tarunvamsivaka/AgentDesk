@@ -38,7 +38,11 @@ private val CONSUMER_QUICK_SUGGESTIONS = listOf(
     QuickSuggestion(R.string.chat_chip_set_alarm_label, R.string.chat_chip_set_alarm_prompt),
     QuickSuggestion(R.string.chat_chip_add_reminder_label, R.string.chat_chip_add_reminder_prompt),
     QuickSuggestion(R.string.chat_chip_send_message_label, R.string.chat_chip_send_message_prompt),
-    QuickSuggestion(R.string.chat_chip_search_files_label, R.string.chat_chip_search_files_prompt)
+    QuickSuggestion(R.string.chat_chip_search_files_label, R.string.chat_chip_search_files_prompt),
+    QuickSuggestion(R.string.chat_chip_scam_check_label, R.string.chat_chip_scam_check_prompt),
+    QuickSuggestion(R.string.chat_chip_parse_receipt_label, R.string.chat_chip_parse_receipt_prompt),
+    QuickSuggestion(R.string.chat_chip_study_digest_label, R.string.chat_chip_study_digest_prompt),
+    QuickSuggestion(R.string.chat_chip_pocket_dev_label, R.string.chat_chip_pocket_dev_prompt)
 )
 
 @Composable
