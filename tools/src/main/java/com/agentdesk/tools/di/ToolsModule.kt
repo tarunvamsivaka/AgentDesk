@@ -4,15 +4,22 @@ import com.agentdesk.core.common.tools.ToolRunner
 import com.agentdesk.tools.executor.ToolExecutor
 import com.agentdesk.tools.impl.AlarmTimerTool
 import com.agentdesk.tools.impl.AppLaunchTool
+import com.agentdesk.tools.impl.AudioMemoTool
 import com.agentdesk.tools.impl.CalendarEventTool
 import com.agentdesk.tools.impl.CommunicationTool
+import com.agentdesk.tools.impl.MessageCommitmentTool
 import com.agentdesk.tools.impl.MessageSearchTool
+import com.agentdesk.tools.impl.MultiDocDiffTool
 import com.agentdesk.tools.impl.NotificationReplyTool
+import com.agentdesk.tools.impl.PocketDevTool
 import com.agentdesk.tools.impl.QuickNoteTool
 import com.agentdesk.tools.impl.ReceiptLedgerTool
 import com.agentdesk.tools.impl.ScamGuardTool
+import com.agentdesk.tools.impl.ScreenshotMemoryTool
 import com.agentdesk.tools.impl.SmartOrganizerTool
+import com.agentdesk.tools.impl.StudyDigestTool
 import com.agentdesk.tools.impl.SystemSettingsTool
+import com.agentdesk.tools.impl.VisualQaTool
 import com.agentdesk.tools.multimodal.AndroidVoiceAudioEngine
 import com.agentdesk.tools.multimodal.DocumentScanProcessor
 import com.agentdesk.tools.multimodal.DocumentScannerTool
@@ -172,6 +179,41 @@ object ToolsModule {
     @IntoMap
     @StringKey("organize_files")
     fun provideSmartOrganizerTool(tool: SmartOrganizerTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("study_digest")
+    fun provideStudyDigestTool(tool: StudyDigestTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("audio_digest")
+    fun provideAudioMemoTool(tool: AudioMemoTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("extract_commitments")
+    fun provideMessageCommitmentTool(tool: MessageCommitmentTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("diff_docs")
+    fun provideMultiDocDiffTool(tool: MultiDocDiffTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("visual_qa")
+    fun provideVisualQaTool(tool: VisualQaTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("pocket_dev")
+    fun providePocketDevTool(tool: PocketDevTool): Tool = tool
+
+    @Provides
+    @IntoMap
+    @StringKey("search_screenshots")
+    fun provideScreenshotMemoryTool(tool: ScreenshotMemoryTool): Tool = tool
 
     @Provides
     @Singleton

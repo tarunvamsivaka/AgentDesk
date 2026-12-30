@@ -132,9 +132,19 @@ open class CommandGateway @Inject constructor(
             Intents.DIAL_NUMBER        -> "open_dialer"
             Intents.LIBRARY_SEARCH  -> "library_search"
             Intents.WEB_SEARCH      -> "web_search"
-            Intents.NAVIGATE_MAP    -> "navigate_maps"
-            Intents.DEVICE_HEALTH   -> "device_health"
-            else                    -> intentName
+            Intents.NAVIGATE_MAP        -> "navigate_maps"
+            Intents.DEVICE_HEALTH       -> "device_health"
+            Intents.SCAM_CHECK          -> "scam_check"
+            Intents.PARSE_RECEIPT       -> "parse_receipt"
+            Intents.ORGANIZE_FILES      -> "organize_files"
+            Intents.STUDY_DIGEST        -> "study_digest"
+            Intents.AUDIO_DIGEST        -> "audio_digest"
+            Intents.EXTRACT_COMMITMENTS -> "extract_commitments"
+            Intents.DIFF_DOCS           -> "diff_docs"
+            Intents.VISUAL_QA           -> "visual_qa"
+            Intents.POCKET_DEV          -> "pocket_dev"
+            Intents.SCREENSHOT_SEARCH   -> "search_screenshots"
+            else                        -> intentName
         }
     }
 

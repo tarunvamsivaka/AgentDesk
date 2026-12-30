@@ -231,9 +231,19 @@ class PolicyEngine @Inject constructor(
                 Intents.SETTINGS_OPEN    -> RiskLevel.LOW
                 Intents.LIBRARY_SEARCH   -> RiskLevel.LOW
                 Intents.WEB_SEARCH       -> RiskLevel.LOW
-                Intents.NAVIGATE_MAP     -> RiskLevel.LOW
-                Intents.DEVICE_HEALTH    -> RiskLevel.LOW
-                else                     -> RiskLevel.HIGH
+                Intents.NAVIGATE_MAP        -> RiskLevel.LOW
+                Intents.DEVICE_HEALTH       -> RiskLevel.LOW
+                Intents.SCAM_CHECK          -> RiskLevel.LOW
+                Intents.PARSE_RECEIPT       -> RiskLevel.LOW
+                Intents.ORGANIZE_FILES      -> RiskLevel.LOW
+                Intents.STUDY_DIGEST        -> RiskLevel.LOW
+                Intents.AUDIO_DIGEST        -> RiskLevel.LOW
+                Intents.EXTRACT_COMMITMENTS -> RiskLevel.LOW
+                Intents.DIFF_DOCS           -> RiskLevel.LOW
+                Intents.VISUAL_QA           -> RiskLevel.LOW
+                Intents.POCKET_DEV          -> RiskLevel.LOW
+                Intents.SCREENSHOT_SEARCH   -> RiskLevel.LOW
+                else                        -> RiskLevel.HIGH
             }
             val isTier3 = isTier3Intent(intent)
             val isUntrusted = provenance == DataProvenance.UNTRUSTED_EXTERNAL
