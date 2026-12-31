@@ -16,13 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AssistChip
@@ -32,6 +35,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +56,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentdesk.app.ui.theme.accessibleFocusRing
 import com.agentdesk.app.ui.theme.accessibleTouchTarget
+import com.agentdesk.core.persistence.entity.CommitmentEntity
+import com.agentdesk.core.persistence.entity.ExpenseEntryEntity
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,6 +115,55 @@ fun ToolsHubScreen(
                     tool = tool,
                     onClick = { viewModel.selectTool(tool) }
                 )
+            }
+
+            if (uiState.recentExpenses.isNotEmpty()) {
+                item(
+                    key = "expenses_history_header",
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    HistorySectionHeader(
+                        title = "Saved Expense Ledger",
+                        badge = formatMinorUnits(uiState.totalExpensesMinorUnits)
+                    )
+                }
+                items(
+                    items = uiState.recentExpenses,
+                    key = { "expense_${it.id}" },
+                    span = { GridItemSpan(maxLineSpan) }
+                ) { entry ->
+                    ExpenseHistoryCard(
+                        entry = entry,
+                        onDelete = { viewModel.deleteExpense(entry.id) }
+                    )
+                }
+            }
+
+            if (uiState.openCommitments.isNotEmpty()) {
+                item(
+                    key = "commitments_history_header",
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    HistorySectionHeader(
+                        title = "Open Commitments",
+                        badge = "${uiState.openCommitments.size} open"
+                    )
+                }
+                items(
+                    items = uiState.openCommitments,
+                    key = { "commitment_${it.id}" },
+                    span = { GridItemSpan(maxLineSpan) }
+                ) { commitment ->
+                    CommitmentHistoryCard(
+                        commitment = commitment,
+                        onCopyDraft = { draft ->
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Draft reply", draft))
+                            Toast.makeText(context, "Copied manual draft reply", Toast.LENGTH_SHORT).show()
+                        },
+                        onComplete = { viewModel.completeCommitment(commitment.id) }
+                    )
+                }
             }
         }
     }
@@ -358,5 +414,164 @@ private fun ToolRunnerSheetContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun HistorySectionHeader(
+    title: String,
+    badge: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = badge,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+@Composable
+private fun ExpenseHistoryCard(
+    entry: ExpenseEntryEntity,
+    onDelete: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "${entry.vendor} • ${formatMinorUnits(entry.amountMinorUnits, entry.currency)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val dueSuffix = entry.dueDateText?.let { " • Due: $it" } ?: ""
+                Text(
+                    text = "${entry.category}$dueSuffix",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.accessibleTouchTarget()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete expense for ${entry.vendor}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommitmentHistoryCard(
+    commitment: CommitmentEntity,
+    onCopyDraft: (String) -> Unit,
+    onComplete: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val timeSuffix = commitment.timeHint?.let { " • $it" } ?: ""
+                    Text(
+                        text = "${commitment.kind} • ${commitment.sender}$timeSuffix",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = commitment.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { onCopyDraft(commitment.suggestedDraftReply) },
+                        modifier = Modifier.accessibleTouchTarget()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy draft reply for ${commitment.sender}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = onComplete,
+                        modifier = Modifier.accessibleTouchTarget()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Mark commitment from ${commitment.sender} done",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "Draft (manual send): ${commitment.suggestedDraftReply}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun formatMinorUnits(minorUnits: Long, currency: String = "INR"): String {
+    val whole = minorUnits / 100L
+    val frac = abs(minorUnits % 100L)
+    val prefix = if (currency.equals("INR", ignoreCase = true)) "Rs " else "$currency "
+    return if (frac == 0L) {
+        "$prefix$whole"
+    } else {
+        "$prefix$whole.${frac.toString().padStart(2, '0')}"
     }
 }

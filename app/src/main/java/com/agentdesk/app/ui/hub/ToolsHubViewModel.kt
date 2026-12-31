@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.tools.ToolRunner
+import com.agentdesk.core.persistence.dao.CommitmentDao
+import com.agentdesk.core.persistence.dao.ExpenseEntryDao
+import com.agentdesk.core.persistence.entity.CommitmentEntity
+import com.agentdesk.core.persistence.entity.ExpenseEntryEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +41,10 @@ data class ToolsHubUiState(
     val secondaryInput: String = "",
     val isRunning: Boolean = false,
     val lastOutput: String? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val recentExpenses: List<ExpenseEntryEntity> = emptyList(),
+    val totalExpensesMinorUnits: Long = 0L,
+    val openCommitments: List<CommitmentEntity> = emptyList()
 )
 
 val DEFAULT_OFFLINE_TOOLS: List<OfflineToolCardItem> = listOf(
@@ -145,11 +152,31 @@ val DEFAULT_OFFLINE_TOOLS: List<OfflineToolCardItem> = listOf(
 @HiltViewModel
 class ToolsHubViewModel @Inject constructor(
     private val toolRunner: ToolRunner,
+    private val expenseEntryDao: ExpenseEntryDao,
+    private val commitmentDao: CommitmentDao,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ToolsHubUiState())
     val uiState: StateFlow<ToolsHubUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            expenseEntryDao.observeRecent(limit = HISTORY_LIMIT).collect { expenses ->
+                _uiState.update {
+                    it.copy(
+                        recentExpenses = expenses,
+                        totalExpensesMinorUnits = expenses.sumOf { entry -> entry.amountMinorUnits }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            commitmentDao.observeOpen(limit = HISTORY_LIMIT).collect { commitments ->
+                _uiState.update { it.copy(openCommitments = commitments) }
+            }
+        }
+    }
 
     fun selectTool(tool: OfflineToolCardItem) {
         _uiState.update {
@@ -227,5 +254,25 @@ class ToolsHubViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun deleteExpense(id: Long) {
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                expenseEntryDao.deleteById(id)
+            }
+        }
+    }
+
+    fun completeCommitment(id: Long) {
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                commitmentDao.markCompleted(id = id, completed = true)
+            }
+        }
+    }
+
+    private companion object {
+        const val HISTORY_LIMIT = 25
     }
 }

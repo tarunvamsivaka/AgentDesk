@@ -1,6 +1,9 @@
 package com.agentdesk.tools.impl
 
 import com.agentdesk.core.common.model.RiskLevel
+import com.agentdesk.core.persistence.dao.ExpenseEntryDao
+import com.agentdesk.core.persistence.entity.ExpenseEntryEntity
+import com.agentdesk.core.security.Redactor
 import com.agentdesk.knowledge.ledger.ReceiptBillParser
 import com.agentdesk.tools.executor.ToolRequest
 import com.agentdesk.tools.executor.ToolResult
@@ -12,11 +15,13 @@ import javax.inject.Singleton
 
 /**
  * Zero-permission tool exposing [ReceiptBillParser] for offline receipt, bill, and UPI
- * payment parsing and ledger summarization (Wave 2 AD-016).
+ * payment parsing and encrypted SQLCipher Room persistence (Wave 2 AD-016 / Room v16).
  */
 @Singleton
 class ReceiptLedgerTool @Inject constructor(
-    private val parser: ReceiptBillParser
+    private val parser: ReceiptBillParser,
+    private val expenseEntryDao: ExpenseEntryDao,
+    private val redactor: Redactor
 ) : Tool {
 
     override val definition: ToolDefinition = ToolDefinition(
@@ -47,17 +52,34 @@ class ReceiptLedgerTool @Inject constructor(
             .filter { it.isNotBlank() }
             .toList()
 
-        val entries = lines.mapNotNull { parser.parse(it) }.ifEmpty {
-            listOfNotNull(parser.parse(rawText))
+        val parsedPairs = lines.mapNotNull { line ->
+            parser.parse(line)?.let { entry -> line to entry }
+        }.ifEmpty {
+            listOfNotNull(parser.parse(rawText)?.let { entry -> rawText.trim() to entry })
         }
 
-        if (entries.isEmpty()) {
+        if (parsedPairs.isEmpty()) {
             return ToolResult.Error(
                 toolId = definition.id,
                 reason = "No valid currency amount found in the provided receipt text."
             )
         }
 
+        parsedPairs.forEach { (sourceLine, entry) ->
+            expenseEntryDao.insert(
+                ExpenseEntryEntity(
+                    vendor = redactor.redact(entry.vendor),
+                    amountMinorUnits = entry.amountMinorUnits,
+                    currency = entry.currency,
+                    category = entry.category.displayName,
+                    dueDateText = entry.dueDateText?.let { redactor.redact(it) },
+                    sourceSnippet = redactor.redact(sourceLine).take(MAX_SNIPPET_LENGTH),
+                    capturedAtMillis = entry.recordedAtMillis
+                )
+            )
+        }
+
+        val entries = parsedPairs.map { it.second }
         if (entries.size == 1) {
             val entry = entries.first()
             val dueSuffix = entry.dueDateText?.let { " (Due: $it)" } ?: ""
@@ -72,5 +94,9 @@ class ReceiptLedgerTool @Inject constructor(
             toolId = definition.id,
             message = summary.formattedSummary
         )
+    }
+
+    private companion object {
+        const val MAX_SNIPPET_LENGTH = 240
     }
 }

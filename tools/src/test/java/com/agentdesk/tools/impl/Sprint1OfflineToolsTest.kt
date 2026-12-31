@@ -1,5 +1,8 @@
 package com.agentdesk.tools.impl
 
+import com.agentdesk.core.persistence.dao.CommitmentDao
+import com.agentdesk.core.persistence.entity.CommitmentEntity
+import com.agentdesk.core.security.Redactor
 import com.agentdesk.knowledge.audio.AudioMemoExtractor
 import com.agentdesk.knowledge.commitments.MessageCommitmentExtractor
 import com.agentdesk.knowledge.diff.MultiDocDiffEngine
@@ -9,7 +12,12 @@ import com.agentdesk.knowledge.vision.VisualQaContextBuilder
 import com.agentdesk.tools.dev.PocketDevSandbox
 import com.agentdesk.tools.executor.ToolRequest
 import com.agentdesk.tools.executor.ToolResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -51,14 +59,19 @@ class Sprint1OfflineToolsTest {
     }
 
     @Test
-    fun `message commitment tool detects deadline and drafts reply`() = runTest {
-        val tool = MessageCommitmentTool(MessageCommitmentExtractor())
+    fun `message commitment tool detects deadline persists redacted entry and drafts reply`() = runTest {
+        val fakeDao = FakeCommitmentDao()
+        val tool = MessageCommitmentTool(
+            extractor = MessageCommitmentExtractor(),
+            commitmentDao = fakeDao,
+            redactor = Redactor()
+        )
         val result = tool.execute(
             ToolRequest(
                 toolId = "extract_commitments",
                 parameters = mapOf(
                     "sender" to "Ravi",
-                    "message" to "The slides are due by 5 pm tomorrow, please send them."
+                    "message" to "The slides are due by 5 pm tomorrow, please send them to ravi@example.com."
                 )
             )
         )
@@ -67,6 +80,14 @@ class Sprint1OfflineToolsTest {
         assertTrue(msg.contains("Ravi"))
         assertTrue(msg.contains("Deadline"))
         assertTrue(msg.contains("Draft reply"))
+
+        assertEquals(1, fakeDao.count())
+        val persisted = fakeDao.items.single()
+        assertEquals("Ravi", persisted.sender)
+        assertEquals("Deadline", persisted.kind)
+        assertFalse(persisted.summary.contains("ravi@example.com"))
+        assertTrue(persisted.summary.contains("[EMAIL]"))
+        assertFalse(persisted.isCompleted)
     }
 
     @Test
@@ -137,5 +158,30 @@ class Sprint1OfflineToolsTest {
         )
         assertTrue(result is ToolResult.Success)
         assertTrue((result as ToolResult.Success).message.contains("Ephemeral OTP"))
+    }
+
+    private class FakeCommitmentDao : CommitmentDao {
+        private var nextId = 1L
+        private val flow = MutableStateFlow<List<CommitmentEntity>>(emptyList())
+        val items: List<CommitmentEntity> get() = flow.value
+
+        override suspend fun insert(commitment: CommitmentEntity): Long {
+            val id = if (commitment.id == 0L) nextId++ else commitment.id
+            flow.value = listOf(commitment.copy(id = id)) + flow.value
+            return id
+        }
+
+        override fun observeOpen(limit: Int): Flow<List<CommitmentEntity>> =
+            flow.map { list -> list.filterNot { it.isCompleted }.take(limit) }
+
+        override suspend fun markCompleted(id: Long, completed: Boolean) {
+            flow.value = flow.value.map { if (it.id == id) it.copy(isCompleted = completed) else it }
+        }
+
+        override suspend fun count(): Int = flow.value.size
+
+        override suspend fun deleteAll() {
+            flow.value = emptyList()
+        }
     }
 }
