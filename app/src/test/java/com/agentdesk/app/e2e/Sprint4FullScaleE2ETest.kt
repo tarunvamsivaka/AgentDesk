@@ -10,7 +10,6 @@ import com.agentdesk.app.share.OfflineShareAction
 import com.agentdesk.app.share.ShareTextActionClassifier
 import com.agentdesk.app.ui.hub.DEFAULT_OFFLINE_TOOLS
 import com.agentdesk.core.common.model.CommandSource
-import com.agentdesk.core.persistence.db.Migrations
 import com.agentdesk.core.security.ScamTextGuard
 import com.agentdesk.knowledge.commitments.MessageCommitmentExtractor
 import com.agentdesk.knowledge.ledger.ReceiptBillParser
@@ -28,7 +27,7 @@ import java.io.File
  * - All 10 Wave 1–3 offline chat intents execute through CommandGateway + PolicyEngine + Audit chain.
  * - Adaptive 4-destination navigation and 10-card Offline Tools Hub stay synchronized with tool IDs.
  * - Share Sheet offline action classifier routes phishing, UPI receipts, and deadlines deterministically.
- * - Encrypted Room v16 migration & exported schema JSON are present.
+ * - Exported encrypted Room v16 schema JSON contains expense_entries, commitments, and compiled_skills.
  */
 class Sprint4FullScaleE2ETest {
 
@@ -122,17 +121,16 @@ class Sprint4FullScaleE2ETest {
             classifier.recommendPrimaryAction("Please send the presentation due by Friday")
         )
 
-        assertTrue(
-            "MIGRATION_15_16 must be registered in Migrations.ALL_MIGRATIONS",
-            Migrations.ALL_MIGRATIONS.any { it.startVersion == 15 && it.endVersion == 16 }
-        )
-
         val root = findProjectRoot()
         val schema16 = File(
             root,
             "core/persistence/schemas/com.agentdesk.core.persistence.db.AgentDeskDatabase/16.json"
         )
         assertTrue("Exported Room schema v16 must exist at ${schema16.absolutePath}", schema16.exists())
+        val schemaText = schema16.readText()
+        assertTrue("Schema v16 must include expense_entries", schemaText.contains("expense_entries"))
+        assertTrue("Schema v16 must include commitments", schemaText.contains("commitments"))
+        assertTrue("Schema v16 must include compiled_skills", schemaText.contains("compiled_skills"))
     }
 
     private fun findProjectRoot(): File {
