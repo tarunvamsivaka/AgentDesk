@@ -1,7 +1,7 @@
 # AgentDesk
 
 [![AgentDesk CI](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/tarunvamsivaka/AgentDesk/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v3.0.0--rc2-blue.svg)](https://github.com/tarunvamsivaka/AgentDesk/releases)
+[![Release](https://img.shields.io/badge/Release-v3.0.0-blue.svg)](https://github.com/tarunvamsivaka/AgentDesk/releases)
 [![Security Policy](https://img.shields.io/badge/Security-Policy%20(SECURITY.md)-red.svg)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
@@ -9,8 +9,8 @@
 [![Database Encryption](https://img.shields.io/badge/Database-SQLCipher%20AES--256-blue.svg)](docs/ARCHITECTURE.md)
 [![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-AndroidKeyStore%20HMAC-blueviolet.svg)](docs/ARCHITECTURE.md)
 
-> **Lean, offline, software-first consumer assistant for Android (v3.0.0-rc2).**
-> AgentDesk runs 100% on-device on 4 GB+ smartphones with instant OS actions (`CommandGateway`), fast-path messaging (`RemoteInput` / deep-link with mandatory confirmation), hybrid local document search (`HybridRetriever`), and 4-tier RAM-adaptive budgets — with zero `BIND_ACCESSIBILITY_SERVICE`, zero `SYSTEM_ALERT_WINDOW`, and mathematical zero cloud egress.
+> **Lean, offline, software-first consumer assistant for Android (v3.0.0).**
+> AgentDesk runs 100% on-device on 4 GB+ smartphones with an Adaptive Offline Tools Hub (10 built-in Wave 1–3 tools), instant OS actions (`CommandGateway`), fast-path messaging (`RemoteInput` / deep-link with mandatory confirmation), hybrid local document search (`HybridRetriever`), `:notif_listener` process isolation, and 4-tier RAM-adaptive budgets — with zero `BIND_ACCESSIBILITY_SERVICE`, zero `SYSTEM_ALERT_WINDOW`, and mathematical zero cloud egress.
 
 ---
 
@@ -73,16 +73,16 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 
 | Module | Architectural Layer | Key Responsibilities & Capabilities |
 | :--- | :--- | :--- |
-| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, `onTrimMemory` native ML eviction, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), gated share routing (`ShareReceiverActivity`), opt-in `AgentDeskNotificationListenerService`, guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), and dynamic launcher shortcuts. |
-| **`:feature:chat`** | Feature UI | Conversational UI, active inference tier chip (`Tier 0: Rules`, `Tier 1: Gemini Nano`, `Tier 2: Local SLM`), multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
+| **`:app`** | Application Shell | App bootstrap, Hilt dependency container, 4-tab adaptive navigation (`Chat`, `Tools`, `Library`, `Settings`), Material 3 Adaptive **Offline Tools Hub** (`ToolsHubScreen`, `ToolsHubViewModel`), `onTrimMemory` native ML eviction, gated system overlays (`AssistantOverlayActivity` with `FLAG_SECURE` and `LockScreen`), `FLAG_SECURE` Share Action Chooser (`ShareReceiverActivity` + `ShareTextActionClassifier`), process-isolated `AgentDeskNotificationListenerService` (`:notif_listener`), guaranteed offline voice (`OfflineVoiceController`), Quick Settings Tile (`AgentDeskTileService`), and dynamic launcher shortcuts. |
+| **`:feature:chat`** | Feature UI | Conversational UI, 4 offline quick-action chips (`Scam check`, `Parse receipt`, `Study flashcards`, `Format JSON`), active inference tier chip (`Tier 0: Rules`, `Tier 1: Gemini Nano`, `Tier 2: Local SLM`), multi-step task DAG progress indicators, interactive confirmation approval cards, and offline voice dictation integration. |
 | **`:feature:library`** | Feature UI | Document import center, index synchronization status, semantic document viewer, and local knowledge search. |
 | **`:feature:settings`** | Feature UI | App lock PIN (6–8 digits with monotonic lockout)/Biometric configuration, user-defined custom prompt rules builder with live regex preview, hardware audit receipt viewer, and 64 KB streaming AEAD vault export/import. |
-| **`:agent`** | Orchestration | `RuleEngine` regex fast-path hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary (including `TIER_3_INTENTS` HITL confirmation for `REPLY_NOTIFICATION`), Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models with cached SHA-256 & 120s idle eviction, and multi-step `TaskDao` execution DAG. |
-| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), `NotificationReplyTool` (`RemoteInput` + `NotificationReplyRegistry` LRU/TTL), `MessageSearchTool`, offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer` with 2048px downsampling), and offline voice (`VoiceAudioTool` via offline `TextToSpeech` + `SpeechRecognizer.createOnDeviceSpeechRecognizer`). |
+| **`:agent`** | Orchestration | `RuleEngine` regex fast-path (including 10 prefix-anchored Wave 1–3 offline tool intents) hydrated from Room `CustomRuleDao`, `PolicyEngine` security boundary (including `TIER_3_INTENTS` HITL confirmation for `REPLY_NOTIFICATION`), Tier 1 Google AICore via **ML Kit GenAI Prompt API (`1.0.0-alpha1`)** with token cache validation (>=600 tokens), Tier 2 local SLM via **MediaPipe Tasks GenAI (`0.10.35`)** for sideloaded `.task`/`.bin` models with cached SHA-256 & 120s idle eviction, and multi-step `TaskDao` execution DAG. |
+| **`:tools`** | Execution | Production Android system tool suite (`AlarmTimerTool`, `CalendarEventTool`, `CommunicationTool`, `QuickNoteTool`, `SystemSettingsTool`, `AppLaunchTool`, `ContactResolver`), 10 offline Wave 1–3 tools (`ScamGuardTool`, `ReceiptLedgerTool`, `SmartOrganizerTool`, `StudyDigestTool`, `AudioMemoTool`, `MessageCommitmentTool`, `MultiDocDiffTool`, `VisualQaTool`, `PocketDevTool`, `ScreenshotMemoryTool`), `NotificationReplyTool` (`RemoteInput` + `NotificationReplyRegistry` LRU/TTL), `MessageSearchTool`, offline OCR (`DocumentScannerTool` via **ML Kit Text Recognition `16.0.1`** + `PdfRenderer` with 2048px downsampling), and offline voice (`VoiceAudioTool`). |
 | **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), `NotificationMessageIngestor` (zero-ML-load Room ingestion), 384-dim dense embeddings via **Google LiteRT (`1.0.1`)** with real WordPiece `vocab.txt` tokenization (`INT32`/`INT64`, honest `HEURISTIC_FALLBACK` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
 | **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), hardened PBKDF2 app lock with 6–8 digit PIN and monotonic lockout (`AppLockManager`), multi-stage linear PII scrubber (`Redactor`), and 64 KB streaming AEAD vault v2 (`VaultBackupManager`). |
 | **`:core:device`** | Core Foundation | Hardware capability profiling (`DeviceProfiler`), dynamic tier evaluation (`DeviceTier`), and thermal/memory governor (`ResourceGovernor`). |
-| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v15`, 29 entities) encrypted at rest with 16 KB ELF-aligned SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android), continuous migrations (`v1 -> v15`), `CapturedMessageDao`, `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
+| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v16`) encrypted at rest with 16 KB ELF-aligned SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android), continuous migrations (`v1 -> v16` including `MIGRATION_15_16` for `ExpenseEntryDao`, `CommitmentDao`, and `CompiledSkillDao`), `CapturedMessageDao`, `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
 | **`:core:settings`** | Core Foundation | Proto/Preferences DataStore (`ConsentRepository`, `SuperAgentPreferencesRepository` opt-in messaging/call toggles), user consent state, custom rule configurations, and theme preferences. |
 | **`:core:common`** | Core Foundation | Cross-cutting data contracts, domain models, risk levels (`RiskLevel`), tool definitions, and common extension functions. |
 
@@ -95,8 +95,8 @@ No unmeasured physical-device latency numbers are claimed in this document. JVM 
 | Metric | Target / Assertion | Verification Status |
 | :--- | :--- | :--- |
 | **Zero-Cloud Egress & Privacy Permissions** | `0` `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_SMS`, `READ_CALL_LOG`, `CALL_PHONE`, `BIND_ACCESSIBILITY_SERVICE` | **Verified** (`aapt2 dump permissions` on split `arm64-v8a` release APK) |
-| **16 KB Page-Size & Lean Binary Footprint** | `6/6` `arm64-v8a` `.so` libs `PT_LOAD p_align >= 0x4000`; `55.57 MB` split release APK | **Verified** (`-PenableAbiSplits=true`, `SQLCipher 4.6.1`, `zipalign -c -P 16`) |
-| **JVM Unit & E2E Test Suite (12 Modules)** | Pending post-rebuild Cleanup/QA run (historical pre-rebuild `v3.0.0-rc2` baseline: `915` tests across `116` XML suites on 14 modules) | *To be updated after Cleanup/QA run* (`./gradlew testDebugUnitTest`) |
+| **16 KB Page-Size & Lean Binary Footprint** | `6/6` `arm64-v8a` `.so` libs `PT_LOAD p_align >= 0x4000`; `53.64 MB` split release APK | **Verified** (`-PenableAbiSplits=true`, `SQLCipher 4.6.1`, `zipalign -c -P 16`) |
+| **CI Unit, E2E & Instrumented Suites (12 Modules)** | All 5/5 GitHub Actions CI jobs green (Security/Lint/Semgrep, 12-module Unit/E2E, API 29 & API 35 Instrumented, Artifact Assembly) | **Verified** (`./gradlew testDebugUnitTest`, CI green on `main`) |
 | **Deterministic Rule Engine (P99)** | `< 5.0 ms` (`RuleEngineStressTest`) | **Verified (JVM)** |
 | **Redactor Scrub (10k / 50k chars)** | `< 200 ms` / `< 500 ms` (`RedactorStressTest`) | **Verified (JVM)** |
 | **Hybrid RRF Search (5,000 chunks)** | `< 50 ms` (`HybridRetrieverTest`) | **Verified (JVM)** |
@@ -105,13 +105,14 @@ No unmeasured physical-device latency numbers are claimed in this document. JVM 
 
 ---
 
-## Native Android OS Integration (`v3.0.0-rc2`)
+## Native Android OS Integration (`v3.0.0`)
 
 AgentDesk integrates directly into native Android system surfaces:
 
 * **Assistant Overlay Bottom-Sheet (`AssistantOverlayActivity`):** Handles `android.intent.action.ASSIST`. Intercepts power-button hold or navigation-corner swipes with synchronous `FLAG_SECURE` window protection and full-screen `LockScreen` authentication.
 * **100% Guaranteed Offline Speech Recognition (`OfflineVoiceController`):** On Android 12+ (API 31+), instantiates `SpeechRecognizer.createOnDeviceSpeechRecognizer(context)` to guarantee offline recognition without network fallback, wiping audio buffers immediately after transcription.
-* **Share Target Authentication Gating (`ShareReceiverActivity`):** Sanitizes and quarantines incoming shared content (25 MB cap) and defers execution to `MainActivity` when locked.
+* **Share Action Chooser & Quarantine (`ShareReceiverActivity`):** Presents a `FLAG_SECURE` offline action chooser sheet (`ShareTextActionClassifier`) for unlocked plain-text shares while sanitizing/quarantining incoming file streams (25 MB cap) and deferring execution to `MainActivity` when locked.
+* **Isolated Notification Listener (`AgentDeskNotificationListenerService`):** Runs in `android:process=":notif_listener"` (`AD-014`) with `isIsolatedBackgroundProcess()` startup guarding and `onTrimMemory()` cleanup so background notification ingestion never loads main-process ML runtimes.
 * **Quick Settings Tile (`AgentDeskTileService`):** Provides a 1-tap quick tile in the notification shade to launch the assistant or query quick actions without opening the full launcher app.
 * **Dynamic Launcher Shortcuts (`ShortcutHelper`):** Exposes native app shortcuts on the home screen icon: *"Quick Note"*, *"Voice Command"*, and *"Search Library"*.
 * **Hardware-Bound Biometric Security (`KeyStoreManager` & `AppLockManager`):** Hardware-isolated AES-256-GCM cipher binding with StrongBox/TEE protection and 6–8 digit PIN fallback with monotonic exponential lockout.
@@ -122,16 +123,16 @@ AgentDesk integrates directly into native Android system surfaces:
 
 ---
 
-## Security Hardening & Zero-Debt Architecture (`v3.0.0-rc2`, supersedes `v2.0.0`)
+## Security Hardening & Zero-Debt Architecture (`v3.0.0`, supersedes `v3.0.0-rc2`)
 
-Current release `v3.0.0-rc2` (`versionCode = 17`, `AgentDeskDatabase` v15, 29 entities) builds on the historical `v2.0.0` (`versionCode = 15`, `AgentDeskDatabase` v14) hardening foundation:
+Current release `v3.0.0` (`versionCode = 18`, `AgentDeskDatabase` v16) builds on the `v3.0.0-rc2` hardening foundation:
 
 * **Fail-Closed SQLCipher & Audit Keys:** Guaranteed 256-bit AES database encryption (`PersistenceModule`, SQLCipher `4.6.1`) and fail-closed `AndroidKeyStore` HMAC key provisioning (`DefaultAuditKeyProvider`) on Android devices (host JVM tests use unencrypted SQLite).
 * **Side-Channel Resistant Receipts:** Constant-time `MessageDigest.isEqual` validation across all cryptographic HMAC-SHA256 audit digests.
 * **Immutable Policy Engine Gating:** Mandatory re-evaluation of all user-confirmed intents before execution against the immutable `FORBIDDEN_INTENTS` set.
 * **Overlay Biometric Lock:** `AssistantOverlayActivity` enforces dynamic `AppLockManager` challenge before displaying queries or actions.
 * **Sideloaded On-Device AI Models:** Zero model weights are bundled in the APK/AAB. Users sideload `.tflite` (LiteRT embeddings) or `.task`/`.bin` (MediaPipe GenAI SLM) into `filesDir/models/` with SHA-256 and license verification; when absent, AgentDesk reports `HEURISTIC_FALLBACK` or Tier 0 deterministic rules honestly.
-* **Test Suite:** Historical `v2.0.0` baseline reported `897` passing JVM unit tests across `109` test suites (14 modules). Exact current 12-module test counts will be updated after the Cleanup/QA run.
+* **Continuous Verification:** All 5/5 GitHub Actions CI gates pass across all 12 modules (`ktlintCheck`, `lintDebug`, `semgrep`, unit & tiered E2E suites, API 29 & API 35 instrumented suites, and 16 KB ELF + zero-cloud egress verification).
 * **Changelog:** Detailed version history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
 ---

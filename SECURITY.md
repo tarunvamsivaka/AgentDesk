@@ -10,7 +10,7 @@ We provide active security patches and vulnerability remediation for the followi
 
 | Version | Supported | Security Policy |
 | :--- | :--- | :--- |
-| `3.0.x` | Yes | Current Release Candidate / Production Line (Active Security Support) |
+| `3.0.x` | Yes | Current Production Release Line (Active Security Support) |
 | `2.0.x` | Yes | Maintenance & Security Patches |
 | `1.4.x` | Yes | Maintenance & Security Patches |
 | `1.0.x` | Yes | Legacy LTS Security Patches |
@@ -35,8 +35,8 @@ All versions of AgentDesk adhere to five immutable security constraints:
 We welcome security audits, red-team evaluations, and vulnerability reports from independent researchers.
 
 ### How to Submit
-* **GitHub Private Vulnerability Reporting:** Submit a report directly via the GitHub repository under **Security &rarr; Advisories &rarr; Report a vulnerability**.
-* **Direct Email:** Alternatively, send an encrypted PGP email to `security@agentdesk.local` (or repository maintainer).
+* **GitHub Private Vulnerability Reporting (Preferred):** Submit a private report directly in this GitHub repository under **Security &rarr; Advisories &rarr; Report a vulnerability**.
+* **Repository Maintainer Contact:** If Private Vulnerability Reporting is unavailable, open a minimal, non-sensitive issue requesting a private security contact channel from the repository maintainer (do not post exploit payloads or sensitive details publicly).
 
 ### What to Include
 Please provide detailed diagnostic information to facilitate rapid reproduction:

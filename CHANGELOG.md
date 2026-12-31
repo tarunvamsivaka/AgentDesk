@@ -1,3 +1,11 @@
+## [3.0.0] - 2026-12-31
+
+### Full-Scale Offline Assistant, Adaptive Tools Hub, Room v16 & Release Hardening
+- *(sprint-1-tools)* Wire 10 offline Wave 1–3 tools end-to-end across `:tools` and `:agent` (`ScamGuardTool`, `ReceiptLedgerTool`, `SmartOrganizerTool`, `StudyDigestTool`, `AudioMemoTool`, `MessageCommitmentTool`, `MultiDocDiffTool`, `VisualQaTool`, `PocketDevTool`, `ScreenshotMemoryTool`) with prefix-anchored `< 5 ms` `RuleEngine` intent matchers, `PolicyEngine` `RiskLevel.LOW` rules, and `CommandGateway` routing
+- *(sprint-2-ui)* Add Material 3 Adaptive **Offline Tools Hub** (`ToolsHubScreen`, `ToolsHubViewModel`) with 10 interactive tool cards and sample prefills, 4-tab navigation (`Chat`, `Tools`, `Library`, `Settings`), 4 offline chat quick-action chips (`Scam check`, `Parse receipt`, `Study flashcards`, `Format JSON`), and a `FLAG_SECURE` offline Share Action Chooser sheet in `ShareReceiverActivity` (`ShareTextActionClassifier`)
+- *(sprint-3-persistence-isolation)* Bump encrypted SQLCipher `AgentDeskDatabase` to `v16` (`ExpenseEntryEntity`/`ExpenseEntryDao`, `CommitmentEntity`/`CommitmentDao`, `CompiledSkillEntity`/`CompiledSkillDao`, idempotent `MIGRATION_15_16` with 9 indexes, `16.json` schema, and `clearAllUserData()` coverage); isolate `AgentDeskNotificationListenerService` into `android:process=":notif_listener"` (`AD-014`) with `isIsolatedBackgroundProcess()` startup guard and `onTrimMemory()` cleanup
+- *(sprint-4-release-gate)* Add `Sprint4FullScaleE2ETest`, calibrate emulator jitter headroom in `RetrievalBenchmarkTest` while preserving `< 40 ms` real-hardware SLA, verify lean `53.64 MB` `arm64-v8a` split release APK (`6/6` native libraries 16 KB ELF aligned), upgrade Node 20 GitHub Actions pins (`actions/checkout@v7.0.1`, `gradle/actions/setup-gradle@v5.0.2`, `actions/upload-artifact@v7.0.2`), update `SECURITY.md` disclosure policy, and bump `versionCode = 18`, `versionName = "3.0.0"`
+
 ## [3.0.0-rc2] - 2026-12-16
 
 ### Consumer v1.0 Remediation, Security Hardening & UX Overhaul

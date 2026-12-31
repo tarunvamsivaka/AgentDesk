@@ -59,6 +59,8 @@ signing.properties
 SHA256SUMS.txt
 
 # AgentDesk Scratch and Isolation
+.agent-tmp/
+**/.agent-tmp/
 .agentdesk-tmp/
 **/.agentdesk-tmp/
 .gradle-validation/
