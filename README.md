@@ -5,9 +5,9 @@
 [![Security Policy](https://img.shields.io/badge/Security-Policy%20(SECURITY.md)-red.svg)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
-[![Zero-Cloud Egress](https://img.shields.io/badge/Network%20Permissions-0%20(Zero--Cloud%20Egress)-success.svg)](docs/NON_NEGOTIABLE_CONSTRAINTS.md)
-[![Database Encryption](https://img.shields.io/badge/Database-SQLCipher%20AES--256-blue.svg)](docs/ARCHITECTURE.md)
-[![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-AndroidKeyStore%20HMAC-blueviolet.svg)](docs/ARCHITECTURE.md)
+[![Zero-Cloud Egress](https://img.shields.io/badge/Network%20Permissions-0%20(Zero--Cloud%20Egress)-success.svg)](docs/security/NON_NEGOTIABLE_CONSTRAINTS.md)
+[![Database Encryption](https://img.shields.io/badge/Database-SQLCipher%20AES--256-blue.svg)](docs/guide/ARCHITECTURE.md)
+[![Audit Receipts](https://img.shields.io/badge/Audit%20Receipts-AndroidKeyStore%20HMAC-blueviolet.svg)](docs/guide/ARCHITECTURE.md)
 
 > **Lean, offline, software-first consumer assistant for Android (v3.0.0).**
 > AgentDesk runs 100% on-device on 4 GB+ smartphones with an Adaptive Offline Tools Hub (10 built-in Wave 1–3 tools), instant OS actions (`CommandGateway`), fast-path messaging (`RemoteInput` / deep-link with mandatory confirmation), hybrid local document search (`HybridRetriever`), `:notif_listener` process isolation, and 4-tier RAM-adaptive budgets — with zero `BIND_ACCESSIBILITY_SERVICE`, zero `SYSTEM_ALERT_WINDOW`, and mathematical zero cloud egress.
@@ -82,7 +82,7 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 | **`:knowledge`** | Document Retrieval | Local multi-format text extractors (`PdfTextExtractor` with font `/ToUnicode` CMap decoding and multi-column ordering, `DocxTextExtractor`, `MarkdownTextExtractor`), `NotificationMessageIngestor` (zero-ML-load Room ingestion), 384-dim dense embeddings via **Google LiteRT (`1.4.1`)** with real WordPiece `vocab.txt` tokenization (`INT32`/`INT64`, honest `HEURISTIC_FALLBACK` when absent), paged cursor retrieval (`HybridRetriever`), and `IndexWorker`. |
 | **`:core:security`** | Core Foundation | Hardware-backed Android KeyStore AES-256-GCM master key (`KeyStoreManager`), hardened PBKDF2 app lock with 6–8 digit PIN and monotonic lockout (`AppLockManager`), multi-stage linear PII scrubber (`Redactor`), and 64 KB streaming AEAD vault v2 (`VaultBackupManager`). |
 | **`:core:device`** | Core Foundation | Hardware capability profiling (`DeviceProfiler`), dynamic tier evaluation (`DeviceTier`), and thermal/memory governor (`ResourceGovernor`). |
-| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v16`) encrypted at rest with 16 KB ELF-aligned SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android), continuous migrations (`v1 -> v16` including `MIGRATION_15_16` for `ExpenseEntryDao`, `CommitmentDao`, and `CompiledSkillDao`), `CapturedMessageDao`, `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
+| **`:core:persistence`** | Core Foundation | Room `2.6.1` database (`v17`) encrypted at rest with 16 KB ELF-aligned SQLCipher (`net.zetetic:sqlcipher-android:4.6.1`, fail-closed on Android), continuous migrations (`v1 -> v17` including `MIGRATION_15_16` for `ExpenseEntryDao` and `CommitmentDao`, and `MIGRATION_16_17` dead-schema cleanup), `CapturedMessageDao`, `CustomRuleDao`, FTS4 full-text search, paged vector chunk tables, and fail-closed hardware-signed audit log persistence (`AuditDao`, `DefaultAuditKeyProvider`, `AndroidKeyStoreAuditReceiptSigner`). |
 | **`:core:settings`** | Core Foundation | Proto/Preferences DataStore (`ConsentRepository`, `SuperAgentPreferencesRepository` opt-in messaging/call toggles), user consent state, custom rule configurations, and theme preferences. |
 | **`:core:common`** | Core Foundation | Cross-cutting data contracts, domain models, risk levels (`RiskLevel`), tool definitions, and common extension functions. |
 
@@ -90,7 +90,7 @@ AgentDesk enforces a strict one-way dependency graph: `:app` &rarr; `:feature:*`
 
 ## Verified Targets & Hardware Benchmark Protocol
 
-No unmeasured physical-device latency numbers are claimed in this document. JVM unit-test assertions and pending physical-device benchmark targets (see [Device Benchmark Protocol](docs/DEVICE_BENCHMARK_PROTOCOL.md)):
+No unmeasured physical-device latency numbers are claimed in this document. JVM unit-test assertions and pending physical-device benchmark targets (see [Device Benchmark Protocol](docs/release/DEVICE_BENCHMARK_PROTOCOL.md)):
 
 | Metric | Target / Assertion | Verification Status |
 | :--- | :--- | :--- |
@@ -189,7 +189,7 @@ adb shell am start -a android.intent.action.ASSIST
 
 ## Release Signing & Integrity Verification
 
-Official AgentDesk release builds are signed using APK Signature Scheme v2/v3 with an air-gapped, offline PKCS#12 release keystore (see [Release Signing Architecture](docs/RELEASE_SIGNING.md)).
+Official AgentDesk release builds are signed using APK Signature Scheme v2/v3 with an air-gapped, offline PKCS#12 release keystore (see [Release Signing Architecture](docs/release/RELEASE_SIGNING.md)).
 
 ### Official Release Certificate Fingerprints
 Populate these fingerprints from your air-gapped PKCS#12 release keystore after generating it outside the repository with `scripts/generate_release_keystore.bat` (or `.sh`) and verifying the signed APK:
@@ -207,23 +207,29 @@ Ensure the printed `Signer #1 certificate SHA-256 digest` matches the fingerprin
 
 ## Documentation Index
 
-Detailed architectural and verification specifications:
-* [Offline Model & Super-Agent Setup Guide](docs/MODEL_SETUP.md)
+* [Project Folder Map](PROJECT_MAP.md) — Plain-English guide to every folder and screen
+
+### Guides & Architecture (`docs/guide/`)
+* [End-User Guide & Feature Manual](docs/guide/USER_GUIDE.md)
+* [Offline Model & Super-Agent Setup Guide](docs/guide/MODEL_SETUP.md)
+* [Architecture Deep Dive](docs/guide/ARCHITECTURE.md)
+* [Scaling Strategy & 50,000 Chunk Retrieval](docs/guide/SCALING_STRATEGY.md)
+* [Full-Scale Development Plan](docs/guide/FULL_SCALE_DEVELOPMENT_PLAN.md)
+* [Progress Ledger & Strategic Milestone Spine](docs/guide/PROGRESS_LEDGER.md)
+
+### Privacy, Security & Compliance (`docs/security/`)
 * [Security Policy & Responsible Disclosure](SECURITY.md)
-* [Threat Model & Capability Architecture](docs/THREAT_MODEL.md)
-* [Release Signing & Key Management](docs/RELEASE_SIGNING.md)
-* [Progress Ledger & Strategic Milestone Spine](docs/PROGRESS_LEDGER.md)
-* [Architecture Deep Dive](docs/ARCHITECTURE.md)
-* [Non-Negotiable Constraints & Security Boundaries](docs/NON_NEGOTIABLE_CONSTRAINTS.md)
-* [Scaling Strategy & 50,000 Chunk Retrieval](docs/SCALING_STRATEGY.md)
-* [Android Production Checklist](docs/ANDROID_PRODUCTION_CHECKLIST.md)
-* [Device Benchmark Protocol & Hardware Profiling](docs/DEVICE_BENCHMARK_PROTOCOL.md)
-* [Full-Scale Development Plan](docs/FULL_SCALE_DEVELOPMENT_PLAN.md)
-* [QA Test Matrix & Tiered E2E Suites](docs/QA_TEST_MATRIX.md)
-* [Google Play Data Safety Declarations](docs/DATA_SAFETY.md)
-* [Production Privacy Policy (GDPR / DPDP / CCPA)](docs/PRIVACY_POLICY.md)
-* [Android Permissions Justification](docs/PERMISSIONS_JUSTIFICATION.md)
-* [Production Release & Operations Runbook](docs/RELEASE_RUNBOOK.md)
-* [Reproducible Builds & Deterministic Verification](docs/REPRODUCIBLE_BUILDS.md)
-* [Security Assessment Report & Cryptographic Proofs](docs/SECURITY_ASSESSMENT.md)
-* [End-User Guide & Feature Manual](docs/USER_GUIDE.md)
+* [Production Privacy Policy (GDPR / DPDP / CCPA)](docs/security/PRIVACY_POLICY.md)
+* [Google Play Data Safety Declarations](docs/security/DATA_SAFETY.md)
+* [Android Permissions Justification](docs/security/PERMISSIONS_JUSTIFICATION.md)
+* [Non-Negotiable Constraints & Security Boundaries](docs/security/NON_NEGOTIABLE_CONSTRAINTS.md)
+* [Threat Model & Capability Architecture](docs/security/THREAT_MODEL.md)
+* [Security Assessment Report & Cryptographic Proofs](docs/security/SECURITY_ASSESSMENT.md)
+
+### Releases, Signing & QA (`docs/release/`)
+* [Production Release & Operations Runbook](docs/release/RELEASE_RUNBOOK.md)
+* [Release Signing & Key Management](docs/release/RELEASE_SIGNING.md)
+* [Reproducible Builds & Deterministic Verification](docs/release/REPRODUCIBLE_BUILDS.md)
+* [Android Production Checklist](docs/release/ANDROID_PRODUCTION_CHECKLIST.md)
+* [Device Benchmark Protocol & Hardware Profiling](docs/release/DEVICE_BENCHMARK_PROTOCOL.md)
+* [QA Test Matrix & Tiered E2E Suites](docs/release/QA_TEST_MATRIX.md)

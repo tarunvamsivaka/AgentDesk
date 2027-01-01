@@ -191,17 +191,6 @@ class ClearAllUserDataTest {
             )
         )
 
-        // 10. User habits
-        db.userHabitDao().insertOrUpdate(
-            UserHabitEntity(
-                id = 1001L,
-                packageName = "com.google.android.calendar",
-                appName = "Calendar",
-                hourOfDay = 9,
-                interactionCount = 12,
-                associatedIntent = "calendar.create_event"
-            )
-        )
 
         // 11. Confirmations
         db.confirmationDao().insert(
@@ -298,7 +287,6 @@ class ClearAllUserDataTest {
         assertNotNull("Conversation thread must exist", db.conversationDao().getThread(701L))
         assertEquals("Conversation message must exist", 1, db.conversationDao().countMessages(701L))
         assertEquals("Command records must contain 1 row", 1, db.fakeCommandDao.commands.size)
-        assertEquals("User habits must contain 1 row", 1, db.userHabitDao().getTopHabitsForHour(9).size)
         assertNotNull("Confirmation record must exist", db.confirmationDao().getForTask(1201L))
         assertNotNull("Consent record must exist", db.consentDao().findByKey("telemetry_diagnostics"))
         assertNotNull("Permission state must exist", db.permissionDao().findByKey("android.permission.RECORD_AUDIO"))
@@ -319,7 +307,6 @@ class ClearAllUserDataTest {
         assertNull("Conversation threads must be emptied (0 rows)", db.conversationDao().getThread(701L))
         assertEquals("Conversation messages must be emptied (0 rows)", 0, db.conversationDao().countMessages(701L))
         assertEquals("Command records must be emptied (0 rows)", 0, db.fakeCommandDao.commands.size)
-        assertEquals("User habits must be emptied (0 rows)", 0, db.userHabitDao().getTopHabitsForHour(9).size)
         assertNull("Confirmation records must be emptied (0 rows)", db.confirmationDao().getForTask(1201L))
         assertNull("Consent records must be emptied (0 rows)", db.consentDao().findByKey("telemetry_diagnostics"))
         assertNull("Permission states must be emptied (0 rows)", db.permissionDao().findByKey("android.permission.RECORD_AUDIO"))
@@ -348,12 +335,10 @@ class ClearAllUserDataTest {
         val fakeConfirmationDao = FakeConfirmationDao()
         val fakeNoteDao = FakeNoteDao()
         val fakeConversationDao = FakeConversationDao()
-        val fakeUserHabitDao = FakeUserHabitDao()
         val fakeCustomRuleDao = FakeCustomRuleDao()
         val fakeCapturedMessageDao = FakeCapturedMessageDao()
         val fakeExpenseEntryDao = FakeExpenseEntryDao()
         val fakeCommitmentDao = FakeCommitmentDao()
-        val fakeCompiledSkillDao = FakeCompiledSkillDao()
 
         override fun consentDao(): ConsentDao = fakeConsentDao
         override fun permissionDao(): PermissionDao = fakePermissionDao
@@ -367,12 +352,10 @@ class ClearAllUserDataTest {
         override fun confirmationDao(): ConfirmationDao = fakeConfirmationDao
         override fun noteDao(): NoteDao = fakeNoteDao
         override fun conversationDao(): ConversationDao = fakeConversationDao
-        override fun userHabitDao(): UserHabitDao = fakeUserHabitDao
         override fun customRuleDao(): CustomRuleDao = fakeCustomRuleDao
         override fun capturedMessageDao(): CapturedMessageDao = fakeCapturedMessageDao
         override fun expenseEntryDao(): ExpenseEntryDao = fakeExpenseEntryDao
         override fun commitmentDao(): CommitmentDao = fakeCommitmentDao
-        override fun compiledSkillDao(): CompiledSkillDao = fakeCompiledSkillDao
 
         private val directExecutor = Executor { it.run() }
         override val transactionExecutor: Executor = directExecutor
@@ -577,24 +560,6 @@ class ClearAllUserDataTest {
         override suspend fun deleteAll() { commands.clear() }
     }
 
-    class FakeUserHabitDao : UserHabitDao {
-        val habits = mutableListOf<UserHabitEntity>()
-        override fun observeTopHabitsForHour(hourOfDay: Int, limit: Int): Flow<List<UserHabitEntity>> =
-            MutableStateFlow(habits.filter { it.hourOfDay == hourOfDay }.take(limit))
-        override suspend fun getTopHabitsForHour(hourOfDay: Int, limit: Int): List<UserHabitEntity> =
-            habits.filter { it.hourOfDay == hourOfDay }.take(limit)
-        override suspend fun getHabit(packageName: String, hourOfDay: Int): UserHabitEntity? =
-            habits.firstOrNull { it.packageName == packageName && it.hourOfDay == hourOfDay }
-        override suspend fun getHabitForIntent(intent: String, hourOfDay: Int): UserHabitEntity? =
-            habits.firstOrNull { it.associatedIntent == intent && it.hourOfDay == hourOfDay }
-        override suspend fun insertOrUpdate(habit: UserHabitEntity): Long {
-            habits.removeAll { it.packageName == habit.packageName && it.hourOfDay == habit.hourOfDay }
-            habits.add(habit)
-            return habit.id
-        }
-        override suspend fun insertAll(habits: List<UserHabitEntity>) { this.habits.addAll(habits) }
-        override suspend fun deleteAll() { habits.clear() }
-    }
 
     class FakeConfirmationDao : ConfirmationDao {
         val confirmations = mutableListOf<ConfirmationRecordEntity>()
@@ -792,16 +757,6 @@ class ClearAllUserDataTest {
         override suspend fun deleteAll() { items.clear() }
     }
 
-    class FakeCompiledSkillDao : CompiledSkillDao {
-        val skills = mutableListOf<CompiledSkillEntity>()
-        override suspend fun upsert(skill: CompiledSkillEntity) { skills.add(skill) }
-        override fun observeAll(): Flow<List<CompiledSkillEntity>> = kotlinx.coroutines.flow.emptyFlow()
-        override suspend fun findById(id: String): CompiledSkillEntity? = skills.firstOrNull { it.id == id }
-        override suspend fun markLastRun(id: String, timestampMillis: Long) {}
-        override suspend fun deleteById(id: String) { skills.removeAll { it.id == id } }
-        override suspend fun count(): Int = skills.size
-        override suspend fun deleteAll() { skills.clear() }
-    }
 
     class FakeCustomRuleDao : CustomRuleDao {
         val rules = mutableListOf<CustomRuleEntity>()

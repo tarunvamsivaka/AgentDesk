@@ -308,6 +308,21 @@ class PdfTextExtractorTest {
         assertTrue("Expected 'XYZ' from CMap array range decoding, got '$extracted'", extracted!!.contains("XYZ"))
     }
 
+    @Test
+    fun testEmptyCMapFallsBackToRawHexWithoutRecursion() {
+        val emptyCMap = PdfCMapDecoder()
+        assertEquals("Agent", emptyCMap.decodeHex("4167656E74"))
+    }
+
+    @Test
+    fun testColumnLayoutSorterPreservesSingleColumnTopToBottomOrder() {
+        val fragments = listOf(
+            PdfTextFragment(x = 50f, y = 600f, text = "Second line"),
+            PdfTextFragment(x = 50f, y = 700f, text = "First line")
+        )
+        assertEquals("First line\nSecond line", PdfColumnLayoutSorter.orderFragments(fragments))
+    }
+
     private fun deflate(bytes: ByteArray): ByteArray {
         val baos = ByteArrayOutputStream()
         DeflaterOutputStream(baos).use { dos ->

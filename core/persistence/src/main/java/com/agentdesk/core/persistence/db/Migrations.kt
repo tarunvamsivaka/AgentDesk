@@ -246,6 +246,13 @@ object Migrations {
         }
     }
 
+    val MIGRATION_16_17 = object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `user_habit_stats`")
+            db.execSQL("DROP TABLE IF EXISTS `compiled_skills`")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -265,6 +272,7 @@ object Migrations {
         MIGRATION_9_10,
         MIGRATION_7_10,
         MIGRATION_14_15,
-        MIGRATION_15_16
+        MIGRATION_15_16,
+        MIGRATION_16_17
     )
 }

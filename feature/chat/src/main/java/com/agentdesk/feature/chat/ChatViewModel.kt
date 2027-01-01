@@ -8,9 +8,6 @@ import com.agentdesk.agent.action.DirectMessagePolicyGate
 import com.agentdesk.agent.command.Command
 import com.agentdesk.agent.command.CommandGateway
 import com.agentdesk.agent.command.CommandOutcome
-import com.agentdesk.agent.command.CommandResult
-import com.agentdesk.core.common.agent.AgentAction
-import com.agentdesk.core.common.agent.AgentStepState
 import com.agentdesk.core.common.agent.AgentTaskTrace
 import com.agentdesk.core.common.di.IoDispatcher
 import com.agentdesk.core.common.model.CommandSource
@@ -20,13 +17,10 @@ import com.agentdesk.core.persistence.audit.AuditReceiptSigner
 import com.agentdesk.core.persistence.dao.AuditDao
 import com.agentdesk.core.persistence.dao.ConfirmationDao
 import com.agentdesk.core.persistence.dao.ConversationDao
-import com.agentdesk.core.persistence.entity.AuditEventEntity
-import com.agentdesk.core.persistence.entity.ConfirmationRecordEntity
 import com.agentdesk.core.persistence.entity.ConversationMessageEntity
 import com.agentdesk.core.persistence.entity.ConversationThreadEntity
 import com.agentdesk.core.security.Redactor
 import com.agentdesk.tools.messaging.FastPathMessageRouter
-import com.agentdesk.tools.messaging.FastPathRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -37,7 +31,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 // ---------------------------------------------------------------------------
@@ -189,7 +182,7 @@ class ChatViewModel private constructor(
                     ConversationMessageEntity(
                         threadId = threadId,
                         role = "assistant",
-                        content = formatTraceSummary(trace)
+                        content = ChatSessionFormatting.formatTraceSummary(trace)
                     )
                 )
             } finally {
@@ -246,7 +239,7 @@ class ChatViewModel private constructor(
                 )
                 conversationDao.touchThread(threadId)
 
-                val handledViaFastPath = tryDirectMessageFastPath(cleanText, text, threadId)
+                val handledViaFastPath = tryDirectMessageFastPath(text, threadId)
                 if (!handledViaFastPath) {
                     if (_uiState.value.actionModeEnabled && actionLoopOrchestrator != null) {
                         val trace = actionLoopOrchestrator.executeGoal(
@@ -269,7 +262,7 @@ class ChatViewModel private constructor(
                             ConversationMessageEntity(
                                 threadId = threadId,
                                 role = "assistant",
-                                content = formatTraceSummary(trace)
+                                content = ChatSessionFormatting.formatTraceSummary(trace)
                             )
                         )
                     } else {
@@ -320,12 +313,7 @@ class ChatViewModel private constructor(
                 }
                 // CommandGateway verifies TOCTOU hash, checks replay, and records confirmed = true atomically.
                 val outcome = commandGateway.executeConfirmed(commandToExecute, threadId = threadId)
-                val message = when (outcome) {
-                    is CommandOutcome.Executed -> outcome.message
-                    is CommandOutcome.SecurityViolation -> "⚠️ Security violation: ${outcome.reason}"
-                    is CommandOutcome.Rejected -> "🚫 ${outcome.reason}"
-                    else -> "Action could not be completed."
-                }
+                val message = ChatSessionFormatting.formatConfirmedOutcomeMessage(outcome)
 
                 conversationDao.insertMessage(
                     ConversationMessageEntity(
@@ -365,30 +353,7 @@ class ChatViewModel private constructor(
                         commandGateway.cancelTask(taskId, "User dismissed confirmation")
                     }
                     // Mandatory audit logging for user dismissal with cryptographic chaining
-                    val cancelEvent = AuditEventEntity(
-                        eventType = "USER_CANCELLED",
-                        actor = "USER",
-                        targetType = "INTENT",
-                        targetId = it.command.intentName,
-                        summary = "User dismissed confirmation for ${it.command.intentName}",
-                        riskLevel = it.command.riskLevel
-                    )
-                    try {
-                        val count = auditDao.getEventCount()
-                        val latest = auditDao.getLatestEvent()
-                        val prevDigest = latest?.receiptDigest?.takeIf { it.isNotEmpty() }
-                            ?: auditReceiptSigner.genesisDigest
-                        val signedCancel = auditReceiptSigner.signEvent(
-                            event = cancelEvent,
-                            sequence = count + 1,
-                            prevDigest = prevDigest
-                        )
-                        auditDao.insert(signedCancel)
-                    } catch (e: SecurityException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        throw SecurityException("Fail-closed: Failed to sign or persist cancellation audit event", e)
-                    }
+                    ChatSessionFormatting.recordCancellationAudit(it, auditDao, auditReceiptSigner)
                 }
                 conversationDao.insertMessage(
                     ConversationMessageEntity(
@@ -411,7 +376,7 @@ class ChatViewModel private constructor(
     }
 
     fun setActiveInferenceTier(tier: String) {
-        _uiState.update { it.copy(activeInferenceTier = formatConsumerInferenceTier(tier)) }
+        _uiState.update { it.copy(activeInferenceTier = ChatSessionFormatting.formatConsumerInferenceTier(tier)) }
     }
 
     fun clearConversation() {
@@ -452,241 +417,67 @@ class ChatViewModel private constructor(
     }
 
     private suspend fun handleOutcome(outcome: CommandOutcome, threadId: Long) {
-        _uiState.update { it.copy(activeInferenceTier = formatConsumerInferenceTier(outcome.inferenceTier)) }
-        when (outcome) {
-            is CommandOutcome.Executed -> {
-                conversationDao.insertMessage(
-                    ConversationMessageEntity(
-                        threadId = threadId,
-                        role = "assistant",
-                        content = outcome.message
+        _uiState.update {
+            it.copy(activeInferenceTier = ChatSessionFormatting.formatConsumerInferenceTier(outcome.inferenceTier))
+        }
+        if (outcome is CommandOutcome.NeedsUserConfirmation) {
+            hasUserEditedPendingEntities = false
+            // Reuse the ConfirmationRecordEntity persisted by CommandGateway (with commandHash)
+            val taskId = outcome.taskId ?: outcome.command.taskId
+            val existingRecord = taskId?.let { confirmationDao.getForTask(it) }
+            _uiState.update {
+                it.copy(
+                    pendingConfirmation = PendingConfirmation(
+                        prompt = outcome.prompt,
+                        command = outcome.command,
+                        confirmationId = existingRecord?.id ?: 0L
                     )
                 )
-                conversationDao.touchThread(threadId)
             }
-            is CommandOutcome.NeedsUserConfirmation -> {
+            return
+        }
+        val content = ChatSessionFormatting.formatSubmittedOutcomeMessage(outcome) ?: return
+        conversationDao.insertMessage(
+            ConversationMessageEntity(
+                threadId = threadId,
+                role = "assistant",
+                content = content
+            )
+        )
+        conversationDao.touchThread(threadId)
+    }
+
+    private suspend fun tryDirectMessageFastPath(rawText: String, threadId: Long): Boolean {
+        return when (
+            val result = ChatDirectMessageFastPath.tryRoute(
+                rawText = rawText,
+                router = fastPathMessageRouter,
+                gate = directMessagePolicyGate,
+                confirmationDao = confirmationDao
+            )
+        ) {
+            DirectMessageFastPathOutcome.NotHandled -> false
+            is DirectMessageFastPathOutcome.NeedsConfirmation -> {
                 hasUserEditedPendingEntities = false
-                // Reuse the ConfirmationRecordEntity persisted by CommandGateway (with commandHash)
-                val taskId = outcome.taskId ?: outcome.command.taskId
-                val existingRecord = taskId?.let { confirmationDao.getForTask(it) }
-                _uiState.update {
-                    it.copy(
-                        pendingConfirmation = PendingConfirmation(
-                            prompt = outcome.prompt,
-                            command = outcome.command,
-                            confirmationId = existingRecord?.id ?: 0L
-                        )
-                    )
-                }
-            }
-            is CommandOutcome.Rejected -> {
-                conversationDao.insertMessage(
-                    ConversationMessageEntity(
-                        threadId = threadId,
-                        role = "assistant",
-                        content = "🚫 ${outcome.reason}"
-                    )
-                )
-                conversationDao.touchThread(threadId)
-            }
-            is CommandOutcome.SecurityViolation -> {
-                conversationDao.insertMessage(
-                    ConversationMessageEntity(
-                        threadId = threadId,
-                        role = "assistant",
-                        content = "⚠️ Security violation: ${outcome.reason}"
-                    )
-                )
-                conversationDao.touchThread(threadId)
-            }
-            is CommandOutcome.Unknown -> {
-                conversationDao.insertMessage(
-                    ConversationMessageEntity(
-                        threadId = threadId,
-                        role = "assistant",
-                        content = "I didn't understand \"${outcome.rawInput}\". Try: \"Set alarm at 7am\", \"Open Maps\", \"Note down buy milk\"."
-                    )
-                )
-                conversationDao.touchThread(threadId)
-            }
-            is CommandOutcome.Clarification -> {
-                val chipText = outcome.chips.joinToString(" • ")
-                conversationDao.insertMessage(
-                    ConversationMessageEntity(
-                        threadId = threadId,
-                        role = "assistant",
-                        content = "I'm not quite sure how to handle \"${outcome.rawInput}\". You can try:\n$chipText"
-                    )
-                )
-                conversationDao.touchThread(threadId)
-            }
-        }
-    }
-
-    private fun formatConsumerInferenceTier(rawTier: String): String = when {
-        rawTier.contains("Tier 1", ignoreCase = true) ||
-            rawTier.contains("Nano", ignoreCase = true) ||
-            rawTier.contains("AICore", ignoreCase = true) -> "Offline • Smart (Gemini Nano)"
-        rawTier.contains("Tier 2", ignoreCase = true) ||
-            rawTier.contains("SLM", ignoreCase = true) ||
-            rawTier.contains("ONNX", ignoreCase = true) ||
-            rawTier.contains("MediaPipe", ignoreCase = true) -> "Offline • Smart"
-        rawTier.contains("Tier 0", ignoreCase = true) ||
-            rawTier.contains("Rule", ignoreCase = true) ||
-            rawTier.isBlank() -> "Offline • Ready"
-        else -> rawTier
-    }
-
-    private fun formatTraceSummary(trace: AgentTaskTrace): String = buildString {
-        val lastOutcome = trace.steps.lastOrNull()?.outcome?.takeIf { it.isNotBlank() }
-        val statusLabel = when (trace.currentState) {
-            AgentStepState.COMPLETED -> "Done"
-            AgentStepState.AWAITING_CONFIRMATION -> "Needs your OK"
-            AgentStepState.STOPPED -> "Stopped"
-            AgentStepState.FAILED -> "Couldn't complete"
-            else -> "Working on it..."
-        }
-        append(statusLabel)
-        if (lastOutcome != null) {
-            append(" — ").append(lastOutcome)
-        }
-    }
-
-    private suspend fun tryDirectMessageFastPath(
-        cleanText: String,
-        rawText: String,
-        threadId: Long
-    ): Boolean {
-        val router = fastPathMessageRouter ?: return false
-        val gate = directMessagePolicyGate ?: return false
-        val parsed = parseDirectMessageGoal(rawText) ?: return false
-
-        return when (val route = router.route(parsed.contact, parsed.channel, parsed.message)) {
-            is FastPathRoute.RemoteInputReply -> {
-                val action = AgentAction.ReplyNotification(
-                    threadKey = route.handle.threadKey,
-                    senderName = route.handle.senderName,
-                    text = parsed.message
-                )
-                when (val policy = gate.evaluateNotificationReply(action)) {
-                    is CommandResult.NeedsConfirmation -> {
-                        val confId = confirmationDao.insert(
-                            ConfirmationRecordEntity(
-                                taskId = 0L,
-                                promptShown = policy.prompt,
-                                userConfirmed = null,
-                                promptedAt = System.currentTimeMillis(),
-                                commandHash = policy.command.commandHash
-                            )
-                        )
-                        hasUserEditedPendingEntities = false
-                        _uiState.update {
-                            it.copy(
-                                pendingConfirmation = PendingConfirmation(
-                                    prompt = policy.prompt,
-                                    command = policy.command,
-                                    confirmationId = confId
-                                )
-                            )
-                        }
-                    }
-                    is CommandResult.Rejected -> {
-                        handleOutcome(CommandOutcome.Rejected(policy.reason), threadId)
-                    }
-                    else -> return false
-                }
+                _uiState.update { it.copy(pendingConfirmation = result.pending) }
                 true
             }
-            is FastPathRoute.DirectDeepLink -> {
-                val action = AgentAction.SendDirectMessage(
-                    contactName = route.displayLabel,
-                    channel = route.channel.name.lowercase(),
-                    text = route.message
-                )
-                when (val policy = gate.evaluateOutboundMessage(action)) {
-                    is CommandResult.NeedsConfirmation -> {
-                        val enrichedEntities = policy.command.entities + mapOf(
-                            "body" to route.message,
-                            "deep_link_uri" to route.uriString
-                        )
-                        val enrichedHash = Command.computeCommandHash(policy.command.intentName, enrichedEntities)
-                        val enrichedCmd = policy.command.copy(
-                            entities = enrichedEntities,
-                            commandHash = enrichedHash
-                        )
-                        val confId = confirmationDao.insert(
-                            ConfirmationRecordEntity(
-                                taskId = 0L,
-                                promptShown = policy.prompt,
-                                userConfirmed = null,
-                                promptedAt = System.currentTimeMillis(),
-                                commandHash = enrichedHash
-                            )
-                        )
-                        hasUserEditedPendingEntities = false
-                        _uiState.update {
-                            it.copy(
-                                pendingConfirmation = PendingConfirmation(
-                                    prompt = policy.prompt,
-                                    command = enrichedCmd,
-                                    confirmationId = confId
-                                )
-                            )
-                        }
-                    }
-                    is CommandResult.Rejected -> {
-                        handleOutcome(CommandOutcome.Rejected(policy.reason), threadId)
-                    }
-                    else -> return false
-                }
+            is DirectMessageFastPathOutcome.Rejected -> {
+                handleOutcome(CommandOutcome.Rejected(result.reason), threadId)
                 true
             }
-            is FastPathRoute.AmbiguousContact -> {
+            is DirectMessageFastPathOutcome.AssistantMessage -> {
                 conversationDao.insertMessage(
                     ConversationMessageEntity(
                         threadId = threadId,
                         role = "assistant",
-                        content = "Multiple contacts match \"${route.contactName}\": ${route.candidateLabels.joinToString(", ")}. Please specify which one."
+                        content = result.text
                     )
                 )
                 conversationDao.touchThread(threadId)
                 true
             }
-            is FastPathRoute.RequiresUiAutomation -> false
         }
-    }
-
-    private data class DirectMessageGoal(
-        val contact: String,
-        val channel: String,
-        val message: String
-    )
-
-    private fun parseDirectMessageGoal(raw: String): DirectMessageGoal? {
-        val trimmed = raw.trim()
-        val waMatch = Regex(
-            """^(?:message|text|dm|whatsapp|send\s+(?:a\s+)?whatsapp(?:\s+message)?\s+to)\s+([^\s]+)\s+(.+?)\s+(?:on|via)\s+whatsapp$""",
-            RegexOption.IGNORE_CASE
-        ).find(trimmed)
-        if (waMatch != null) {
-            return DirectMessageGoal(
-                contact = waMatch.groupValues[1].trim(),
-                channel = "whatsapp",
-                message = waMatch.groupValues[2].trim()
-            )
-        }
-        val waPrefixMatch = Regex(
-            """^whatsapp\s+([^\s]+)\s+(.+)$""",
-            RegexOption.IGNORE_CASE
-        ).find(trimmed)
-        if (waPrefixMatch != null) {
-            return DirectMessageGoal(
-                contact = waPrefixMatch.groupValues[1].trim(),
-                channel = "whatsapp",
-                message = waPrefixMatch.groupValues[2].trim()
-            )
-        }
-        return null
     }
 }
 

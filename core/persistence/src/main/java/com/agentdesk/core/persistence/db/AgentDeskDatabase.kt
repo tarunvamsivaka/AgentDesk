@@ -36,14 +36,12 @@ import com.agentdesk.core.persistence.entity.*
         SharedItemEntity::class,
         ExtractedEntityEntity::class,
         NoteEntity::class,
-        UserHabitEntity::class,
         CustomRuleEntity::class,
         CapturedMessageEntity::class,
         ExpenseEntryEntity::class,
         CommitmentEntity::class,
-        CompiledSkillEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 @TypeConverters(AppConverters::class)
@@ -60,12 +58,10 @@ abstract class AgentDeskDatabase : RoomDatabase() {
     abstract fun confirmationDao(): ConfirmationDao
     abstract fun noteDao(): NoteDao
     abstract fun conversationDao(): ConversationDao
-    abstract fun userHabitDao(): UserHabitDao
     abstract fun customRuleDao(): CustomRuleDao
     abstract fun capturedMessageDao(): CapturedMessageDao
     abstract fun expenseEntryDao(): ExpenseEntryDao
     abstract fun commitmentDao(): CommitmentDao
-    abstract fun compiledSkillDao(): CompiledSkillDao
 
     /**
      * Atomically clears all local user data across all tables in a single transaction.
@@ -82,7 +78,6 @@ abstract class AgentDeskDatabase : RoomDatabase() {
             auditDao().deleteAll()
             conversationDao().deleteAll()
             commandDao().deleteAll()
-            userHabitDao().deleteAll()
             confirmationDao().deleteAll()
             consentDao().deleteAll()
             consentDao().deleteAllUserProfiles()
@@ -98,7 +93,6 @@ abstract class AgentDeskDatabase : RoomDatabase() {
             capturedMessageDao().deleteAll()
             expenseEntryDao().deleteAll()
             commitmentDao().deleteAll()
-            compiledSkillDao().deleteAll()
         }
     }
 }

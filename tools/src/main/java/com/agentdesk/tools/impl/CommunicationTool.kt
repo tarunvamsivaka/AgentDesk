@@ -8,6 +8,7 @@ import com.agentdesk.tools.contact.ContactResolver
 import com.agentdesk.tools.contact.Resolution
 import com.agentdesk.tools.executor.ToolRequest
 import com.agentdesk.tools.executor.ToolResult
+import com.agentdesk.tools.messaging.FastPathMessageRouter
 import com.agentdesk.tools.registry.Tool
 import com.agentdesk.tools.registry.ToolCategory
 import com.agentdesk.tools.registry.ToolDefinition
@@ -67,8 +68,18 @@ class CommunicationTool private constructor(
     }
 
     private suspend fun draftSms(params: Map<String, String>): ToolResult {
+        val channel = params["channel"]?.trim()?.lowercase().orEmpty()
+        if (channel.isNotEmpty() && channel != "sms" && channel != "whatsapp") {
+            return ToolResult.Error("draft_sms", "Unsupported messaging channel: $channel.")
+        }
         val deepLinkUri = params["deep_link_uri"]?.trim()
+        if (channel == "whatsapp" && deepLinkUri.isNullOrBlank()) {
+            return ToolResult.Error("draft_sms", "WhatsApp requires a validated compose link.")
+        }
         if (!deepLinkUri.isNullOrBlank()) {
+            if (!matchesConfirmedComposeLink(params)) {
+                return ToolResult.Error("draft_sms", "Compose link does not match the confirmed recipient, channel, or message.")
+            }
             val contactLabel = params["contact"] ?: params["recipient"] ?: "contact"
             val parsedUri = Uri.parse(deepLinkUri)
             val isSafeWhatsApp = parsedUri.scheme.equals("https", ignoreCase = true) &&
@@ -126,6 +137,23 @@ class CommunicationTool private constructor(
         }
         appContext?.startActivity(intent)
         return ToolResult.Success("draft_sms", "SMS draft opened for $contact ($number). Tap Send to deliver.")
+    }
+
+    internal fun matchesConfirmedComposeLink(params: Map<String, String>): Boolean {
+        val channel = params["channel"]?.trim()?.lowercase() ?: return false
+        val recipient = params["phone_number"]?.trim()?.takeIf { it.isNotBlank() }
+            ?: params["contact"]?.trim()
+            ?: return false
+        if (!CONFIRMED_PHONE_REGEX.matches(recipient)) return false
+        val body = params["body"] ?: return false
+        if (params["message"]?.let { it != body } == true) return false
+        val encoded = FastPathMessageRouter.urlEncode(body)
+        val expected = when (channel) {
+            "whatsapp" -> "https://api.whatsapp.com/send?phone=${recipient.removePrefix("+")}&text=$encoded"
+            "sms" -> "smsto:$recipient?body=$encoded"
+            else -> return false
+        }
+        return params["deep_link_uri"] == expected
     }
 
     private suspend fun openDialer(params: Map<String, String>): ToolResult {
@@ -190,5 +218,9 @@ class CommunicationTool private constructor(
         }
         appContext?.startActivity(intent)
         return ToolResult.Success("draft_email", "Email draft opened for $recipient.")
+    }
+
+    companion object {
+        private val CONFIRMED_PHONE_REGEX = Regex("\\+?[0-9]{3,15}")
     }
 }

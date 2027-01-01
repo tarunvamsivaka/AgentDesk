@@ -25,7 +25,7 @@ class MigrationUnitTest {
     @Test
     fun testAllMigrationsDefinedInSequence() {
         val migrations = Migrations.ALL_MIGRATIONS
-        assertEquals(19, migrations.size)
+        assertEquals(20, migrations.size)
 
         assertEquals(1, migrations[0].startVersion)
         assertEquals(2, migrations[0].endVersion)
@@ -83,6 +83,9 @@ class MigrationUnitTest {
 
         assertEquals(15, migrations[18].startVersion)
         assertEquals(16, migrations[18].endVersion)
+
+        assertEquals(16, migrations[19].startVersion)
+        assertEquals(17, migrations[19].endVersion)
     }
 
     @Test
@@ -106,6 +109,7 @@ class MigrationUnitTest {
         assertNotNull(Migrations.MIGRATION_7_10)
         assertNotNull(Migrations.MIGRATION_14_15)
         assertNotNull(Migrations.MIGRATION_15_16)
+        assertNotNull(Migrations.MIGRATION_16_17)
     }
 
     @Test
@@ -290,6 +294,15 @@ class MigrationUnitTest {
         }
         // Idempotent re-run of 15->16 must not fail
         Migrations.MIGRATION_15_16.migrate(db)
+
+        // Running 16->17 must drop orphaned user_habit_stats and compiled_skills tables while keeping active tables
+        Migrations.MIGRATION_16_17.migrate(db)
+        assertFalse("user_habit_stats table must be dropped after 16->17", db.hasTable("user_habit_stats"))
+        assertFalse("compiled_skills table must be dropped after 16->17", db.hasTable("compiled_skills"))
+        assertTrue("expense_entries table must be preserved after 16->17", db.hasTable("expense_entries"))
+        assertTrue("commitments table must be preserved after 16->17", db.hasTable("commitments"))
+        // Idempotent re-run of 16->17 must not fail
+        Migrations.MIGRATION_16_17.migrate(db)
     }
 
     /**

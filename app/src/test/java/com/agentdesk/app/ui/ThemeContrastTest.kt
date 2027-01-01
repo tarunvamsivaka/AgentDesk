@@ -38,11 +38,11 @@ class ThemeContrastTest {
 
     @Test
     fun testWisprFlowPaletteTokens() {
-        assertEquals(Color(0xFF0F172A), WisprBackground)
-        assertEquals(Color(0xFF1E293B), WisprSurface)
-        assertEquals(Color(0xFF22C55E), WisprAccent)
-        assertEquals(Color(0xFFF8FAFC), WisprTextPrimary)
-        assertEquals(Color(0xFF475569), WisprBorder)
+        assertEquals(Color(0xFF131314), WisprBackground)
+        assertEquals(Color(0xFF1E1F20), WisprSurface)
+        assertEquals(Color(0xFFA8C7FA), WisprAccent)
+        assertEquals(Color(0xFFFFFFFF), WisprTextPrimary)
+        assertEquals(Color(0xFF5E5E5E), WisprBorder)
     }
 
     @Test

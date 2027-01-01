@@ -114,9 +114,6 @@ object PersistenceModule {
     fun provideConversationDao(db: AgentDeskDatabase): ConversationDao = db.conversationDao()
 
     @Provides
-    fun provideUserHabitDao(db: AgentDeskDatabase): UserHabitDao = db.userHabitDao()
-
-    @Provides
     @Singleton
     fun provideUserDataCleaner(db: AgentDeskDatabase): UserDataCleaner = DatabaseUserDataCleaner(db)
 
@@ -131,7 +128,4 @@ object PersistenceModule {
 
     @Provides
     fun provideCommitmentDao(db: AgentDeskDatabase): CommitmentDao = db.commitmentDao()
-
-    @Provides
-    fun provideCompiledSkillDao(db: AgentDeskDatabase): CompiledSkillDao = db.compiledSkillDao()
 }

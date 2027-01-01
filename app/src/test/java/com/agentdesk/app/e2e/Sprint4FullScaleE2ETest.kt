@@ -15,6 +15,7 @@ import com.agentdesk.knowledge.commitments.MessageCommitmentExtractor
 import com.agentdesk.knowledge.ledger.ReceiptBillParser
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,7 +28,7 @@ import java.io.File
  * - All 10 Wave 1–3 offline chat intents execute through CommandGateway + PolicyEngine + Audit chain.
  * - Adaptive 4-destination navigation and 10-card Offline Tools Hub stay synchronized with tool IDs.
  * - Share Sheet offline action classifier routes phishing, UPI receipts, and deadlines deterministically.
- * - Exported encrypted Room v16 schema JSON contains expense_entries, commitments, and compiled_skills.
+ * - Exported encrypted Room v17 schema JSON contains expense_entries and commitments and drops dead tables.
  */
 class Sprint4FullScaleE2ETest {
 
@@ -102,7 +103,7 @@ class Sprint4FullScaleE2ETest {
     }
 
     @Test
-    fun `share sheet classifier and Room v16 schema meet release gate`() {
+    fun `share sheet classifier and Room v17 schema meet release gate`() {
         val classifier = ShareTextActionClassifier(
             scamTextGuard = ScamTextGuard(),
             receiptBillParser = ReceiptBillParser(),
@@ -122,15 +123,16 @@ class Sprint4FullScaleE2ETest {
         )
 
         val root = findProjectRoot()
-        val schema16 = File(
+        val schema17 = File(
             root,
-            "core/persistence/schemas/com.agentdesk.core.persistence.db.AgentDeskDatabase/16.json"
+            "core/persistence/schemas/com.agentdesk.core.persistence.db.AgentDeskDatabase/17.json"
         )
-        assertTrue("Exported Room schema v16 must exist at ${schema16.absolutePath}", schema16.exists())
-        val schemaText = schema16.readText()
-        assertTrue("Schema v16 must include expense_entries", schemaText.contains("expense_entries"))
-        assertTrue("Schema v16 must include commitments", schemaText.contains("commitments"))
-        assertTrue("Schema v16 must include compiled_skills", schemaText.contains("compiled_skills"))
+        assertTrue("Exported Room schema v17 must exist at ${schema17.absolutePath}", schema17.exists())
+        val schemaText = schema17.readText()
+        assertTrue("Schema v17 must include expense_entries", schemaText.contains("expense_entries"))
+        assertTrue("Schema v17 must include commitments", schemaText.contains("commitments"))
+        assertFalse("Schema v17 must drop orphaned user_habit_stats", schemaText.contains("user_habit_stats"))
+        assertFalse("Schema v17 must drop unwired compiled_skills", schemaText.contains("compiled_skills"))
     }
 
     private fun findProjectRoot(): File {

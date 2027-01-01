@@ -428,7 +428,7 @@ class Tier1FeatureCoverageTest {
     @Test
     fun testF18_macrobenchmarkAndProfilingHarness() {
         val root = findProjectRoot()
-        val benchmarkDoc = File(root, "docs/DEVICE_BENCHMARK_PROTOCOL.md")
+        val benchmarkDoc = File(root, "docs/release/DEVICE_BENCHMARK_PROTOCOL.md")
         assertTrue("Benchmark protocol must exist", benchmarkDoc.exists())
         val docContent = benchmarkDoc.readText()
         assertTrue(docContent.contains("Cold Start") || docContent.contains("Startup"))
@@ -498,7 +498,7 @@ class Tier1FeatureCoverageTest {
     @Test
     fun testF23_googlePlayDataSafetySpecification() {
         val root = findProjectRoot()
-        val checklist = File(root, "docs/ANDROID_PRODUCTION_CHECKLIST.md")
+        val checklist = File(root, "docs/release/ANDROID_PRODUCTION_CHECKLIST.md")
         assertTrue("Production checklist must exist", checklist.exists())
         val content = checklist.readText()
         assertTrue(content.contains("Data Safety") || content.contains("Zero Cloud Egress"))
