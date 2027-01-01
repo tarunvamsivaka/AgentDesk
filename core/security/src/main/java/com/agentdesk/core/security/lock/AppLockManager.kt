@@ -1,9 +1,7 @@
 package com.agentdesk.core.security.lock
 
 import android.content.Context
-import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -27,10 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Base64
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,7 +39,7 @@ import javax.inject.Singleton
  * - Brute-Force & Denial-of-Service Defense:
  *   - Failed attempt counter persisted in DataStore.
  *   - Exponential lockout delay: after 5 failed attempts, enforces exponential backoff
- *     (30s at 5 attempts, doubling with each subsequent failure up to ~32 minutes).
+ *     (30s at 5 attempts, doubling with each subsequent failure up to 15 minutes).
  *   - Fast rejection while locked out without executing CPU-bound PBKDF2.
  * - Constant-Time Verification: [MessageDigest.isEqual] prevents timing oracle leakage.
  * - Biometric Hardware Binding: Biometric authentication is cryptographically bound to
@@ -152,10 +147,8 @@ class AppLockManager internal constructor(
                     cachedLockoutUntilEpochMs = lockoutUntil
                     _lockoutUntilFlow.value = lockoutUntil
 
-                    val storedBoot = prefs[BOOT_ID_KEY] ?: ""
-                    cachedBootId = storedBoot
-                    val storedWall = prefs[WALL_CLOCK_DEADLINE_KEY]?.toLongOrNull() ?: 0L
-                    cachedWallClockDeadline = storedWall
+                    cachedBootId = prefs[BOOT_ID_KEY] ?: ""
+                    cachedWallClockDeadline = prefs[WALL_CLOCK_DEADLINE_KEY]?.toLongOrNull() ?: 0L
 
                     if (isFirstEmission) {
                         isFirstEmission = false
@@ -169,7 +162,6 @@ class AppLockManager internal constructor(
                     }
                 }
             } catch (_: Exception) {
-                // Fail-closed: never silently unlock on DataStore read errors
                 if (_lockState.value == AppLockState.LOADING) {
                     _lockState.value = AppLockState.LOCKED
                 }
@@ -235,14 +227,8 @@ class AppLockManager internal constructor(
     fun unlock() { _lockState.value = AppLockState.UNLOCKED }
     fun isLocked(): Boolean = _lockState.value == AppLockState.LOCKED
 
-    /**
-     * Returns true if the user is currently in a lockout period due to excessive failed attempts.
-     */
     fun isLockedOut(): Boolean = getRemainingLockoutMillis() > 0L
 
-    /**
-     * Returns remaining lockout time in milliseconds, or 0 if not locked out.
-     */
     fun getRemainingLockoutMillis(): Long {
         val storedBoot = cachedBootId
         val currentBoot = bootIdProvider()
@@ -256,17 +242,13 @@ class AppLockManager internal constructor(
         return if (remaining > 0L) remaining.coerceAtMost(MAX_LOCKOUT_MS) else 0L
     }
 
-    /**
-     * Returns current count of consecutive failed unlock attempts.
-     */
     fun getFailedAttempts(): Int = cachedFailedAttempts
 
     /**
      * Verifies the submitted PIN against the persisted PBKDF2 hash.
-     * Enforces slow KDF (100,000 rounds), constant-time comparison, and exponential lockout.
+     * Enforces slow KDF (600,000 rounds), constant-time comparison, and exponential lockout.
      */
     suspend fun verifyPin(pin: String): VerifyPinResult = pinVerifyMutex.withLock {
-        // Fast rejection if currently locked out
         if (isLockedOut()) {
             return@withLock VerifyPinResult.LockedOut(getRemainingLockoutMillis())
         }
@@ -278,7 +260,6 @@ class AppLockManager internal constructor(
         var computedLegacy: ByteArray? = null
 
         try {
-            // Compute 600,000-iteration PBKDF2 hash
             computedCurrent = withContext(Dispatchers.Default) {
                 pbkdf2(pin, salt, PBKDF2_ITERATIONS)
             }
@@ -287,9 +268,7 @@ class AppLockManager internal constructor(
                 return@withLock VerifyPinResult.Unlocked
             }
 
-            // Only test legacy iteration counts when the stored hash predates KDF_ITERATIONS_KEY
             if (storedIterations == null || storedIterations != PBKDF2_ITERATIONS) {
-                // Backward compatibility: check legacy 100,000-round hash
                 computed100k = withContext(Dispatchers.Default) {
                     pbkdf2(pin, salt, PBKDF2_ITERATIONS_100K)
                 }
@@ -299,7 +278,6 @@ class AppLockManager internal constructor(
                     return@withLock VerifyPinResult.Unlocked
                 }
 
-                // Backward compatibility: check legacy 10,000-round hash
                 computedLegacy = withContext(Dispatchers.Default) {
                     pbkdf2(pin, salt, LEGACY_PBKDF2_ITERATIONS)
                 }
@@ -317,7 +295,6 @@ class AppLockManager internal constructor(
             salt.fill(0)
         }
 
-        // Verification failed — increment failed attempts and evaluate lockout
         val newCount = handleFailedAttempt()
         return@withLock if (isLockedOut()) {
             VerifyPinResult.LockedOut(getRemainingLockoutMillis())
@@ -328,19 +305,7 @@ class AppLockManager internal constructor(
     }
 
     private suspend fun handleSuccessfulAuth() {
-        cachedFailedAttempts = 0
-        cachedLockoutUntilEpochMs = 0L
-        cachedBootId = ""
-        cachedWallClockDeadline = 0L
-        _failedAttemptsFlow.value = 0
-        _lockoutUntilFlow.value = 0L
-
-        dataStore.edit { prefs ->
-            prefs[FAILED_ATTEMPTS_KEY] = "0"
-            prefs[LOCKOUT_UNTIL_KEY] = "0"
-            prefs.remove(BOOT_ID_KEY)
-            prefs.remove(WALL_CLOCK_DEADLINE_KEY)
-        }
+        resetLockout()
         unlock()
     }
 
@@ -401,34 +366,11 @@ class AppLockManager internal constructor(
         }
     }
 
-    fun isBiometricAvailable(): Boolean {
-        val ctx = context ?: return false
-        val manager = BiometricManager.from(ctx)
-        return manager.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG
-                    or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        ) == BiometricManager.BIOMETRIC_SUCCESS
-    }
+    fun isBiometricAvailable(): Boolean = BiometricAuthLauncher.isBiometricAvailable(context)
 
-    /**
-     * Initializes and returns a [BiometricPrompt.CryptoObject] bound to the hardware master key cipher.
-     * Returns null if biometric cipher creation fails or biometrics are not enrolled.
-     */
-    fun createBiometricCryptoObject(): BiometricPrompt.CryptoObject? {
-        val ksm = keyStoreManager ?: (context?.let { KeyStoreManager(it) }) ?: KeyStoreManager(null)
-        return try {
-            val cipher = ksm.getBiometricCipher() ?: return null
-            BiometricPrompt.CryptoObject(cipher)
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    fun createBiometricCryptoObject(): BiometricPrompt.CryptoObject? =
+        BiometricAuthLauncher.createBiometricCryptoObject(context, keyStoreManager)
 
-    /**
-     * Launches biometric authentication bound to the hardware cipher.
-     * Must be called from a FragmentActivity context. Gracefully falls back to
-     * device credential authentication if hardware biometric cipher is unavailable.
-     */
     fun authenticate(
         activity: FragmentActivity,
         onSuccess: () -> Unit,
@@ -443,10 +385,6 @@ class AppLockManager internal constructor(
         authenticate(activity, cryptoObject, onSuccess, onFailure, onError)
     }
 
-    /**
-     * Launches biometric authentication bound to the specified [BiometricPrompt.CryptoObject].
-     * If [cryptoObject] is null, falls back to credential authentication without cipher wrapping.
-     */
     internal fun checkBiometricLockoutGuard(onError: (String) -> Unit): Boolean {
         if (isLockedOut()) {
             val remainingSeconds = (getRemainingLockoutMillis() + 999L) / 1000L
@@ -464,66 +402,26 @@ class AppLockManager internal constructor(
         onError: (String) -> Unit
     ) {
         if (!checkBiometricLockoutGuard(onError)) return
-        val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    if (cryptoObject != null) {
-                        val cipher = result.cryptoObject?.cipher
-                        val cryptoVerified = try {
-                            cipher != null && cipher.doFinal(BIOMETRIC_CHALLENGE).isNotEmpty()
-                        } catch (_: Throwable) {
-                            false
-                        }
-                        if (!cryptoVerified) {
-                            coroutineScope.launch {
-                                handleFailedAttempt()
-                            }
-                            onFailure()
-                            return
-                        }
-                    }
-                    coroutineScope.launch {
-                        handleSuccessfulAuth()
-                    }
-                    unlock()
-                    onSuccess()
-                }
-                override fun onAuthenticationFailed() {
-                    coroutineScope.launch {
-                        handleFailedAttempt()
-                    }
-                    onFailure()
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    onError(errString.toString())
-                }
-            }
+        BiometricAuthLauncher.authenticate(
+            activity = activity,
+            cryptoObject = cryptoObject,
+            onAuthSucceeded = {
+                coroutineScope.launch { handleSuccessfulAuth() }
+                unlock()
+                onSuccess()
+            },
+            onAuthFailed = {
+                coroutineScope.launch { handleFailedAttempt() }
+                onFailure()
+            },
+            onError = onError
         )
-        val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock AgentDesk")
-            .setSubtitle("Confirm your identity to continue")
-
-        if (cryptoObject != null) {
-            builder.setNegativeButtonText("Use PIN")
-            builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            prompt.authenticate(builder.build(), cryptoObject)
-        } else {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG
-                        or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            prompt.authenticate(builder.build())
-        }
     }
 
     private suspend fun readEnabledPref(): Boolean {
         return try {
             dataStore.data.first()[ENABLED_KEY] == "true"
         } catch (_: Exception) {
-            // Fail-closed if lock was already known to be enabled
             appLockEnabled
         }
     }
@@ -544,20 +442,7 @@ class AppLockManager internal constructor(
         pin: String,
         salt: ByteArray,
         iterations: Int = PBKDF2_ITERATIONS
-    ): ByteArray {
-        val chars = pin.toCharArray()
-        val spec = PBEKeySpec(chars, salt, iterations, KEY_BITS)
-        var encoded: ByteArray? = null
-        return try {
-            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            encoded = factory.generateSecret(spec).encoded
-            encoded.copyOf()
-        } finally {
-            spec.clearPassword()
-            chars.fill('\u0000')
-            encoded?.fill(0)
-        }
-    }
+    ): ByteArray = PinCryptoHelper.pbkdf2(pin, salt, iterations)
 
     companion object {
         const val APP_LOCK_STORE_FILE = "app_lock_security"
@@ -570,49 +455,24 @@ class AppLockManager internal constructor(
         val BOOT_ID_KEY = stringPreferencesKey("pin_lockout_boot_id")
         val WALL_CLOCK_DEADLINE_KEY = stringPreferencesKey("pin_lockout_wall_clock_ms")
 
-        private val BIOMETRIC_CHALLENGE = "AGENTDESK_BIOMETRIC_UNLOCK_V1".toByteArray(Charsets.UTF_8)
-
-        const val SALT_BYTES = 16
-        const val PBKDF2_ITERATIONS = 600_000
-        const val PBKDF2_ITERATIONS_100K = 100_000
-        const val LEGACY_PBKDF2_ITERATIONS = 10_000
-        const val KEY_BITS = 256
+        const val SALT_BYTES = PinCryptoHelper.SALT_BYTES
+        const val PBKDF2_ITERATIONS = PinCryptoHelper.PBKDF2_ITERATIONS
+        const val PBKDF2_ITERATIONS_100K = PinCryptoHelper.PBKDF2_ITERATIONS_100K
+        const val LEGACY_PBKDF2_ITERATIONS = PinCryptoHelper.LEGACY_PBKDF2_ITERATIONS
+        const val KEY_BITS = PinCryptoHelper.KEY_BITS
 
         const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
-        const val BASE_LOCKOUT_MS = 30_000L // 30 seconds
-        const val MAX_LOCKOUT_MS = 15 * 60 * 1000L // 15 minutes max lockout
+        const val BASE_LOCKOUT_MS = 30_000L
+        const val MAX_LOCKOUT_MS = 15 * 60 * 1000L
 
-        const val MIN_PIN_LENGTH = 6
-        const val MAX_PIN_LENGTH = 8
+        const val MIN_PIN_LENGTH = PinCryptoHelper.MIN_PIN_LENGTH
+        const val MAX_PIN_LENGTH = PinCryptoHelper.MAX_PIN_LENGTH
 
-        fun isValidPin(pin: String): Boolean {
-            return pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }
-        }
+        fun isValidPin(pin: String): Boolean = PinCryptoHelper.isValidPin(pin)
 
-        fun readSystemBootId(context: Context? = null): String {
-            if (context != null) {
-                try {
-                    val bootCount = android.provider.Settings.Global.getInt(
-                        context.contentResolver,
-                        android.provider.Settings.Global.BOOT_COUNT,
-                        -1
-                    )
-                    if (bootCount >= 0) return "boot_count_$bootCount"
-                } catch (_: Throwable) {
-                    // Fall through to procfs / JVM fallback
-                }
-            }
-            return try {
-                val file = java.io.File("/proc/sys/kernel/random/boot_id")
-                if (file.exists()) file.readText().trim() else "system_boot_id"
-            } catch (_: Throwable) {
-                "system_boot_id"
-            }
-        }
+        fun readSystemBootId(context: Context? = null): String = PinCryptoHelper.readSystemBootId(context)
 
-        private val secureRandom = SecureRandom()
-
-        fun generateSalt(): ByteArray = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+        fun generateSalt(): ByteArray = PinCryptoHelper.generateSalt()
     }
 }
 
