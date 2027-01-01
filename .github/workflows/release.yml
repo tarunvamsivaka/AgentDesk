@@ -78,6 +78,12 @@ jobs:
 
       - name: Stage 2 - Execute Strict Release Gate Verification Script
         run: |
+          APKSIGNER_BIN=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -1)
+          if [ -z "$APKSIGNER_BIN" ]; then
+            echo "[!] ERROR: apksigner binary not found in ANDROID_HOME/build-tools!"
+            exit 1
+          fi
+          export PATH="$(dirname "$APKSIGNER_BIN"):${PATH}"
           chmod +x scripts/verify_release_gate.sh
           ./scripts/verify_release_gate.sh
 
