@@ -28,12 +28,23 @@ fun ConfirmationDialog(
     val actionTitle = actionTitleFor(pending.command.intentName)
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
-            Text(
-                text = stringResource(R.string.confirmation_dialog_title, actionTitle),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() }
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                ) {}
+                Text(
+                    text = stringResource(R.string.confirmation_dialog_title, actionTitle),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
         },
         text = {
             Column(
@@ -42,7 +53,8 @@ fun ConfirmationDialog(
             ) {
                 Text(
                     text = pending.prompt,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (pending.command.entities.isNotEmpty()) {
                     ConfirmationParameterCard(
@@ -55,6 +67,7 @@ fun ConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             ) {
                 Text(stringResource(R.string.confirmation_proceed))
@@ -63,6 +76,7 @@ fun ConfirmationDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             ) {
                 Text(stringResource(R.string.confirmation_cancel))
@@ -83,13 +97,17 @@ fun ConfirmationParameterCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = stringResource(R.string.confirmation_parameters_title),

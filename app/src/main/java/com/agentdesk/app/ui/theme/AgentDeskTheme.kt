@@ -21,16 +21,16 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 /**
- * Wispr Flow Dark Console Color Scheme
+ * Obsidian Orbit Dark Color Scheme
  */
 val WisprDarkColorScheme = darkColorScheme(
     primary = WisprAccent,
     onPrimary = WisprBackground,
-    primaryContainer = WisprSurface,
-    onPrimaryContainer = WisprAccent,
+    primaryContainer = WisprCyanDim,
+    onPrimaryContainer = WisprCyan,
     secondary = WisprCyan,
     onSecondary = WisprBackground,
-    secondaryContainer = WisprCyanDim,
+    secondaryContainer = WisprSurfaceHigh,
     onSecondaryContainer = WisprTextPrimary,
     background = WisprBackground,
     onBackground = WisprTextPrimary,
@@ -39,97 +39,139 @@ val WisprDarkColorScheme = darkColorScheme(
     surfaceVariant = WisprSurface,
     onSurfaceVariant = WisprTextSecondary,
     surfaceContainer = WisprSurface,
-    surfaceContainerHigh = WisprSurfaceHigh,
+    surfaceContainerLow = WisprSurface,
+    surfaceContainerHigh = WisprSurfaceVariant,
+    surfaceContainerHighest = WisprSurfaceHigh,
     outline = WisprBorder,
-    outlineVariant = WisprBorderSubtle,
+    outlineVariant = WisprBorder,
     error = WisprError,
-    onError = WisprBackground,
+    onError = Color.White,
     errorContainer = WisprErrorContainer,
     onErrorContainer = WisprOnErrorContainer
 )
 
 /**
- * Wispr Flow Light Console Color Scheme (high-contrast fallback)
+ * Swiss Tactile OS Light Color Scheme
  */
 val WisprLightColorScheme = lightColorScheme(
     primary = WisprLightPrimary,
     onPrimary = Color.White,
-    primaryContainer = WisprLightSurfaceVariant,
+    primaryContainer = Color(0xFFE8F0FF),
     onPrimaryContainer = WisprLightPrimary,
-    secondary = WisprCyanDim,
+    secondary = WisprLightPrimary,
     onSecondary = Color.White,
+    secondaryContainer = WisprLightSurface,
+    onSecondaryContainer = WisprLightTextPrimary,
     background = WisprLightBackground,
     onBackground = WisprLightTextPrimary,
-    surface = WisprLightSurface,
+    surface = WisprLightBackground,
     onSurface = WisprLightTextPrimary,
     surfaceVariant = WisprLightSurfaceVariant,
     onSurfaceVariant = WisprLightTextSecondary,
     surfaceContainer = WisprLightSurface,
+    surfaceContainerLow = WisprLightSurface,
+    surfaceContainerHigh = Color(0xFFECEFF4),
     outline = WisprLightBorder,
-    error = WisprError,
-    onError = Color.White
+    outlineVariant = WisprLightBorder,
+    error = WisprLightError,
+    onError = Color.White,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF991B1B)
 )
 
 /**
- * Developer console typography featuring monospace elements for code and technical data.
+ * Swiss Tactile geometric sans-serif typography with crisp negative headline tracking.
  */
 val WisprTypography = Typography(
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
-        lineHeight = 36.sp,
-        letterSpacing = 0.sp
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.5).sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
-        letterSpacing = 0.sp
+        letterSpacing = (-0.25).sp
     ),
     titleMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = 0.15.sp
+        letterSpacing = (-0.15).sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.1).sp
     ),
     bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
-        letterSpacing = 0.25.sp
+        letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.25.sp
+        letterSpacing = 0.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.1.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.1.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.2.sp
     )
 )
 
 /**
- * AgentDesk theme composable applying Wispr Flow styling and edge-to-edge system bars.
+ * AgentDesk theme composable applying Swiss Tactile OS (Light) and Obsidian Orbit (Dark)
+ * styling with edge-to-edge system bar appearance.
  */
 @Composable
 fun AgentDeskTheme(
@@ -160,7 +202,7 @@ fun AgentDeskTheme(
  */
 fun Modifier.accessibleFocusRing(
     ringColor: Color = WisprAccent,
-    shape: Shape = RoundedCornerShape(8.dp)
+    shape: Shape = RoundedCornerShape(12.dp)
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     this

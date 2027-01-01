@@ -202,14 +202,43 @@ private fun ToolHubCard(
     tool: OfflineToolCardItem,
     onClick: () -> Unit
 ) {
+    val isGuardFocal = tool.toolId == "scam_check"
+    val containerColor = if (isGuardFocal) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val titleColor = if (isGuardFocal) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = if (isGuardFocal) {
+        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val badgeColor = if (isGuardFocal) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
     Card(
         onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = if (isGuardFocal) {
+            null
+        } else {
+            androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant
+            )
+        },
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 112.dp)
+            .defaultMinSize(minHeight = 116.dp)
             .accessibleTouchTarget()
             .accessibleFocusRing()
             .semantics {
@@ -217,7 +246,7 @@ private fun ToolHubCard(
             }
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
@@ -225,15 +254,15 @@ private fun ToolHubCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Build,
+                    imageVector = if (isGuardFocal) Icons.Default.Shield else Icons.Default.Build,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = badgeColor,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = tool.category.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = badgeColor,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -241,12 +270,12 @@ private fun ToolHubCard(
                 text = tool.title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = titleColor
             )
             Text(
                 text = tool.subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = subtitleColor
             )
         }
     }
