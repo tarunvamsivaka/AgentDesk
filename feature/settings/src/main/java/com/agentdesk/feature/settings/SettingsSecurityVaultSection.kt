@@ -50,7 +50,17 @@ internal fun AppLockCard(
     appLockEnabled: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -66,7 +76,7 @@ internal fun AppLockCard(
                 Text(
                     text = stringResource(R.string.settings_app_lock_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = if (appLockEnabled) {
@@ -87,6 +97,11 @@ internal fun AppLockCard(
             Switch(
                 checked = appLockEnabled,
                 onCheckedChange = onToggle,
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.background,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                ),
                 modifier = Modifier.semantics {
                     stateDescription = appLockStateDesc
                     contentDescription = appLockContentDesc
@@ -107,7 +122,12 @@ internal fun VaultBackupCard(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.semantics { heading() }
     )
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -115,7 +135,7 @@ internal fun VaultBackupCard(
                 Text(
                     text = stringResource(R.string.settings_vault_offline_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Text(
@@ -127,6 +147,7 @@ internal fun VaultBackupCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onExportClick,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -137,6 +158,7 @@ internal fun VaultBackupCard(
                 }
                 OutlinedButton(
                     onClick = onRestoreClick,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -259,6 +281,8 @@ internal fun CloudSyncCard() {
             .semantics(mergeDescendants = true) {
                 contentDescription = "Cloud Sync: Disabled — AgentDesk is local-first. No data leaves your device."
             },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         )

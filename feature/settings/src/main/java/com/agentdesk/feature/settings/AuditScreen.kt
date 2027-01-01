@@ -170,6 +170,8 @@ private fun AuditRow(event: AuditEventEntity) {
             .semantics(mergeDescendants = true) {
                 contentDescription = desc
             },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         )
@@ -220,6 +222,8 @@ private fun RejectedRow(decision: PolicyDecisionEntity) {
             .semantics(mergeDescendants = true) {
                 contentDescription = desc
             },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer
         )

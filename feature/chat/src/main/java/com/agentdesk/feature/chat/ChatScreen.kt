@@ -183,6 +183,11 @@ fun ChatScreen(
                         }
                     }
                 }
+                item(key = "home_bento_grid", contentType = "bento") {
+                    HomeQuickBentoGrid(
+                        onPromptSelected = { viewModel.onInputChanged(it) }
+                    )
+                }
             }
 
             items(
@@ -488,22 +493,129 @@ private fun InputBar(
             maxLines = 4
         )
         Spacer(Modifier.width(8.dp))
-        IconButton(
-            onClick = onSend,
-            enabled = isEnabled && text.isNotBlank()
+        val canSend = isEnabled && text.isNotBlank()
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+            border = if (canSend) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            if (!isEnabled) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send message"
-                )
+            IconButton(
+                onClick = onSend,
+                enabled = canSend
+            ) {
+                if (!isEnabled) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send message",
+                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickBentoGrid(
+    onPromptSelected: (String) -> Unit
+) {
+    val alarmPrompt = stringResource(R.string.chat_chip_set_alarm_prompt)
+    val remindPrompt = stringResource(R.string.chat_chip_add_reminder_prompt)
+    val messagePrompt = stringResource(R.string.chat_chip_send_message_prompt)
+    val guardPrompt = stringResource(R.string.chat_chip_scam_check_prompt)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeBentoTile(
+                title = "Alarm",
+                subtitle = "Quick wake-up or timer",
+                onClick = { onPromptSelected(alarmPrompt) },
+                modifier = Modifier.weight(1f)
+            )
+            HomeBentoTile(
+                title = "Remind",
+                subtitle = "Save a local reminder",
+                onClick = { onPromptSelected(remindPrompt) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeBentoTile(
+                title = "Message",
+                subtitle = "Draft & confirm before send",
+                onClick = { onPromptSelected(messagePrompt) },
+                modifier = Modifier.weight(1f)
+            )
+            HomeBentoTile(
+                title = "Guard",
+                subtitle = "Offline scam & link check",
+                accent = true,
+                onClick = { onPromptSelected(guardPrompt) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeBentoTile(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        border = if (accent) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(
+            containerColor = if (accent) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+        ),
+        modifier = modifier.defaultMinSize(minHeight = 96.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (accent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (accent) {
+                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
         }
     }
 }

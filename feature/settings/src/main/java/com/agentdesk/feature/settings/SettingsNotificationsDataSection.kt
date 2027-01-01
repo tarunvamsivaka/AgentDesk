@@ -62,9 +62,19 @@ internal fun ConsentDashboardCard(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.semantics { heading() }
     )
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
-            CONSENT_ITEMS.forEach { (key, label) ->
+            CONSENT_ITEMS.forEachIndexed { index, (key, label) ->
                 val record = consents.firstOrNull { it.consentKey == key }
                 val granted = record?.state == ConsentState.GRANTED
                 val stateText = when (record?.state) {
@@ -75,7 +85,7 @@ internal fun ConsentDashboardCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -111,10 +121,21 @@ internal fun ConsentDashboardCard(
                                 onSetConsent(key, false)
                             }
                         },
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.background,
+                            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        ),
                         modifier = Modifier.semantics {
                             stateDescription = stateText
                             contentDescription = "$label switch, currently $stateText"
                         }
+                    )
+                }
+                if (index < CONSENT_ITEMS.lastIndex) {
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
                     )
                 }
             }
@@ -131,7 +152,17 @@ internal fun SuperAgentOptInCard(
     onPurgeCapturedMessages: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -157,7 +188,8 @@ internal fun SuperAgentOptInCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Quick-reply helper for messages",
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Lets you reply to incoming chats faster without switching apps.",
@@ -168,6 +200,11 @@ internal fun SuperAgentOptInCard(
                 Switch(
                     checked = notificationCaptureEnabled,
                     onCheckedChange = onToggleNotificationCapture,
+                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.background,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier.semantics {
                         contentDescription = "Toggle quick-reply helper for messages"
                     }
@@ -201,6 +238,7 @@ internal fun SuperAgentOptInCard(
 
             OutlinedButton(
                 onClick = onOpenNotificationAccessSettings,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -210,6 +248,7 @@ internal fun SuperAgentOptInCard(
 
             OutlinedButton(
                 onClick = onPurgeCapturedMessages,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
