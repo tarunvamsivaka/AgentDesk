@@ -53,6 +53,8 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var sharedItemHandler: SharedItemHandler
 
+    private val pendingInitialPrompt = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -62,6 +64,7 @@ class MainActivity : FragmentActivity() {
 
         // Publish dynamic shortcuts
         ShortcutHelper.publishDynamicShortcuts(this)
+        captureInitialPrompt(intent)
 
         setContent {
             AgentDeskTheme {
@@ -70,12 +73,26 @@ class MainActivity : FragmentActivity() {
                     consentDao = consentDao,
                     sharedItemHandler = sharedItemHandler,
                     activity = this,
+                    initialPrompt = pendingInitialPrompt.value,
+                    onInitialPromptConsumed = { pendingInitialPrompt.value = null },
                     onUpdateWindowSecure = { isSecure ->
                         updateWindowSecureFlag(isSecure)
                     }
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureInitialPrompt(intent)
+    }
+
+    private fun captureInitialPrompt(sourceIntent: Intent?) {
+        val prompt = extractInitialPrompt(sourceIntent) ?: return
+        pendingInitialPrompt.value = prompt
+        sourceIntent?.removeExtra(EXTRA_INITIAL_PROMPT)
     }
 
     private var stoppedTimestamp: Long = 0L
@@ -109,6 +126,16 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    companion object {
+        const val EXTRA_INITIAL_PROMPT = "EXTRA_INITIAL_PROMPT"
+
+        internal fun extractInitialPrompt(intent: Intent?): String? {
+            return intent?.getStringExtra(EXTRA_INITIAL_PROMPT)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
+    }
 }
 
 @Composable
@@ -117,6 +144,8 @@ private fun AgentDeskRoot(
     consentDao: ConsentDao,
     sharedItemHandler: SharedItemHandler,
     activity: FragmentActivity,
+    initialPrompt: String? = null,
+    onInitialPromptConsumed: () -> Unit = {},
     onUpdateWindowSecure: (Boolean) -> Unit = {}
 ) {
     var isLockChecked by rememberSaveable { mutableStateOf(false) }
@@ -222,6 +251,10 @@ private fun AgentDeskRoot(
             remainingLockoutSeconds = lockoutSeconds
         )
     } else {
-        AppNavHost(startDestination = resolvedStart)
+        AppNavHost(
+            startDestination = resolvedStart,
+            initialPrompt = initialPrompt,
+            onInitialPromptConsumed = onInitialPromptConsumed
+        )
     }
 }

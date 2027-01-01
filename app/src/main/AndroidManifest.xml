@@ -147,6 +147,13 @@
             </intent-filter>
         </service>
 
+        <!-- Package-private IPC bridge exposing :notif_listener ReplyHandles on demand to main process -->
+        <provider
+            android:name=".service.NotificationReplyBridgeProvider"
+            android:authorities="${applicationId}.notification_reply_bridge"
+            android:process=":notif_listener"
+            android:exported="false" />
+
         <!-- Share Bridge: receives shared content from other apps (intentional ACTION_SEND target) -->
         <!-- nosemgrep -->
         <activity

@@ -101,5 +101,11 @@ class ManifestSanitizationTest {
             "AgentDeskNotificationListenerService must run in isolated :notif_listener process (AD-014)",
             content.contains("""android:process=":notif_listener"""")
         )
+        assertTrue(
+            "NotificationReplyBridgeProvider must be registered as non-exported in :notif_listener",
+            content.contains("""android:name=".service.NotificationReplyBridgeProvider"""") &&
+                content.contains("""android:authorities="${'$'}{applicationId}.notification_reply_bridge"""") &&
+                content.contains("""android:exported="false"""")
+        )
     }
 }

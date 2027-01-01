@@ -9,8 +9,15 @@ plugins {
     id("org.cyclonedx.bom")
 }
 
+val resolvedVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+    ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+    ?: 18
+val resolvedVersionName = (project.findProperty("versionName") as? String)
+    ?: System.getenv("VERSION_NAME")
+    ?: "3.0.0"
+
 group = "com.agentdesk"
-version = "3.0.0-rc2"
+version = resolvedVersionName
 
 tasks.withType<org.cyclonedx.gradle.CycloneDxTask>().configureEach {
     includeConfigs.set(listOf("releaseRuntimeClasspath"))
@@ -28,15 +35,9 @@ android {
         applicationId = "com.agentdesk.app"
         minSdk = 29
         targetSdk = 35
-        val appVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
-            ?: System.getenv("VERSION_CODE")?.toIntOrNull()
-            ?: 18
-        val appVersionName = (project.findProperty("versionName") as? String)
-            ?: System.getenv("VERSION_NAME")
-            ?: "3.0.0"
 
-        versionCode = appVersionCode
-        versionName = appVersionName
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }

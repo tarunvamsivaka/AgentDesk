@@ -133,7 +133,7 @@ val WisprTypography = Typography(
  */
 @Composable
 fun AgentDeskTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) WisprDarkColorScheme else WisprLightColorScheme

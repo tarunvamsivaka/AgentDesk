@@ -2,6 +2,8 @@ package com.agentdesk.tools.notification
 
 import android.app.PendingIntent
 import android.app.RemoteInput
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,19 +28,22 @@ data class ReplyHandle(
  * - Max 50 threads (LRU eviction).
  * - 30-minute TTL (`1_800_000 ms`).
  * - Never persisted to disk; cleared on `onTrimMemory` or app-lock purge.
+ * - Bridges across `:notif_listener` -> main process via [NotificationReplyIpcBridge] on demand.
  */
 @Singleton
 class NotificationReplyRegistry(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val remoteBridge: NotificationReplyIpcBridge? = null
 ) {
 
     @Inject
-    constructor() : this(
+    constructor(@ApplicationContext context: Context) : this(
         maxEntries = DEFAULT_MAX_ENTRIES,
         ttlMillis = DEFAULT_TTL_MILLIS,
-        clock = { System.currentTimeMillis() }
+        clock = { System.currentTimeMillis() },
+        remoteBridge = ContentResolverNotificationReplyBridge(context)
     )
 
     private val lock = Any()
@@ -58,11 +63,10 @@ class NotificationReplyRegistry(
     fun findByThreadOrSender(query: String): ReplyHandle? {
         val normalized = query.trim().lowercase()
         if (normalized.isEmpty()) return null
-        synchronized(lock) {
+        val localMatch = synchronized(lock) {
             val now = clock()
             pruneExpiredLocked(now)
-            cache[normalized]?.let { return it }
-            return cache.values
+            cache[normalized] ?: cache.values
                 .toList()
                 .asReversed()
                 .firstOrNull { handle ->
@@ -70,17 +74,22 @@ class NotificationReplyRegistry(
                         handle.threadKey.lowercase().contains(normalized)
                 }
         }
+        return localMatch ?: remoteBridge?.findByThreadOrSender(query)
     }
 
-    fun size(): Int = synchronized(lock) {
-        pruneExpiredLocked(clock())
-        cache.size
+    fun size(): Int {
+        val localSize = synchronized(lock) {
+            pruneExpiredLocked(clock())
+            cache.size
+        }
+        return if (localSize > 0) localSize else remoteBridge?.size() ?: 0
     }
 
     fun clear() {
         synchronized(lock) {
             cache.clear()
         }
+        remoteBridge?.clear()
     }
 
     private fun pruneExpiredLocked(now: Long) {

@@ -45,4 +45,42 @@ class NotificationReplyRegistryTest {
         assertEquals(0, registry.size())
         assertNull(registry.findByThreadOrSender("Alice"))
     }
+
+    @Test
+    fun `delegates find size and clear to remote IPC bridge when local cache is empty`() {
+        val remoteHandle = ReplyHandle(
+            threadKey = "whatsapp_mom",
+            senderName = "Mom",
+            packageName = "com.whatsapp",
+            remoteInput = null,
+            pendingIntent = null,
+            resultKey = "key_reply",
+            capturedAtMillis = 5_000L
+        )
+        var remoteCleared = false
+        val fakeBridge = object : NotificationReplyIpcBridge {
+            override fun findByThreadOrSender(query: String): ReplyHandle? =
+                if (!remoteCleared && query.equals("Mom", ignoreCase = true)) remoteHandle else null
+
+            override fun clear() {
+                remoteCleared = true
+            }
+
+            override fun size(): Int = if (remoteCleared) 0 else 1
+        }
+
+        val mainProcessRegistry = NotificationReplyRegistry(
+            maxEntries = 50,
+            ttlMillis = 60_000L,
+            clock = { 5_500L },
+            remoteBridge = fakeBridge
+        )
+
+        assertEquals(1, mainProcessRegistry.size())
+        assertEquals(remoteHandle, mainProcessRegistry.findByThreadOrSender("Mom"))
+
+        mainProcessRegistry.clear()
+        assertEquals(0, mainProcessRegistry.size())
+        assertNull(mainProcessRegistry.findByThreadOrSender("Mom"))
+    }
 }

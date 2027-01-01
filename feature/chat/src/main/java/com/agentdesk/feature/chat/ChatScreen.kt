@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
@@ -48,11 +49,22 @@ private val CONSUMER_QUICK_SUGGESTIONS = listOf(
 @Composable
 fun ChatScreen(
     modifier: Modifier = Modifier,
+    initialPrompt: String? = null,
+    onInitialPromptConsumed: () -> Unit = {},
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTrace by viewModel.activeActionTrace.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+
+    // Prefill input when launched from Voice Overlay or ProcessText Scam Check sheet
+    LaunchedEffect(initialPrompt) {
+        val prompt = initialPrompt?.trim()
+        if (!prompt.isNullOrEmpty()) {
+            viewModel.onInputChanged(prompt)
+            onInitialPromptConsumed()
+        }
+    }
 
     // Auto-scroll to newest message
     LaunchedEffect(uiState.messages.size) {
@@ -61,12 +73,18 @@ fun ChatScreen(
         }
     }
 
-    // Confirmation dialog with structured parameter previews
+    // Confirmation dialog with structured parameter previews and inline editing
     uiState.pendingConfirmation?.let { pending ->
         ConfirmationDialog(
             pending = pending,
             onConfirm = { viewModel.onConfirmAction() },
-            onDismiss = { viewModel.onDismissConfirmation() }
+            onDismiss = { viewModel.onDismissConfirmation() },
+            onEntityUpdated = { key, value ->
+                val updated = pending.command.entities.toMutableMap().apply {
+                    put(key, value)
+                }
+                viewModel.onUpdatePendingEntities(updated)
+            }
         )
     }
 
@@ -76,15 +94,19 @@ fun ChatScreen(
             .imePadding()
     ) {
 
-        // Active offline assistant indicator
+        // Active offline assistant indicator + Action Mode toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
             InferenceTierChip(tier = uiState.activeInferenceTier)
+            ActionModeChip(
+                enabled = uiState.actionModeEnabled,
+                onToggle = viewModel::toggleActionMode
+            )
         }
 
         activeTrace?.let { trace ->
@@ -191,6 +213,37 @@ private fun InferenceTierChip(
             )
         },
         modifier = modifier
+    )
+}
+
+@Composable
+private fun ActionModeChip(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val toggleDesc = stringResource(
+        if (enabled) R.string.chat_action_mode_on_desc else R.string.chat_action_mode_off_desc
+    )
+    FilterChip(
+        selected = enabled,
+        onClick = onToggle,
+        label = {
+            Text(
+                text = stringResource(R.string.chat_action_mode_label),
+                style = MaterialTheme.typography.labelSmall
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        modifier = modifier.semantics {
+            contentDescription = toggleDesc
+        }
     )
 }
 

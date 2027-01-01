@@ -63,4 +63,7 @@
     <string name="chat_action_stopped">Stopped</string>
     <string name="chat_action_could_not_complete">Couldn\'t complete</string>
     <string name="chat_action_stop">Stop</string>
+    <string name="chat_action_mode_label">Action Mode</string>
+    <string name="chat_action_mode_on_desc">Action Mode enabled. Tap to turn off screen control.</string>
+    <string name="chat_action_mode_off_desc">Action Mode disabled. Tap to turn on screen control.</string>
 </resources>

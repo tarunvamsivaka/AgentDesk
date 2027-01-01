@@ -53,10 +53,25 @@ val bottomNavItems = listOf(
 
 @Composable
 fun AppNavHost(
-    startDestination: String = Routes.CHAT
+    startDestination: String = Routes.CHAT,
+    initialPrompt: String? = null,
+    onInitialPromptConsumed: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
+
+    // Switch to Chat tab whenever an incoming prompt arrives from Voice Overlay or ProcessText
+    LaunchedEffect(initialPrompt) {
+        if (!initialPrompt.isNullOrBlank() && navBackStackEntry?.destination?.route != Routes.CHAT) {
+            navController.navigate(Routes.CHAT) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     // Predictive Back Navigation: Intercept back gesture when navigating backstack
     PredictiveBackHandler(enabled = navController.previousBackStackEntry != null) { progress: Flow<BackEventCompat> ->
@@ -115,7 +130,12 @@ fun AppNavHost(
             startDestination = startDestination,
             modifier = Modifier.fillMaxSize()
         ) {
-            composable(Routes.CHAT) { ChatScreen() }
+            composable(Routes.CHAT) {
+                ChatScreen(
+                    initialPrompt = initialPrompt,
+                    onInitialPromptConsumed = onInitialPromptConsumed
+                )
+            }
             composable(Routes.HUB) { ToolsHubScreen() }
             composable(Routes.LIBRARY) { LibraryScreen() }
             composable(Routes.SETTINGS) { SettingsScreen() }
