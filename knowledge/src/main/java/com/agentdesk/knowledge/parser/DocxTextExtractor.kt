@@ -50,23 +50,37 @@ object DocxTextExtractor {
                     if (entry.name == "word/document.xml") {
                         val factory = SAXParserFactory.newInstance()
                         factory.isNamespaceAware = true
+                        factory.isValidating = false
 
-                        // Security: Hardening XML parser against XXE and Billion Laughs
+                        // Security: Hardening XML parser against XXE and Billion Laughs (fail-closed)
+                        var secureProcessing = false
+                        var doctypeDisallowed = false
+                        var externalGeneralDisabled = false
+                        var externalParamDisabled = false
+
                         try {
                             factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                            secureProcessing = true
                         } catch (_: Exception) {}
                         try {
                             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                            doctypeDisallowed = true
                         } catch (_: Exception) {}
                         try {
                             factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
+                            externalGeneralDisabled = true
                         } catch (_: Exception) {}
                         try {
                             factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                            externalParamDisabled = true
                         } catch (_: Exception) {}
                         try {
                             factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
                         } catch (_: Exception) {}
+
+                        if (!doctypeDisallowed && !secureProcessing && !(externalGeneralDisabled && externalParamDisabled)) {
+                            throw SecurityException("XML parser rejected all XXE hardening features; refusing to parse DOCX")
+                        }
 
                         val parser = factory.newSAXParser()
                         val handler = DocxSaxHandler()

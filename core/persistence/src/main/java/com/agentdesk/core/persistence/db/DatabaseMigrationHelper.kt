@@ -219,11 +219,18 @@ object DatabaseMigrationHelper {
     }
 
     private fun deriveKey(passphrase: ByteArray, salt: ByteArray): SecretKeySpec {
-        val chars = passphrase.map { it.toInt().toChar() }.toCharArray()
+        val chars = CharArray(passphrase.size) { i -> (passphrase[i].toInt() and 0xFF).toChar() }
         val spec = PBEKeySpec(chars, salt, PBKDF2_ITERATIONS, 256)
-        val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val keyBytes = skf.generateSecret(spec).encoded
-        return SecretKeySpec(keyBytes, "AES")
+        var keyBytes: ByteArray? = null
+        return try {
+            val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            keyBytes = skf.generateSecret(spec).encoded
+            SecretKeySpec(keyBytes, "AES")
+        } finally {
+            chars.fill('\u0000')
+            spec.clearPassword()
+            keyBytes?.fill(0)
+        }
     }
 
     private fun exportWithNativeSqlCipher(sourceFile: File, targetFile: File, passphrase: ByteArray): Boolean {

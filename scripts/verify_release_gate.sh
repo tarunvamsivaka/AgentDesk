@@ -20,8 +20,12 @@ done
 
 mkdir -p "$TMP_DIR"
 
-echo "[1/6] Lint and unit tests"
-./gradlew --no-daemon --project-dir "$PROJECT_ROOT" lintDebug testDebugUnitTest
+if [ "${SKIP_UNIT_TESTS:-false}" != "true" ]; then
+  echo "[1/6] Lint and unit tests"
+  ./gradlew --no-daemon --project-dir "$PROJECT_ROOT" lintDebug testDebugUnitTest
+else
+  echo "[1/6] Lint and unit tests (skipped: already verified in Stage 1)"
+fi
 
 echo "[2/6] Signed release build"
 ./gradlew --no-daemon --project-dir "$PROJECT_ROOT" assembleRelease
@@ -32,7 +36,7 @@ apksigner verify --verbose "$APK"
 
 echo "[4/6] Permissions"
 aapt2 dump permissions "$APK" > "$TMP_DIR/permissions.txt"
-if grep -Eq 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|USE_FINGERPRINT|PACKAGE_USAGE_STATS)' "$TMP_DIR/permissions.txt"; then
+if grep -Eq 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|USE_FINGERPRINT|PACKAGE_USAGE_STATS|READ_SMS|READ_CALL_LOG|CALL_PHONE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE)' "$TMP_DIR/permissions.txt"; then
   cat "$TMP_DIR/permissions.txt"
   fail "forbidden or deprecated permission present in release APK"
 fi

@@ -77,6 +77,8 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Stage 2 - Execute Strict Release Gate Verification Script
+        env:
+          SKIP_UNIT_TESTS: "true"
         run: |
           APKSIGNER_BIN=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -1)
           if [ -z "$APKSIGNER_BIN" ]; then
@@ -118,26 +120,46 @@ jobs:
           fi
 
       # =========================================================================
-      # Stage 4: Zero-Network Permissions Audit
+      # Stage 4: Zero-Network & Forbidden Permissions Audit
       # =========================================================================
-      - name: Stage 4 - Zero-Network Permissions Audit
+      - name: Stage 4 - Zero-Network & 8 Forbidden Permissions Audit
         run: |
-          echo "[*] Stage 4: Auditing binary AndroidManifest.xml for network permissions..."
+          echo "[*] Stage 4: Auditing binary AndroidManifest.xml for forbidden permissions..."
           AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -1)
           if [ -z "$AAPT2" ]; then
             echo "[!] ERROR: aapt2 binary not found in ANDROID_HOME/build-tools!"
             exit 1
           fi
+          FORBIDDEN="android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|READ_SMS|READ_CALL_LOG|CALL_PHONE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE)"
           for apk in app/build/outputs/apk/release/*.apk; do
             if [ -f "$apk" ]; then
               echo "Inspecting permissions for $apk..."
-              if "$AAPT2" dump badging "$apk" | grep -E "uses-permission.*(android\.permission\.INTERNET|ACCESS_NETWORK_STATE)"; then
-                echo "[!] CRITICAL VIOLATION: Network permission detected in release APK!"
+              PERMS=$("$AAPT2" dump permissions "$apk")
+              if echo "$PERMS" | grep -qE "$FORBIDDEN"; then
+                echo "[!] CRITICAL VIOLATION: Forbidden permission detected in release APK!"
+                echo "$PERMS"
                 exit 1
               fi
-              echo "[✓] Manifest audit PASSED: ZERO internet or network permissions detected."
+              echo "[✓] Manifest audit PASSED: Zero forbidden or network permissions detected."
             fi
           done
+
+      - name: Stage 4b - Verify 16 KB ELF Page-Size & zipalign Gate (Android 15+)
+        run: |
+          ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -1)
+          if [ -z "$ZIPALIGN" ]; then
+            echo "[!] ERROR: zipalign binary not found in ANDROID_HOME/build-tools!"
+            exit 1
+          fi
+          python3 scripts/verify_16kb_elf.py --self-test
+          for apk in app/build/outputs/apk/release/*.apk; do
+            if [ -f "$apk" ]; then
+              echo "[*] Auditing 16 KB ELF alignment on $apk..."
+              python3 scripts/verify_16kb_elf.py "$apk"
+              "$ZIPALIGN" -c -P 16 -v 4 "$apk" > /dev/null
+            fi
+          done
+          echo "[✓] All release APKs passed 16 KB ELF PT_LOAD and zipalign checks."
 
       # =========================================================================
       # Stage 5: Native SQLCipher & Packaging Exclusion Check
